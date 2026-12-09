@@ -2,7 +2,6 @@ import pLimit from 'p-limit';
 import { group } from 'd3-array';
 import { CloudBackend } from './parent/backends.js';
 import type { EvaluationResult, HumanVerificationEvent } from '../types.js';
-import { queryVerifications as queryVerificationsLib } from './parent/verification-events.js';
 import { queryTraces as queryTracesTool } from './parent/query-traces.js';
 import { queryLogs } from './parent/query-logs.js';
 import { PERIOD_MS, lookbackRange } from '../lib/constants.js';
@@ -196,13 +195,15 @@ export async function loadVerifications(opts: {
   sessionId?: string;
   limit?: number;
 }): Promise<HumanVerificationEvent[]> {
-  const { start, end } = lookbackRange(DEFAULT_LOOKBACK_90D);
-  return queryVerificationsLib({
-    startDate: isoToNs(opts.startDate ?? start),
-    endDate: isoToNs(opts.endDate ?? end),
-    sessionId: opts.sessionId,
-    limit: opts.limit ?? LIMIT_LOGS,
-  });
+  const { start: defStart, end: defEnd } = lookbackRange(DEFAULT_LOOKBACK_90D);
+  const start = opts.startDate ?? defStart;
+  const end = opts.endDate ?? defEnd;
+  const limit = opts.limit ?? LIMIT_LOGS;
+  // From the cloud, as human.verification.result spans: nothing writes the local
+  // verifications/ JSONL the parent's file reader used to read here.
+  return sharedCloudRead(cloudReadKey('verifications', { start, end, sessionId: opts.sessionId, limit }), async () =>
+    getBackend().queryVerifications({ startDate: isoToNs(start), endDate: isoToNs(end), sessionId: opts.sessionId, limit }),
+  );
 }
 
 export async function loadLogsBySessionId(

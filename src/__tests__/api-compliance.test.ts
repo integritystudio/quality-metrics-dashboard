@@ -2,30 +2,16 @@
  * API route tests: /api/compliance/sla and /api/compliance/verifications.
  *
  * Approach C — fixture HTTP server for the evaluations path (SLA), with the
- * parent's real computeDashboardSummary. Verifications are read by the
- * parent's real queryVerifications from JSONL files in a temp TELEMETRY_DIR.
+ * parent's real computeDashboardSummary. Verifications are read through the
+ * parent's real CloudBackend.queryVerifications, from human.verification.result
+ * spans on the fixture's GET /v1/traces.
  */
 
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
-import { createFixtureServer, type FixtureServer } from './support/fixture-server.js';
-
-// The shell's TELEMETRY_DIR is the developer's real telemetry; point it at a
-// temp dir for the whole file. The parent reads it at each call.
-const { telemetryDir, previousTelemetryDir } = await vi.hoisted(async () => {
-  const { mkdtempSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join: joinPath } = await import('node:path');
-  const previous = process.env.TELEMETRY_DIR;
-  const dir = mkdtempSync(joinPath(tmpdir(), 'compliance-telemetry-'));
-  process.env.TELEMETRY_DIR = dir;
-  return { telemetryDir: dir, previousTelemetryDir: previous };
-});
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { createFixtureServer, spanToWire, type FixtureServer } from './support/fixture-server.js';
 
 import { complianceRoutes } from '../api/routes/compliance.js';
 import type { SlaComplianceResponse, VerificationsResponse } from './support/api-responses.js';
-import type { HumanVerificationEvent } from '../types.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
 let fixture: FixtureServer;
@@ -40,42 +26,25 @@ afterAll(async () => {
   await fixture.close();
 });
 
-const VERIFICATIONS_SUBDIR = 'verifications';
-const JSONL_SUFFIX = '.jsonl';
 const ONE_HOUR_MS = 3_600_000;
-const ISO_DATE_LENGTH = 'YYYY-MM-DD'.length;
+const NANOS_PER_MS = 1_000_000n;
+// The wire contract CloudBackend reads (parent lib/observability/verification-events.ts),
+// spelled out so a rename on either side fails here.
+const HUMAN_VERIFICATION_SPAN_NAME = 'human.verification.result';
+const VERIFICATION_TYPE_ATTR = 'human.verification.type';
 
-const verificationsDir = join(telemetryDir, VERIFICATIONS_SUBDIR);
-
-/** The day file queryVerifications reads for `iso`, named by its UTC date. */
-function dayFile(iso: string): string {
-  return join(verificationsDir, `${iso.slice(0, ISO_DATE_LENGTH)}${JSONL_SUFFIX}`);
-}
-
-function makeVerification(sessionId: string): HumanVerificationEvent {
-  return {
-    timestamp: new Date(Date.now() - ONE_HOUR_MS).toISOString(),
+/** A human.verification.result span for `sessionId`, an hour old. */
+function verificationSpan(sessionId: string): ReturnType<typeof spanToWire> {
+  return spanToWire({
+    name: HUMAN_VERIFICATION_SPAN_NAME,
     sessionId,
-    verificationType: 'approval',
-  };
-}
-
-function writeVerifications(events: HumanVerificationEvent[]): void {
-  mkdirSync(verificationsDir, { recursive: true });
-  for (const event of events) {
-    writeFileSync(dayFile(event.timestamp), `${JSON.stringify(event)}\n`, { flag: 'a' });
-  }
+    startTimeUnixNano: BigInt(Date.now() - ONE_HOUR_MS) * NANOS_PER_MS,
+    attributes: { [VERIFICATION_TYPE_ATTR]: 'approval' },
+  });
 }
 
 beforeEach(() => {
   fixture.reset();
-  rmSync(verificationsDir, { recursive: true, force: true });
-});
-
-afterAll(() => {
-  rmSync(telemetryDir, { recursive: true, force: true });
-  if (previousTelemetryDir === undefined) delete process.env.TELEMETRY_DIR;
-  else process.env.TELEMETRY_DIR = previousTelemetryDir;
 });
 
 // /compliance/sla
@@ -116,16 +85,21 @@ describe('GET /compliance/verifications', () => {
   });
 
   it('returns the verifications recorded in the period', async () => {
-    writeVerifications([makeVerification('sess-1'), makeVerification('sess-2')]);
+    fixture.setTraces([verificationSpan('sess-1'), verificationSpan('sess-2')]);
     const res = await complianceRoutes.request('/compliance/verifications?period=7d');
     const body = await res.json<VerificationsResponse>();
     expect(body.count).toBe(2);
     expect(body.verifications.map((v) => v.sessionId).toSorted()).toEqual(['sess-1', 'sess-2']);
   });
 
-  it('returns 500 when a verification file cannot be read', async () => {
-    // A directory where the day's JSONL file should be: listed, then unreadable.
-    mkdirSync(dayFile(new Date().toISOString()), { recursive: true });
+  it('reads verifications from the cloud, as human.verification.result spans', async () => {
+    await complianceRoutes.request('/compliance/verifications?period=7d');
+    const [read] = fixture.requests().filter((r) => r.path === '/v1/traces');
+    expect(read?.query.get('spanName')).toBe(HUMAN_VERIFICATION_SPAN_NAME);
+  });
+
+  it('returns 500 when the cloud read fails', async () => {
+    fixture.failPath('/v1/traces');
     const res = await complianceRoutes.request('/compliance/verifications?period=7d');
     expect(res.status).toBe(HttpStatus.InternalServerError);
   });
