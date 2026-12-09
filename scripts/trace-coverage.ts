@@ -24,6 +24,7 @@
 
 import { readdirSync, writeFileSync } from 'node:fs';
 import { ascending, sum } from 'd3-array';
+import { getApiUrlSetting } from '../../src/lib/core/constants.js';
 import { PERCENT_MULTIPLIER, TIME_MS } from '../../src/lib/core/units.js';
 import { hrtToMs, nsToMs } from './hrt.js';
 import { getOrThrow, incrementIn, pushTo } from './collections.js';
@@ -238,7 +239,7 @@ export function parseArgs(args: readonly string[]): CliOptions {
 
 async function main(): Promise<number> {
   const options = parseArgs(process.argv.slice(2));
-  if (!process.env.OBTOOL_API_URL) {
+  if (!getApiUrlSetting()) {
     console.error(`${CLI_PREFIX} OBTOOL_API_URL is not set; run under doppler --config prd`);
     return CHECK_EXIT.ERROR;
   }

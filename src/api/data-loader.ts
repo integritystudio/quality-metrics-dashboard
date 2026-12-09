@@ -42,14 +42,11 @@ function getBackend(): CloudBackend {
   // server has no auth middleware, so it must never trust a client-supplied
   // org — the scope is a fixed env value. Absent, obtool-api defaults the
   // scope to its HOME_ORG_ID server-side.
-  // Pass baseUrl explicitly so tests can override it via process.env before
-  // the first call (the parent's constants.js captures OBTOOL_API_URL at
-  // module-load time, which would bypass a beforeAll override otherwise).
+  // No baseUrl: CloudBackend resolves it through the parent's getApiUrl() at
+  // construction, so a test's beforeAll override of OBTOOL_API_URL still applies.
   const orgId = process.env.DEV_ORG_ID;
-  const baseUrl = process.env.OBTOOL_API_URL;
   backend ??= new CloudBackend({
     ...(orgId !== undefined ? { orgId } : {}),
-    ...(baseUrl !== undefined ? { baseUrl } : {}),
   });
   return backend;
 }
