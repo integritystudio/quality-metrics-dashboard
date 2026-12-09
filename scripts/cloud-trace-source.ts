@@ -14,6 +14,7 @@ import { ascending, extent } from 'd3-array';
 import { CloudBackend } from '../../src/backends/cloud.js';
 import type { TraceSpan } from '../../src/backends/index.js';
 import { statusCodeSchema } from '../../src/lib/otel/constants-otel.js';
+import { getAccountKey } from '../../src/lib/core/constants.js';
 import { TIME_MS } from '../../src/lib/core/units.js';
 import { msToNs, nanosToHrt, nsToMs } from './hrt.js';
 import { toDateOnly } from '../src/api/api-constants.js';
@@ -98,7 +99,7 @@ export async function queryEachAccount<T>(
 ): Promise<Array<{ ref: string; rows: T[] }>> {
   const perAccount: Array<{ ref: string; rows: T[] }> = [];
   for (const ref of accountRefsFromEnv(env)) {
-    const apiKey = asString(env[ref]);
+    const apiKey = getAccountKey(ref, env);
     if (apiKey === undefined) continue;
     // eslint-disable-next-line no-await-in-loop -- accounts log in order, and a truncated one throws before the next query
     const rows = await query(accountBackend(apiKey));

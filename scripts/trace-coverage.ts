@@ -24,12 +24,12 @@
 
 import { readdirSync, writeFileSync } from 'node:fs';
 import { ascending, sum } from 'd3-array';
-import { getApiUrlSetting } from '../../src/lib/core/constants.js';
+import { getAccountKey, getApiUrlSetting } from '../../src/lib/core/constants.js';
 import { PERCENT_MULTIPLIER, TIME_MS } from '../../src/lib/core/units.js';
 import { hrtToMs, nsToMs } from './hrt.js';
 import { getOrThrow, incrementIn, pushTo } from './collections.js';
 import { TELEMETRY_DIR } from './evaluation-constants.js';
-import { asString, readSpanRecord, type AccountRef } from './account-index.js';
+import { readSpanRecord, type AccountRef } from './account-index.js';
 import { TRACE_FILE_PATTERN, fileInWindow, traceFileRecords } from './telemetry-files.js';
 import { CLOUD_SPAN_LIMIT, accountBackend, queryAccountTraces } from './cloud-trace-source.js';
 import { toDateOnly } from '../src/api/api-constants.js';
@@ -262,7 +262,7 @@ async function main(): Promise<number> {
   const apiKeys = new Map<string, string>();
   const missingKeys: string[] = [];
   for (const ref of byRef.keys()) {
-    const apiKey = asString(process.env[ref]);
+    const apiKey = getAccountKey(ref);
     if (apiKey) apiKeys.set(ref, apiKey);
     else missingKeys.push(ref);
   }

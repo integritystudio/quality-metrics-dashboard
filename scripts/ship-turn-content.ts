@@ -30,6 +30,7 @@ import {
 import { redactText, REDACTION_RULESET_VERSION, REDACTION_TRUNCATION_SENTINEL } from '../../src/lib/privacy/content-redaction.js';
 import { unredactedCategories } from '../../src/lib/privacy/redaction-patterns.js';
 import { turnContentKey, type TurnContentRecord } from '../../src/lib/validation/api-schemas.js';
+import { getAccountKey } from '../../src/lib/core/constants.js';
 import { describeUnknown } from '../../src/lib/core/describe-unknown.js';
 import { toDateOnly } from '../src/api/api-constants.js';
 import { CONTENT_TYPE_HEADER, ContentType } from '../src/lib/http-constants.js';
@@ -117,7 +118,7 @@ export function planShipment(
     if (ref === undefined) { increment(plan.withheld, 'no-account'); continue; }
     if (ref === null) { increment(plan.withheld, 'unmapped-account'); continue; }
     if (inCloud.get(ref)?.has(turnKey(turn))) { plan.inCloud++; continue; }
-    if (!asString(env[ref])) { increment(plan.heldForKey, ref); continue; }
+    if (getAccountKey(ref, env) === undefined) { increment(plan.heldForKey, ref); continue; }
     const result = toTurnContentRecord(turn);
     if ('withheld' in result) { increment(plan.withheld, result.withheld); continue; }
     const records = plan.byAccount.get(ref) ?? [];
@@ -138,7 +139,7 @@ export type SendSummary = {
 export async function sendPlan(plan: ShipmentPlan, baseUrl: string, env: NodeJS.ProcessEnv): Promise<SendSummary> {
   const summary: SendSummary = { sent: 0, optedOut: [] };
   for (const [ref, records] of plan.byAccount) {
-    const apiKey = asString(env[ref]);
+    const apiKey = getAccountKey(ref, env);
     if (apiKey === undefined) continue;
     for (let i = 0; i < records.length; i += TURN_CONTENT_MAX_BATCH_SIZE) {
       const chunk = records.slice(i, i + TURN_CONTENT_MAX_BATCH_SIZE);
