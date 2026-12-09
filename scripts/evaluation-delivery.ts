@@ -38,6 +38,7 @@ import {
   WEBHOOK_MAX_NAME_LENGTH,
   WEBHOOK_SIGNATURE_HEADER,
   WEBHOOK_SIGNATURE_PREFIX,
+  WEBHOOK_TIMESTAMP_HEADER,
 } from '../../src/lib/core/obtool-contract.js';
 import { evaluationCohortSchema, INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES } from '../../src/lib/core/shared-schemas.js';
 import { TIME_MS } from '../../src/lib/core/units.js';
@@ -371,17 +372,28 @@ export function routeRecord(mapped: MapResult, index: AccountIndex): { route: Ro
   return { route: { kind: 'webhook' }, basis: 'join' };
 }
 
-function signature(payload: string, secret: string): string {
-  return `${WEBHOOK_SIGNATURE_PREFIX}${createHmac('sha256', secret).update(payload).digest('hex')}`;
+/** The signature ingest verifies when `x-timestamp` is sent: HMAC over `${timestamp}.${payload}`. */
+function signature(payload: string, secret: string, timestamp: string): string {
+  return `${WEBHOOK_SIGNATURE_PREFIX}${createHmac('sha256', secret).update(`${timestamp}.${payload}`).digest('hex')}`;
 }
 
 type SendRequest = { url: string; headers: Record<string, string>; body: string }
 
-export function webhookRequest(baseUrl: string, batch: EvaluationPayload[], secret: string): SendRequest {
+/**
+ * A webhook POST signed at `now`. Ingest refuses a timestamp older than five
+ * minutes and a signature it has already accepted, so a retry must be signed
+ * again: `sendBatch` passes postBatch a builder, not one request.
+ */
+export function webhookRequest(baseUrl: string, batch: EvaluationPayload[], secret: string, now: number = Date.now()): SendRequest {
   const body = JSON.stringify({ evaluations: batch });
+  const timestamp = String(now);
   return {
     url: `${baseUrl}${WEBHOOK_PATH}`,
-    headers: { [CONTENT_TYPE_HEADER]: ContentType.Json, [WEBHOOK_SIGNATURE_HEADER]: signature(body, secret) },
+    headers: {
+      [CONTENT_TYPE_HEADER]: ContentType.Json,
+      [WEBHOOK_TIMESTAMP_HEADER]: timestamp,
+      [WEBHOOK_SIGNATURE_HEADER]: signature(body, secret, timestamp),
+    },
     body,
   };
 }
@@ -481,17 +493,22 @@ export async function sendBatch(
   if (baseUrl === undefined) throw new Error(INGEST_URL_NOT_SET_MESSAGE);
   if (destination === WEBHOOK_DESTINATION) {
     if (secret === undefined) throw new Error('The webhook destination needs INJECT_HMAC_SECRET');
-    return postBatch(webhookRequest(baseUrl, payloads, secret), transport);
+    return postBatch(() => webhookRequest(baseUrl, payloads, secret), transport);
   }
   const apiKey = env[destination];
   if (apiKey === undefined) throw new Error(`${destination} is not set; check held-for-key before sending`);
   return postBatch(keyedRequest(baseUrl, payloads, apiKey), transport);
 }
 
-/** Retry transient failures with exponential backoff; log once on exhaustion. */
-export async function postBatch(request: SendRequest, transport?: typeof globalThis.fetch): Promise<SendResult> {
+/**
+ * Retry transient failures with exponential backoff; log once on exhaustion.
+ * A builder is called once per attempt, for a request that must be signed anew
+ * each time (the webhook's timestamp).
+ */
+export async function postBatch(request: SendRequest | (() => SendRequest), transport?: typeof globalThis.fetch): Promise<SendResult> {
+  const build = typeof request === 'function' ? request : (): SendRequest => request;
   const last = await runWithRetry<SendResult>({
-    attempt: async () => postBatchOnce(request, transport),
+    attempt: async () => postBatchOnce(build(), transport),
     shouldRetry: (result) => !result.ok && result.retryable,
     delaysMs: SEND_RETRY_DELAYS_MS,
     onRetry: (waitMs, failedAttempt, totalAttempts, result) => {

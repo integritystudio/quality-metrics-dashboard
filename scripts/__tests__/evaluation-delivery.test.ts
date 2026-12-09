@@ -4,13 +4,15 @@ import { createServer, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 
-import { evaluationId, INGEST_URL_ENV, keyedRequest, mapRecord, resolveSendConfig, sendBatch, type EvaluationPayload } from '../evaluation-delivery.js';
+import { createHmac } from 'node:crypto';
+
+import { evaluationId, INGEST_URL_ENV, keyedRequest, mapRecord, resolveSendConfig, sendBatch, WEBHOOK_DESTINATION, webhookRequest, type EvaluationPayload } from '../evaluation-delivery.js';
 import { EVALUATION_ATTRS, EVALUATION_RESULT_EVENT, LEGACY_EVALUATOR_TYPE_ATTR, toOTelRecord } from '../eval-record.js';
 import { GENAI_EVALUATION_ATTRIBUTES } from '../../../src/lib/otel/genai-attributes.js';
 import { SESSION_ATTRIBUTES } from '../../../src/lib/otel/constants-otel.js';
 import { INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES } from '../../../src/lib/core/shared-schemas.js';
-import { WEBHOOK_MAX_EXPLANATION_LENGTH } from '../../../src/lib/core/obtool-contract.js';
-import { CONTENT_TYPE_HEADER, ContentType } from '../../src/lib/http-constants.js';
+import { WEBHOOK_MAX_EXPLANATION_LENGTH, WEBHOOK_SIGNATURE_HEADER, WEBHOOK_TIMESTAMP_HEADER } from '../../../src/lib/core/obtool-contract.js';
+import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../src/lib/http-constants.js';
 
 const OVER_LONG_EXPLANATION_LENGTH = 5000;
 /** Together past MAX_EVALUATION_BYTES before the explanation is truncated. */
@@ -280,6 +282,48 @@ describe('keyedRequest', () => {
     expect(req.headers).toEqual({ [CONTENT_TYPE_HEADER]: ContentType.Ndjson, Authorization: 'Bearer k' });
     const lines = req.body.trimEnd().split('\n').map((l) => JSON.parse(l) as { traceId: string });
     expect(lines.map((l) => l.traceId)).toEqual(['a', 'b']);
+  });
+});
+
+describe('webhookRequest', () => {
+  const SECRET = 'hmac-secret';
+  const PAYLOAD: EvaluationPayload = { evaluationName: 'relevance', evaluator: 'judge', evaluatorType: 'llm', scoreValue: 4 };
+  const SIGNED_AT = 1_765_300_000_000;
+
+  it('signs `${x-timestamp}.${body}`, the message ingest verifies (EVAL-WEBHOOK-NO-REPLAY-PROTECTION)', () => {
+    const req = webhookRequest('https://ingest.example', [PAYLOAD], SECRET, SIGNED_AT);
+    const expected = `sha256=${createHmac('sha256', SECRET).update(`${SIGNED_AT}.${req.body}`).digest('hex')}`;
+    expect(req.url).toBe('https://ingest.example/v1/evaluations');
+    expect(req.headers[WEBHOOK_TIMESTAMP_HEADER]).toBe(String(SIGNED_AT));
+    expect(req.headers[WEBHOOK_SIGNATURE_HEADER]).toBe(expected);
+  });
+
+  it('signs the same body differently at another time', () => {
+    const first = webhookRequest('https://ingest.example', [PAYLOAD], SECRET, SIGNED_AT);
+    const later = webhookRequest('https://ingest.example', [PAYLOAD], SECRET, SIGNED_AT + 1);
+    expect(later.body).toBe(first.body);
+    expect(later.headers[WEBHOOK_SIGNATURE_HEADER]).not.toBe(first.headers[WEBHOOK_SIGNATURE_HEADER]);
+  });
+
+  it('re-signs a retried webhook batch, so ingest does not refuse the retry as a replay', async () => {
+    const received: IncomingHttpHeaders[] = [];
+    const server = createServer((request, response) => {
+      received.push(request.headers);
+      request.resume();
+      response.statusCode = received.length === 1 ? HttpStatus.ServiceUnavailable : HttpStatus.Ok;
+      response.end('{}');
+    });
+    await new Promise<void>(listening => { server.listen(0, '127.0.0.1', listening); });
+    try {
+      const { port } = server.address() as AddressInfo;
+      const result = await sendBatch(WEBHOOK_DESTINATION, [PAYLOAD], { baseUrl: `http://127.0.0.1:${port}`, secret: SECRET }, {});
+      expect(result.ok).toBe(true);
+      expect(received).toHaveLength(2);
+      const [first, retry] = received.map(headers => headers[WEBHOOK_SIGNATURE_HEADER]);
+      expect(retry).not.toBe(first);
+    } finally {
+      await new Promise(closed => { server.close(closed); });
+    }
   });
 });
 

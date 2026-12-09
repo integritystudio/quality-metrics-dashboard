@@ -5,7 +5,7 @@ import { emptyAccountIndex, postEvaluationRecords, postRoutedRecords, routeEvalu
 import { EVALUATION_ATTRS, EVALUATION_RESULT_EVENT } from '../eval-record.js';
 import { evaluationId, INGEST_URL_NOT_SET_MESSAGE, MAX_BATCH_SIZE } from '../evaluation-delivery.js';
 import { GENAI_EVALUATION_ATTRIBUTES } from '../../../src/lib/otel/genai-attributes.js';
-import { WEBHOOK_SIGNATURE_HEADER, WEBHOOK_SIGNATURE_PREFIX } from '../../../src/lib/core/obtool-contract.js';
+import { WEBHOOK_SIGNATURE_HEADER, WEBHOOK_SIGNATURE_PREFIX, WEBHOOK_TIMESTAMP_HEADER } from '../../../src/lib/core/obtool-contract.js';
 import { assertDefined, defined } from '../../src/__tests__/support/defined.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
 
@@ -69,13 +69,15 @@ describe('postEvaluationRecords', () => {
     expect(JSON.parse(sent.body.trim())).toMatchObject({ evaluationId: evaluationId(r), traceId: 'trace-1' });
   });
 
-  it('sends an unstamped record over the webhook, signed over the bytes received', async () => {
+  it('sends an unstamped record over the webhook, signed over its timestamp and the bytes received', async () => {
     const summary = await post([record()]);
 
     expect(summary.byDestination).toEqual({ webhook: 1 });
     expect(ingest.requests.map(r => r.path)).toEqual([WEBHOOK_INGEST_PATH]);
     const [sent] = ingest.requests;
-    const expectedSignature = createHmac(HMAC_ALGORITHM, HMAC_SECRET).update(defined(sent).body).digest('hex');
+    const timestamp = defined(sent).headers[WEBHOOK_TIMESTAMP_HEADER];
+    expect(timestamp).toMatch(/^\d+$/);
+    const expectedSignature = createHmac(HMAC_ALGORITHM, HMAC_SECRET).update(`${String(timestamp)}.${defined(sent).body}`).digest('hex');
     expect(defined(sent).headers[WEBHOOK_SIGNATURE_HEADER.toLowerCase()]).toBe(`${WEBHOOK_SIGNATURE_PREFIX}${expectedSignature}`);
   });
 
