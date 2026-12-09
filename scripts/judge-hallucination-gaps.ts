@@ -15,7 +15,7 @@ import { HALLUCINATION_EVAL_NAME } from '../../src/lib/validation/dashboard-sche
 import { toDateOnly } from '../src/api/api-constants.js';
 import { IDENTITY_KEY_REF_FIELD } from './account-index.js';
 import { EVALUATION_SERVICE_NAME } from './evaluation-delivery.js';
-import { TELEMETRY_DIR } from './evaluation-constants.js';
+import { getTelemetryDir } from './evaluation-constants.js';
 import { toHrTime, type HrTime } from './evaluation-events.js';
 import { CONSOLIDATED_PRODUCER } from './judge-consolidated.js';
 import type { Turn } from './judge-turns.js';
@@ -77,7 +77,7 @@ export function reportHallucinationGaps(
   turns: readonly Turn[],
   judgeModel: string,
   now: Date = new Date(),
-  dir: string = TELEMETRY_DIR,
+  dir: string = getTelemetryDir(),
 ): HallucinationGapReport {
   const lines = turns.map(turn => toHallucinationGapLine(turn, judgeModel, now.getTime())).filter(line => line !== undefined);
   for (const turn of turns) {

@@ -28,7 +28,7 @@ import { getAccountKey, getApiUrlSetting } from '../../src/lib/core/constants.js
 import { PERCENT_MULTIPLIER, TIME_MS } from '../../src/lib/core/units.js';
 import { hrtToMs, nsToMs } from './hrt.js';
 import { getOrThrow, incrementIn, pushTo } from './collections.js';
-import { TELEMETRY_DIR } from './evaluation-constants.js';
+import { getTelemetryDir } from './evaluation-constants.js';
 import { readSpanRecord, type AccountRef } from './account-index.js';
 import { TRACE_FILE_PATTERN, fileInWindow, traceFileRecords } from './telemetry-files.js';
 import { CLOUD_SPAN_LIMIT, accountBackend, queryAccountTraces } from './cloud-trace-source.js';
@@ -247,7 +247,7 @@ async function main(): Promise<number> {
   const window = coverageWindow(nowMs, options.days, options.settleMinutes);
   console.log(`${CLI_PREFIX} window ${new Date(window.fromMs).toISOString()} → ${new Date(window.toMs).toISOString()}`);
 
-  const local = readLocalSpans(TELEMETRY_DIR, window, options.days, nowMs);
+  const local = readLocalSpans(getTelemetryDir(), window, options.days, nowMs);
   const byRef = new Map<string, LocalSpan[]>();
   let unstamped = 0;
   for (const span of local) {

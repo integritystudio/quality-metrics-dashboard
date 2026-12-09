@@ -25,7 +25,7 @@ import { severityCodec, type OtelLogSeverity } from '../../src/lib/otel/constant
 import { toDateOnly } from '../src/api/api-constants.js';
 import { IDENTITY_KEY_REF_FIELD } from './account-index.js';
 import { EVALUATION_RESULT_EVENT } from './eval-record.js';
-import { TELEMETRY_DIR } from './evaluation-constants.js';
+import { getTelemetryDir } from './evaluation-constants.js';
 import { LOGS_FILE_PREFIX, datedJsonlName } from './telemetry-files.js';
 import type { RoutedRecord } from './post-evaluations.js';
 import { EVALUATION_SERVICE_NAME } from './evaluation-delivery.js';
@@ -91,7 +91,7 @@ export type EventBackup = {
 export function appendEvaluationEvents(
   routed: readonly RoutedRecord[],
   now: Date = new Date(),
-  dir: string = TELEMETRY_DIR,
+  dir: string = getTelemetryDir(),
 ): EventBackup {
   const file = join(dir, datedJsonlName(LOGS_FILE_PREFIX, toDateOnly(now)));
   const lines = routed

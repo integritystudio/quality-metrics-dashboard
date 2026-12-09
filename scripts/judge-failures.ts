@@ -8,7 +8,7 @@ import { PERCENT_MULTIPLIER } from '../../src/lib/core/units.js';
 import { JUDGE_EXIT_BILLING, JUDGE_EXIT_NO_SCORES, JUDGE_EXIT_HIGH_FAILURE_RATE, JUDGE_EXIT_BATCH_WALL_CLOCK, isTransientNetworkFailure } from './pipeline-stages.js';
 import type { JudgeApiKeySource } from './judge-credentials.js';
 import { EVAL_SCORE_PRECISION } from './eval-record.js';
-import { TELEMETRY_DIR } from './evaluation-constants.js';
+import { getTelemetryDir } from './evaluation-constants.js';
 import { BATCH_PRICE_RATIO, judgePricing, tokenUsageCostUsd, type JudgeTokenUsage } from './judge-usage.js';
 import { describeUnknown } from '../../src/lib/core/describe-unknown.js';
 import { increment } from './collections.js';
@@ -99,7 +99,9 @@ export const SUCCESS_RATE_DROP_THRESHOLD = 0.25;
 export const RATE_COMPARISON_MIN_ATTEMPTS = 50;
 
 /** Path to the sidecar that records each run's succeeded count for the drop check. */
-export const JUDGE_RUN_STATE_FILE = join(TELEMETRY_DIR, '.judge-run-state.json');
+export function judgeRunStateFile(): string {
+  return join(getTelemetryDir(), '.judge-run-state.json');
+}
 
 /** What a run spent, for the summary line. */
 export type JudgeSpend = {
@@ -234,7 +236,7 @@ export type JudgeRunState = z.infer<typeof judgeRunStateSchema>;
  * the file is absent (first run), unreadable, or written before `attempted` was
  * recorded — a count alone cannot give a rate. Never throws.
  */
-export function readRunState(path: string = JUDGE_RUN_STATE_FILE): JudgeRunState | undefined {
+export function readRunState(path: string = judgeRunStateFile()): JudgeRunState | undefined {
   try {
     const parsed = judgeRunStateSchema.safeParse(JSON.parse(readFileSync(path, 'utf-8')));
     if (parsed.success) return parsed.data;
@@ -246,7 +248,7 @@ export function readRunState(path: string = JUDGE_RUN_STATE_FILE): JudgeRunState
  * Persist this run's counts for the rate comparison on the next run. Best-effort —
  * a write failure must not fail the pipeline.
  */
-export function writeRunState(succeeded: number, attempted: number, path: string = JUDGE_RUN_STATE_FILE): void {
+export function writeRunState(succeeded: number, attempted: number, path: string = judgeRunStateFile()): void {
   try {
     writeFileSync(path, JSON.stringify({ succeeded, attempted, timestamp: new Date().toISOString() }), 'utf-8');
   } catch { /* best effort; drop check will be skipped next run */ }

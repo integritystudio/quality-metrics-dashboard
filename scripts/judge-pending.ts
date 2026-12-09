@@ -10,9 +10,12 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { EvalRecord } from './eval-record.js';
-import { TELEMETRY_DIR } from './evaluation-constants.js';
+import { getTelemetryDir } from './evaluation-constants.js';
 
-export const JUDGE_PENDING_FILE = join(TELEMETRY_DIR, '.judge-pending.jsonl');
+/** Where a failed post's records wait for the next run, under the current telemetry dir. */
+export function judgePendingFile(): string {
+  return join(getTelemetryDir(), '.judge-pending.jsonl');
+}
 
 /** A judge record that can be posted again and deduplicated: one written before stable keys cannot. */
 function isPendingRecord(value: unknown): value is EvalRecord & { stableEvaluationKey: string } {
@@ -30,7 +33,7 @@ function parseLine(line: string): unknown {
 }
 
 /** The records a failed post left, or none when the file is absent; a line that is not one is dropped and counted. */
-export function readPendingEvaluations(path: string = JUDGE_PENDING_FILE): { records: EvalRecord[]; dropped: number } {
+export function readPendingEvaluations(path: string = judgePendingFile()): { records: EvalRecord[]; dropped: number } {
   let text: string;
   try {
     text = readFileSync(path, 'utf-8');
@@ -44,7 +47,7 @@ export function readPendingEvaluations(path: string = JUDGE_PENDING_FILE): { rec
 }
 
 /** Replace the file with `records`, or remove it when there are none. */
-export function writePendingEvaluations(records: readonly EvalRecord[], path: string = JUDGE_PENDING_FILE): void {
+export function writePendingEvaluations(records: readonly EvalRecord[], path: string = judgePendingFile()): void {
   if (records.length === 0) {
     rmSync(path, { force: true });
     return;

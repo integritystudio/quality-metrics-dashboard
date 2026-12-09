@@ -11,8 +11,8 @@ import { join } from 'node:path';
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import { createFixtureServer, type FixtureServer } from './support/fixture-server.js';
 
-// The parent caches TELEMETRY_DIR on first read, and the shell's value is the
-// developer's real telemetry; point it at a temp dir before anything imports.
+// The shell's TELEMETRY_DIR is the developer's real telemetry; point it at a
+// temp dir for the whole file. The parent reads it at each call.
 const { telemetryDir, previousTelemetryDir } = await vi.hoisted(async () => {
   const { mkdtempSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');

@@ -39,7 +39,7 @@ import type { LLMProvider, ResponseJsonSchema, QagVerificationMode } from '../..
 import { LLMJudge, COHERENCE_CRITERIA } from '../../src/lib/judge/llm-judge-config.js';
 import { HALLUCINATION_EVAL_NAME, LLM_EVALUATOR_TYPE } from '../../src/lib/validation/dashboard-schemas.js';
 import { TIME_MS } from '../../src/lib/core/units.js';
-import { TELEMETRY_DIR } from './evaluation-constants.js';
+import { getTelemetryDir } from './evaluation-constants.js';
 import {
   JUDGE_EXIT_POST_FAILED, JUDGE_EXIT_DISCOVERY_FAILED, JUDGE_BATCH_FLAG, JUDGE_DEFAULT_DAYS, JUDGE_LIMIT_FLAG,
   JUDGE_PER_CRITERION_FLAG, JUDGE_DIRECT_HALLUCINATION_FLAG, JUDGE_PROVIDER_FLAG, JUDGE_MODEL_FLAG, DRY_RUN_FLAG, rejectRemovedFlags,
@@ -66,7 +66,7 @@ import { readScope, resolveDateScope } from './derive-evaluations.js';
 import { selectTurns, formatTurnSelection, type TurnSelection } from './judge-selection.js';
 import { reportHallucinationGaps } from './judge-hallucination-gaps.js';
 import { formatPostSummary, postRoutedRecords, routeEvaluationRecords, undeliveredCount, type RoutedRecord } from './post-evaluations.js';
-import { JUDGE_PENDING_FILE, addPendingKeys, readPendingEvaluations, writePendingEvaluations } from './judge-pending.js';
+import { addPendingKeys, judgePendingFile, readPendingEvaluations, writePendingEvaluations } from './judge-pending.js';
 import {
   PRODUCER,
   SCORE_PREVIEW_DECIMALS,
@@ -346,7 +346,9 @@ export async function discoverTurns(dateScope: ReadonlySet<string>): Promise<Tur
   };
 }
 
-const LOCK_FILE = join(TELEMETRY_DIR, '.judge-evaluations.lock');
+function judgeLockFile(): string {
+  return join(getTelemetryDir(), '.judge-evaluations.lock');
+}
 
 /** Lock file mode: owner read/write only. */
 const LOCK_FILE_MODE = 0o600;
@@ -412,7 +414,7 @@ function reclaimLock(lockFile: string, staleOwner: string): boolean {
  * Take the lock, reclaiming one whose owner is dead or whose pid is malformed. A live
  * owner keeps it however old it is: a --batch run legitimately holds it for hours.
  */
-export function acquireLock(lockFile: string = LOCK_FILE): boolean {
+export function acquireLock(lockFile: string = judgeLockFile()): boolean {
   if (tryCreateLock(lockFile)) return true;
   let owner: string;
   try {
@@ -423,15 +425,16 @@ export function acquireLock(lockFile: string = LOCK_FILE): boolean {
   return lockOwnerAlive(owner) ? false : reclaimLock(lockFile, owner);
 }
 
-/** Take the lock or exit 1: two runs at once would judge the same turns twice. */
-function acquireLockOrExit(): void {
-  if (acquireLock()) return;
+/** Take the lock or exit 1: two runs at once would judge the same turns twice. Returns its path, for releaseLock. */
+function acquireLockOrExit(): string {
+  const lockFile = judgeLockFile();
+  if (acquireLock(lockFile)) return lockFile;
   console.error('Error: Another judge-evaluations process is running (lockfile exists)');
   process.exit(1);
 }
 
-function releaseLock(): void {
-  try { unlinkSync(LOCK_FILE); } catch { /* ignore */ }
+function releaseLock(lockFile: string): void {
+  try { unlinkSync(lockFile); } catch { /* ignore */ }
 }
 
 
@@ -452,7 +455,7 @@ function savePending(records: readonly EvalRecord[]): void {
   try {
     writePendingEvaluations(records);
   } catch (err) {
-    console.error(`[judge] ${JUDGE_PENDING_FILE} not updated (${describeUnknown(err)})`
+    console.error(`[judge] ${judgePendingFile()} not updated (${describeUnknown(err)})`
       + `${records.length > 0 ? `; the next run re-judges the turns of these ${records.length} records` : ''}`);
   }
 }
@@ -477,7 +480,7 @@ async function deliverEvaluations(fresh: EvalRecord[], pending: EvalRecord[], ac
   }
   savePending(all);
   console.error(`[judge] ${undeliveredCount(all.length, posted)} of ${all.length} records were not delivered; `
-    + `${JUDGE_PENDING_FILE} keeps them for the next run to post without judging their turns again`);
+    + `${judgePendingFile()} keeps them for the next run to post without judging their turns again`);
   // Soft, so populate still runs its later stages; this outranks a summary code.
   process.exitCode = JUDGE_EXIT_POST_FAILED;
 }
@@ -628,7 +631,7 @@ async function main(): Promise<void> {
   }
   const { turns, accounts, existingKeys } = discovery;
   const { records: pending, dropped } = readPendingEvaluations();
-  if (dropped > 0) console.warn(`[judge] ${dropped} unreadable lines in ${JUDGE_PENDING_FILE} ignored`);
+  if (dropped > 0) console.warn(`[judge] ${dropped} unreadable lines in ${judgePendingFile()} ignored`);
   if (pending.length > 0) console.log(`[judge] ${pending.length} records from a failed post are posted before this run's`);
   addPendingKeys(existingKeys, pending);
   const select = (keys: Set<string>): TurnSelection => selectTurns(turns, keys, { limit, judge: judgeSpec });
@@ -648,7 +651,7 @@ async function main(): Promise<void> {
   }
 
   // Acquire lock to prevent concurrent writes
-  acquireLockOrExit();
+  const lockFile = acquireLockOrExit();
 
   try {
     const selection = select(existingKeys);
@@ -660,7 +663,7 @@ async function main(): Promise<void> {
     const flatEvals = await judgeTurns(allTurns, existingKeys, judgeKey, { judgeSpec, consolidated, criteria });
     if (flatEvals.length > 0 || pending.length > 0) await deliverEvaluations(flatEvals, pending, accounts);
   } finally {
-    releaseLock();
+    releaseLock(lockFile);
   }
 }
 

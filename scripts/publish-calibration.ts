@@ -8,17 +8,17 @@ import { CALIBRATION_STATE_FILE } from '../../src/lib/quality/quality-constants.
 import { describeUnknown } from '../../src/lib/core/describe-unknown.js';
 import { buildCalibrationEntry, calibrationEntries, META_CALIBRATION_KEY } from '../src/api/aggregates/calibration-entry.js';
 import type { KVEntry } from '../src/api/aggregates/kv-entry.js';
-import { CALIBRATION_STATE_DIR } from './evaluation-constants.js';
+import { getCalibrationStateDir } from './evaluation-constants.js';
 import { putKvEntries } from './kv-client.js';
 
 const LOG_PREFIX = '[calibration]';
 
 /**
- * The `meta:calibration` entry from the state derive keeps (`CALIBRATION_STATE_DIR`).
+ * The `meta:calibration` entry from the state derive keeps (`getCalibrationStateDir()`).
  * A missing file is reported loudly: a silent miss leaves the dashboard on stale
  * percentiles (CALIBRATION-READ-WRONG-DIR).
  */
-export function loadCalibrationEntry(dir: string = CALIBRATION_STATE_DIR): KVEntry | null {
+export function loadCalibrationEntry(dir: string = getCalibrationStateDir()): KVEntry | null {
   const state = loadCalibrationState(dir);
   if (!state) {
     console.warn(`${LOG_PREFIX} no ${CALIBRATION_STATE_FILE} in ${dir}; ${META_CALIBRATION_KEY} not published`);

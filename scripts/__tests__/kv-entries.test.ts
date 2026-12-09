@@ -293,13 +293,14 @@ describe('loadCalibrationEntry', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('.calibration-state.json'));
   });
 
-  it('reads the directory derive writes to (CALIBRATION_STATE_DIR) by default', async () => {
+  it('reads the directory derive writes to (getCalibrationStateDir()) by default', async () => {
     dir = mkdtempSync(join(tmpdir(), 'telemetry-'));
-    vi.stubEnv('TELEMETRY_DIR', dir);
     vi.spyOn(console, 'log').mockImplementation(() => {});
-    vi.resetModules();
+    // Imported before TELEMETRY_DIR is set: the directory is read at each call, not at load.
     const { loadCalibrationEntry: loadFromDefaultDir } = await import('../publish-calibration.js');
-    const { CALIBRATION_STATE_DIR: deriveDir } = await import('../evaluation-constants.js');
+    const { getCalibrationStateDir } = await import('../evaluation-constants.js');
+    vi.stubEnv('TELEMETRY_DIR', dir);
+    const deriveDir = getCalibrationStateDir();
     expect(deriveDir.startsWith(dir)).toBe(true);
     mkdirSync(deriveDir, { recursive: true });
     saveCalibrationState(deriveDir, makeCalibrationState({ lastCalibrated: DEFAULT_DIR_CALIBRATED_AT }));

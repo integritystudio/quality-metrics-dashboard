@@ -33,7 +33,7 @@ import {
   toOTelRecord,
   type EvalRecord,
 } from './eval-record.js';
-import { CALIBRATION_STATE_DIR } from './evaluation-constants.js';
+import { getCalibrationStateDir } from './evaluation-constants.js';
 import { calibrationScores, decideCalibration } from './calibration-update.js';
 import { detectInputDrift } from './derive-input-drift.js';
 import { publishCalibration } from './publish-calibration.js';
@@ -260,7 +260,7 @@ async function updateCalibration(dryRun: boolean, nowMs: number = Date.now()): P
     return;
   }
 
-  const decision = decideCalibration(loadCalibrationState(CALIBRATION_STATE_DIR), scoresByMetric, nowMs);
+  const decision = decideCalibration(loadCalibrationState(getCalibrationStateDir()), scoresByMetric, nowMs);
   if (decision.kind === 'no-samples') {
     console.log(`${CALIBRATION_LOG_PREFIX} no metric has enough samples; state left unchanged`);
     return;
@@ -277,7 +277,7 @@ async function updateCalibration(dryRun: boolean, nowMs: number = Date.now()): P
   if (decision.carried.length > 0) {
     console.log(`${CALIBRATION_LOG_PREFIX} kept the previous distribution for ${decision.carried.join(', ')} (too few samples this run)`);
   }
-  saveCalibrationState(CALIBRATION_STATE_DIR, decision.state);
+  saveCalibrationState(getCalibrationStateDir(), decision.state);
 }
 
 async function main(): Promise<void> {
