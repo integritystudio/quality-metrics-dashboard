@@ -34,8 +34,14 @@ import { turnKeyOf, addJudgedKey } from './judge-dedup.js';
 import { type Turn } from './judge-turns.js';
 import { TRANSCRIPT_DIRS, scanTranscriptDirs, type TranscriptInfo } from './transcript-turns.js';
 
-/** Every producer the judge has written under: per-criterion and consolidated. */
-const JUDGE_PRODUCERS = [PRODUCER, CONSOLIDATED_PRODUCER] as const;
+/**
+ * The hook-side T2 judge in `~/.claude` (`hooks/lib/quality/quality-evaluator.ts`). Its records are
+ * timestamped at the judged turn's prompt and carry the judge model, so they key like this judge's.
+ */
+const HOOK_JUDGE_PRODUCER = 'hook:stop-quality-evaluation';
+
+/** Every producer whose judge rows count as already judged: this judge per-criterion and consolidated, and the hook judge. */
+const JUDGE_PRODUCERS = [PRODUCER, CONSOLIDATED_PRODUCER, HOOK_JUDGE_PRODUCER] as const;
 
 /** Upper bound on shipped turns read per account; a week holds ~2,000. */
 const CLOUD_TURN_LIMIT = 50_000;
