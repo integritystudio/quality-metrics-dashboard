@@ -82,6 +82,14 @@ describe('receiptGroupsSql', () => {
     expect(sql).toContain(`>= ${SINCE_MS}`);
     expect(sql).toContain("LIKE '%integritystudio.evaluation.judge.%'");
   });
+
+  it('also flags the identity a webhook row keeps under its metadata keys', () => {
+    const sql = receiptGroupsSql(CONSOLIDATED_PRODUCER, SINCE_MS);
+    for (const key of ['judgeProvider', 'judgeTier', 'judgePromptVersion', 'judgeMode']) {
+      expect(sql).toContain(`OR attributes LIKE '%"${key}"%'`);
+    }
+    expect(sql).toMatch(/\(attributes LIKE .+\) AS has_judge_attrs/);
+  });
 });
 
 describe('parseRunDistributionArgs', () => {

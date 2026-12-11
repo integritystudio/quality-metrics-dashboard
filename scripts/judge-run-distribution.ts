@@ -23,6 +23,7 @@ import { BYTES, TIME_MS } from '../../src/lib/core/units.js';
 import { CliArgError, exitOnCliArgError, parseCli } from './cli-args.js';
 import { runIfMain } from './cli-main.js';
 import { EVALUATION_ATTRS } from './eval-record.js';
+import { JUDGE_METADATA_ATTRS } from './evaluation-delivery.js';
 import { CONSOLIDATED_PRODUCER } from './judge-consolidated.js';
 
 export const SINCE_FLAG = '--since';
@@ -43,6 +44,12 @@ const WRANGLER_MAX_BUFFER_BYTES = WRANGLER_MAX_BUFFER_MB * BYTES.MB;
 const EVALUATOR_PATTERN = /^[a-z][\w:-]*$/i;
 const RECEIPT_MS_SQL = "CAST(substr(r2_key, instr(r2_key, '/z') + 2, 13) AS INTEGER)";
 const JUDGE_ATTR_PREFIX = EVALUATION_ATTRS.JUDGE_PROVIDER.slice(0, EVALUATION_ATTRS.JUDGE_PROVIDER.lastIndexOf('.') + 1);
+/**
+ * The same identity on a row the webhook delivered: its `metadata` keys, quoted as
+ * the stored JSON has them. A row holds either form, by how it arrived (log event or webhook).
+ */
+const JUDGE_METADATA_KEYS = Object.keys(JUDGE_METADATA_ATTRS).map(key => `"${key}"`);
+const HAS_JUDGE_ATTRS_SQL = [JUDGE_ATTR_PREFIX, ...JUDGE_METADATA_KEYS].map(text => `attributes LIKE '%${text}%'`).join(' OR ');
 const MEAN_DIGITS = 3;
 /** Fixed-width score keys, so a distribution keeps its ascending order (integer-like keys would sort first). */
 const SCORE_KEY_DIGITS = 2;
@@ -135,7 +142,7 @@ export function summarizeRuns(groups: readonly ReceiptGroup[], runHours: readonl
 /** The grouped SELECT; `evaluator` must already match EVALUATOR_PATTERN. */
 export function receiptGroupsSql(evaluator: string, sinceMs: number): string {
   return `SELECT (${RECEIPT_MS_SQL} / ${HOUR_MS}) * ${HOUR_MS} AS hour_ms, evaluation_name, score_value, judge_model, `
-    + `attributes LIKE '%${JUDGE_ATTR_PREFIX}%' AS has_judge_attrs, COUNT(*) AS n `
+    + `(${HAS_JUDGE_ATTRS_SQL}) AS has_judge_attrs, COUNT(*) AS n `
     + `FROM evaluations WHERE evaluator = '${evaluator}' AND instr(r2_key, '/z') > 0 AND ${RECEIPT_MS_SQL} >= ${sinceMs} `
     + 'GROUP BY 1, 2, 3, 4, 5';
 }

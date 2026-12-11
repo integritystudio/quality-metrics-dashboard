@@ -223,7 +223,7 @@ function idFields(r: Record<string, unknown>, attrs: Record<string, unknown>): P
 }
 
 /** The judge identity the webhook has no top-level field for, under the metadata key each is sent as. */
-const JUDGE_METADATA_ATTRS = {
+export const JUDGE_METADATA_ATTRS = {
   judgeProvider: EVALUATION_ATTRS.JUDGE_PROVIDER,
   judgeTier: EVALUATION_ATTRS.JUDGE_TIER,
   judgePromptVersion: EVALUATION_ATTRS.JUDGE_PROMPT_VERSION,
