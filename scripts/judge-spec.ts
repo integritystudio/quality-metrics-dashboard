@@ -37,8 +37,11 @@ export type JudgeMode = typeof JUDGE_MODES[number];
  * Version of the rubric and output schema. Bump it on any change to a criterion's
  * text, the prompt templates or the verdict schema, so rows from either side of
  * the change can be segmented.
+ *
+ * 2 (2026-12-11): the consolidated prompt states that each criterion's value is a
+ * `{ reasoning, score }` object. 1: everything before.
  */
-export const JUDGE_PROMPT_VERSION = '1';
+export const JUDGE_PROMPT_VERSION = '2';
 
 export const JUDGE_PROVIDER_ENV = 'JUDGE_PROVIDER';
 export const JUDGE_MODEL_ENV = 'JUDGE_MODEL';

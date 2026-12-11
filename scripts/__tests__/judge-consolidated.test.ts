@@ -220,6 +220,12 @@ describe('buildConsolidatedPrompt', () => {
     const prompt = buildConsolidatedPrompt(makeTurn(), [], prepared);
     expect(prompt).toContain(`keys are exactly: ${RELEVANCE_EVAL_NAME}, ${COHERENCE_EVAL_NAME}.`);
   });
+
+  it('says what each key\'s value must be, for a judge that is sent no schema, and ends on the key list', () => {
+    const prompt = buildConsolidatedPrompt(makeTurn(), [], prepared);
+    expect(prompt).toContain(`{"${REASONING_KEY}": "<your ${REASONING_KEY}>", "${SCORE_KEY}": <integer>}, never a bare number or a string`);
+    expect(prompt.endsWith(`keys are exactly: ${RELEVANCE_EVAL_NAME}, ${COHERENCE_EVAL_NAME}.`)).toBe(true);
+  });
 });
 
 describe('buildStepsPrompt', () => {
@@ -265,6 +271,27 @@ describe('parseConsolidatedResponse', () => {
 
     expect(parsed.verdicts.has(RELEVANCE_EVAL_NAME)).toBe(false);
     expect(parsed.failures.get(RELEVANCE_EVAL_NAME)?.message).toMatch(/Invalid normalized score/);
+  });
+
+  it('takes a bare integer on the scale as the score, with no reasoning', () => {
+    const parsed = parseConsolidatedResponse(JSON.stringify({ [RELEVANCE_EVAL_NAME]: 4, [COHERENCE_EVAL_NAME]: { [REASONING_KEY]: 'flows', [SCORE_KEY]: 3 } }), PLAIN_CRITERIA);
+
+    expect(parsed.verdicts.get(RELEVANCE_EVAL_NAME)).toEqual({ reasoning: '', score: 4 });
+    expect(parsed.verdicts.get(COHERENCE_EVAL_NAME)).toEqual({ reasoning: 'flows', score: 3 });
+    expect(parsed.failures.size).toBe(0);
+  });
+
+  it.each([
+    ['a bare fraction', FRACTIONAL_SCORE],
+    ['a bare number off the scale', OUT_OF_RANGE_SCORE],
+    ['a bare string', '4'],
+    ['an array', [OUT_OF_RANGE_SCORE]],
+    ['null', null],
+  ])('refuses %s as a criterion\'s value', (_label, value) => {
+    const parsed = parseConsolidatedResponse(JSON.stringify({ [RELEVANCE_EVAL_NAME]: value, [COHERENCE_EVAL_NAME]: { [REASONING_KEY]: 'flows', [SCORE_KEY]: 3 } }), PLAIN_CRITERIA);
+
+    expect(parsed.verdicts.has(RELEVANCE_EVAL_NAME)).toBe(false);
+    expect(parsed.failures.get(RELEVANCE_EVAL_NAME)?.message).toMatch(/missing or not an object/);
   });
 
   it('records a missing criterion as a failure', () => {

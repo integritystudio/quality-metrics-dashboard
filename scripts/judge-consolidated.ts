@@ -333,7 +333,12 @@ export function buildConsolidatedPrompt(
   parts.push(...SCORE_ANCHORING_LINES);
   parts.push(
     `\nFor every criterion, write your ${REASONING_KEY} first and then give an integer ${SCORE_KEY} from ${G_EVAL_MIN_SCORE}-${G_EVAL_MAX_SCORE}. `
-    + `Respond with one JSON object whose keys are exactly: ${names.join(', ')}.`,
+    // The value's shape is said in words because not every judge is sent the schema: a batched
+    // Workers AI request carries none, and gpt-oss-120b then answered each key with something
+    // that was no object (40 of 40 verdicts, 2026-12-11). The key list stays the last sentence.
+    + `Respond with one JSON object in which each criterion's value is itself an object of the form `
+    + `{"${REASONING_KEY}": "<your ${REASONING_KEY}>", "${SCORE_KEY}": <integer>}, never a bare number or a string, `
+    + `and whose keys are exactly: ${names.join(', ')}.`,
   );
   return parts.join('\n');
 }
@@ -373,12 +378,24 @@ export async function cachedEvaluationSteps(
 // Parsing and validation
 // ---------------------------------------------------------------------------
 
+/** A whole number on the judge's scale. */
+function isValidScore(score: unknown): score is number {
+  return typeof score === 'number' && Number.isInteger(score) && VALID_SCORE_SET.has(score);
+}
+
+/**
+ * One criterion's verdict from the reply's JSON. A bare integer on the scale is
+ * taken as the score with no reasoning: a judge sent no schema may answer that
+ * way whatever the prompt says, and the score is the part a record needs (its
+ * explanation then falls back to a stock line). Any other bare value is refused.
+ */
 export function validateVerdict(name: string, value: unknown): CriterionVerdict {
+  if (isValidScore(value)) return { reasoning: '', score: value };
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new Error(`Could not parse verdict for ${name}: missing or not an object`);
   }
   const { [REASONING_KEY]: reasoning, [SCORE_KEY]: score } = value as Record<string, unknown>;
-  if (typeof score !== 'number' || !Number.isInteger(score) || !VALID_SCORE_SET.has(score)) {
+  if (!isValidScore(score)) {
     throw new Error(
       `Invalid normalized score for ${name}: ${String(score)} is not an integer in ${G_EVAL_MIN_SCORE}-${G_EVAL_MAX_SCORE}`,
     );
