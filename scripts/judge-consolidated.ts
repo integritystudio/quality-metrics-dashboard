@@ -27,6 +27,7 @@
  * with the per-criterion path, judge-quality-eval.ts distance from a reference.
  */
 
+import type { ResponseJsonSchema } from 'observability-toolkit-judge-provider';
 import { settleBatchedTurns, type BatchLLMProvider } from './judge-batch-provider.js';
 import { sanitizeForPrompt, sanitizeContextArray, safeJSONParse, type GEvalConfig } from '../../src/lib/judge/llm-as-judge.js';
 import { stripCodeFence } from '../../src/lib/judge/llm-judge-security.js';
@@ -124,11 +125,9 @@ const PARAM_LABELS: Record<GEvalConfig['evaluationParams'][number], string> = {
 // Types
 // ---------------------------------------------------------------------------
 
-export type JsonSchemaObject = Record<string, unknown>;
-
 export type ConsolidatedGenerateOptions = {
   /** When set, the call is made with `output_config.format` = this JSON schema. */
-  schema?: JsonSchemaObject;
+  schema?: ResponseJsonSchema;
 }
 
 export type ConsolidatedResponse = {
@@ -267,8 +266,8 @@ export function selectCriteria(
 // ---------------------------------------------------------------------------
 
 /** JSON schema for `output_config.format`: one required key per selected criterion, reasoning before score. */
-export function buildConsolidatedSchema(criterionNames: readonly string[]): JsonSchemaObject {
-  const verdictSchema: JsonSchemaObject = {
+export function buildConsolidatedSchema(criterionNames: readonly string[]): ResponseJsonSchema {
+  const verdictSchema: ResponseJsonSchema = {
     type: 'object',
     properties: {
       [REASONING_KEY]: { type: 'string', description: REASONING_DESCRIPTION },

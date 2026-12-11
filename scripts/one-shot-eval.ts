@@ -7,7 +7,7 @@
 import { closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { LLMProvider } from '../../src/lib/judge/llm-as-judge.js';
+import type { LLMProvider } from 'observability-toolkit-judge-provider';
 import { toDateOnly } from '../src/api/api-constants.js';
 import { CliArgError, parseCli, type CliArgs, type CliSpec } from './cli-args.js';
 import { resolveJudgeApiKey, JUDGE_API_KEY_ENV, DEFAULT_API_KEY_ENV, type JudgeApiKey } from './judge-credentials.js';

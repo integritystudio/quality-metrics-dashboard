@@ -1,7 +1,7 @@
 /** A scripted LLM for the judge: answers each prompt kind G-Eval and QAG send with a fixed reply. */
 
 import { LLMJudge } from '../../../../src/lib/judge/llm-judge-config.js';
-import type { LLMProvider } from '../../../../src/lib/judge/llm-as-judge.js';
+import type { LLMProvider } from 'observability-toolkit-judge-provider';
 
 // G-Eval makes 2 calls: (1) step generation, (2) evaluation scoring (1-5 scale).
 // QAG makes 2 calls: (1) statement extraction (JSON array), (2) verdict per statement.

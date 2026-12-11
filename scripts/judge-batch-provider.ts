@@ -20,7 +20,11 @@
  */
 
 import type Anthropic from '@anthropic-ai/sdk';
-import type { LLMProvider } from '../../src/lib/judge/llm-as-judge.js';
+import type {
+  BatchLLMProvider as SharedBatchLLMProvider,
+  GenerateOptions,
+  GenerateResult,
+} from 'observability-toolkit-judge-provider';
 import { toJudgeTokenUsage, type JudgeTokenUsage } from './judge-usage.js';
 import { TIME_MS, DURATION_MS } from '../../src/lib/core/units.js';
 import { createJudgeAnthropicClient, judgeRequestSettings, responseText } from './judge-anthropic-client.js';
@@ -31,7 +35,6 @@ type BatchRequest = Anthropic.Messages.BatchCreateParams.Request;
 type MessageBatch = Anthropic.Messages.MessageBatch;
 type BatchResultLine = Anthropic.Messages.MessageBatchIndividualResponse;
 type MessageParams = Anthropic.Messages.MessageCreateParamsNonStreaming;
-type GenerateResult = Awaited<ReturnType<LLMProvider['generate']>>;
 
 /** Polling cadence while a batch is `in_progress`. */
 // eslint-disable-next-line local/no-magic-numbers-ignore-bitwise -- the multiplier is the named constant's value
@@ -125,24 +128,18 @@ export type BatchProviderOptions = {
   onUsage?: (usage: JudgeTokenUsage) => void;
 }
 
-export type BatchLLMProvider = {
+/**
+ * The shared batch contract, with `generate()` taking {@link BatchGenerateOptions}.
+ * `flush()` ships everything queued and settles every promise handed out, in as
+ * many rounds as it takes; running out of wall clock does not reject it (the
+ * abandoned promises settle with {@link BatchWallClockExceededError}) and its
+ * {@link FlushResult} carries the wall-clock stats. `failure` is set by
+ * whichever flush hit it, including the idle auto-flush nobody awaits; the wall
+ * clock is a deadline, not a failure, and never sets it.
+ */
+export type BatchLLMProvider = SharedBatchLLMProvider<FlushResult> & {
   generate: (prompt: string, options?: BatchGenerateOptions) => Promise<GenerateResult>;
-  /**
-   * Ship everything queued and settle every promise handed out, in as many
-   * rounds as it takes. Running out of wall clock does not reject it: by then
-   * every promise is settled, the abandoned ones with
-   * {@link BatchWallClockExceededError}. The result carries the wall-clock
-   * stats so callers do not have to scrape `console.warn` output.
-   */
-  flush: () => Promise<FlushResult>;
-  /**
-   * The error that broke the run, once one has. Set by whichever flush hit it —
-   * including the idle auto-flush, which nobody awaits — so a caller that only
-   * awaited its own `flush()` can still tell the run failed. The wall clock is
-   * a deadline, not a failure, and never sets it.
-   */
-  readonly failure: Error | undefined;
-} & LLMProvider
+};
 
 /**
  * Drain a batch whose requests `inFlight` already issued: flush, then wait for every turn. Each turn comes back
@@ -156,7 +153,7 @@ export async function settleBatchedTurns<T>(provider: BatchLLMProvider, inFlight
 }
 
 /** `generate()` options: `LLMProvider`'s, with `jsonSchema` narrowed to the SDK's schema type and a per-request `maxTokens`. */
-export type BatchGenerateOptions = NonNullable<Parameters<LLMProvider['generate']>[1]> & {
+export type BatchGenerateOptions = GenerateOptions & {
   jsonSchema?: Anthropic.Messages.JSONOutputFormat['schema'];
   /** Per-request output budget; the provider's `maxTokens` when absent. A consolidated verdict needs more than one criterion's. */
   maxTokens?: number;

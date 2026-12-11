@@ -35,7 +35,8 @@ import { readFileSync, writeFileSync, unlinkSync, linkSync, renameSync } from 'n
 import { join } from 'node:path';
 import type AnthropicSdk from '@anthropic-ai/sdk';
 import pLimit from 'p-limit';
-import type { LLMProvider, ResponseJsonSchema, QagVerificationMode } from '../../src/lib/judge/llm-as-judge.js';
+import type { GenerateOptions, GenerateResult, LLMProvider } from 'observability-toolkit-judge-provider';
+import type { QagVerificationMode } from '../../src/lib/judge/llm-as-judge.js';
 import { LLMJudge, COHERENCE_CRITERIA } from '../../src/lib/judge/llm-judge-config.js';
 import { HALLUCINATION_EVAL_NAME, LLM_EVALUATOR_TYPE } from '../../src/lib/validation/dashboard-schemas.js';
 import { TIME_MS } from '../../src/lib/core/units.js';
@@ -159,10 +160,7 @@ export function anthropicProviderFor(
   model: string = DEFAULT_JUDGE_SPEC.model,
 ): LLMProvider {
   return {
-    async generate(
-      prompt: string,
-      options?: { logprobs?: boolean; jsonSchema?: ResponseJsonSchema }
-    ): Promise<{ text: string; logprobs?: Array<{ token: string; logprob: number }> }> {
+    async generate(prompt: string, options?: GenerateOptions): Promise<GenerateResult> {
       const response = await client.messages.create({
         model,
         // The backstop for a schema-constrained reply (reasoning plus score); never below 512.

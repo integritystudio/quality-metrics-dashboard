@@ -22,6 +22,7 @@
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import type { ResponseJsonSchema } from 'observability-toolkit-judge-provider';
 import { HALLUCINATION_CRITERIA } from '../../src/lib/judge/llm-judge-config.js';
 import { sanitizeContextArray, sanitizeForPrompt, safeJSONParse } from '../../src/lib/judge/llm-as-judge.js';
 import { HALLUCINATION_EVAL_NAME } from '../../src/lib/validation/dashboard-schemas.js';
@@ -29,7 +30,7 @@ import { CliArgError, exitOnCliArgError, parseCli } from './cli-args.js';
 import { runIfMain } from './cli-main.js';
 import {
   createConsolidatedProvider, evaluateTurnConsolidated, scoreCriterion,
-  type ConsolidatedCriteriaOptions, type ConsolidatedProvider, type JsonSchemaObject,
+  type ConsolidatedCriteriaOptions, type ConsolidatedProvider,
 } from './judge-consolidated.js';
 import { JUDGE_EFFORT_LEVELS, JUDGE_THINKING_MODES, type JudgeReasoningSettings } from './judge-anthropic-client.js';
 import { resolveJudgeApiKey } from './judge-credentials.js';
@@ -107,7 +108,7 @@ export type ClaimVerdict = z.infer<typeof verdictsSchema>['verdicts'][number];
 
 const stringField = { type: 'string' } as const;
 
-const CLAIMS_JSON_SCHEMA: JsonSchemaObject = {
+const CLAIMS_JSON_SCHEMA: ResponseJsonSchema = {
   type: 'object',
   properties: {
     claims: {
@@ -119,7 +120,7 @@ const CLAIMS_JSON_SCHEMA: JsonSchemaObject = {
   additionalProperties: false,
 };
 
-const VERDICTS_JSON_SCHEMA: JsonSchemaObject = {
+const VERDICTS_JSON_SCHEMA: ResponseJsonSchema = {
   type: 'object',
   properties: {
     verdicts: {
