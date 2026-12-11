@@ -1,10 +1,8 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { startRecordingServer, inOrder, type RecordingServer } from './support/recording-server.js';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { planShipment, readRedactionClientConfig, sendPlan, toTurnContentRecord, type ShipmentPlan } from '../ship-turn-content.js';
-import { DENIED_PATH_PLACEHOLDER, EMPTY_REDACTION_CLIENT_CONFIG, REDACTION_CONFIG_ENV, RedactionConfigError, loadRedactionClientConfig } from '../../../src/lib/privacy/client-config.js';
+import { formatPreview, formatPrivacyStatus, planShipment, sendPlan, toTurnContentRecord, type ShipmentPlan } from '../ship-turn-content.js';
+import { CONTENT_LEVEL_POLICIES } from '../../../src/lib/privacy/content-level.js';
+import { DENIED_PATH_PLACEHOLDER, EMPTY_REDACTION_CLIENT_CONFIG, loadRedactionClientConfig } from '../../../src/lib/privacy/client-config.js';
 import { turnFromRecord, turnsFromCloudRows } from '../judge-cloud-source.js';
 import { MAX_TOOL_ARGUMENTS_LENGTH, turnKey, type Turn } from '../judge-turns.js';
 import {
@@ -14,7 +12,7 @@ import {
 } from '../../../src/lib/core/obtool-contract.js';
 import { MAX_SANITIZE_LENGTH } from '../../../src/lib/errors/error-sanitizer.js';
 import { REDACTION_PLACEHOLDERS, REDACTION_RULESET_VERSION } from '../../../src/lib/privacy/content-redaction.js';
-import { turnContentRecordSchema, type TurnContentRecord } from '../../../src/lib/validation/api-schemas.js';
+import { turnContentRecordSchema, type PrivacyStatus, type TurnContentRecord } from '../../../src/lib/validation/api-schemas.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
 import { defined } from '../../src/__tests__/support/defined.js';
 
@@ -141,30 +139,58 @@ describe('toTurnContentRecord with the client\'s redaction config', () => {
   });
 });
 
-describe('readRedactionClientConfig', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ship-turns-config-'));
-  const file = (name: string, body: string): string => {
-    const path = join(dir, name);
-    writeFileSync(path, body);
-    return path;
-  };
+describe('what a user can see of the redaction applied', () => {
+  const SECRET_NAME = 'Jane';
 
-  it('is the defaults when the variable is unset', () => {
-    expect(readRedactionClientConfig({})).toEqual({ config: EMPTY_REDACTION_CLIENT_CONFIG, source: 'defaults' });
+  it('records which fields changed, showing only redacted text', () => {
+    const result = toTurnContentRecord(turn({ userText: `${SECRET_NAME} wrote to ${EMAIL} yesterday`, toolResults: ['untouched'] }));
+    if (!('record' in result)) throw new Error(`withheld: ${result.withheld}`);
+
+    expect(result.changes).toEqual([{ field: 'userText', excerpt: `${SECRET_NAME} wrote to ${REDACTION_PLACEHOLDERS.email} yesterday` }]);
+    expect(JSON.stringify(result.changes)).not.toContain(EMAIL);
   });
 
-  it('reads the file the variable names', () => {
-    const path = file('ok.json', JSON.stringify({ pathDenylist: ['secrets.yaml'] }));
-    const { config, source } = readRedactionClientConfig({ [REDACTION_CONFIG_ENV]: path });
-    expect(source).toBe(path);
-    expect(config.pathDenylist).toContain('secrets.yaml');
+  it('stamps the client config\'s fingerprint on the record, and the ingest schema accepts it', () => {
+    const config = loadRedactionClientConfig({ pathDenylist: ['secrets.yaml'] });
+    const result = toTurnContentRecord(turn(), config);
+    if (!('record' in result)) throw new Error(`withheld: ${result.withheld}`);
+
+    expect(result.record.redaction).toEqual({ version: REDACTION_RULESET_VERSION, changed: false, clientConfig: config.fingerprint });
+    expect(turnContentRecordSchema.safeParse(result.record).success).toBe(true);
+    expect(record(turn()).redaction).not.toHaveProperty('clientConfig');
   });
 
-  it('throws for a missing file, a file that is not JSON, and one that fails a check', () => {
-    expect(() => readRedactionClientConfig({ [REDACTION_CONFIG_ENV]: join(dir, 'absent.json') })).toThrow(/ENOENT/);
-    expect(() => readRedactionClientConfig({ [REDACTION_CONFIG_ENV]: file('bad.json', '{') })).toThrow(SyntaxError);
-    expect(() => readRedactionClientConfig({ [REDACTION_CONFIG_ENV]: file('rule.json', JSON.stringify({ customRules: [{ name: 'r', pattern: '(' }] })) }))
-      .toThrow(RedactionConfigError);
+  it('previews up to the limit of changed turns, per field', () => {
+    const plan = planShipment([
+      turn({ timestamp: at(1), userText: `mail ${EMAIL}` }),
+      turn({ timestamp: at(2) }),
+      turn({ timestamp: at(LAST_OFFSET_MS), assistantText: `reply to ${EMAIL}` }),
+    ], new Map(), { [ACCOUNT]: API_KEY });
+
+    expect(formatPreview(plan, 1)).toEqual([
+      'preview: 2 of 3 turns to send were changed by redaction; showing 1',
+      `  turn ${turnKey(turn({ timestamp: at(1) }))}`,
+      `    userText: mail ${REDACTION_PLACEHOLDERS.email}`,
+    ]);
+  });
+
+  describe('content level', () => {
+    const PLANNED_TURNS = 4;
+    const status: PrivacyStatus = {
+      orgId: 'org-1', contentLevel: 'redacted', description: CONTENT_LEVEL_POLICIES.redacted.description,
+      storesTurnText: true, omitsFreeText: false, levelSetAt: null, turnContentOptedOut: false, rulesetVersion: REDACTION_RULESET_VERSION,
+      levels: [],
+    };
+
+
+    it('says each account\'s turns would be stored, or refused at metadata or when opted out', () => {
+      expect(formatPrivacyStatus(ACCOUNT, PLANNED_TURNS, status)).toContain("content level 'redacted'");
+      expect(formatPrivacyStatus(ACCOUNT, PLANNED_TURNS, status)).toContain(`${PLANNED_TURNS} turns would be stored`);
+      expect(formatPrivacyStatus(ACCOUNT, PLANNED_TURNS, { ...status, contentLevel: 'metadata', storesTurnText: false })).toContain(`its ${PLANNED_TURNS} turns would be refused`);
+      expect(formatPrivacyStatus(ACCOUNT, PLANNED_TURNS, { ...status, turnContentOptedOut: true })).toContain('opted out');
+      expect(formatPrivacyStatus(ACCOUNT, PLANNED_TURNS, { error: 'HTTP 401' })).toContain('content level unknown (HTTP 401)');
+    });
+
   });
 });
 
@@ -205,7 +231,7 @@ describe('sendPlan', () => {
 
   const planOf = (byAccount: Array<[string, Turn[]]>): ShipmentPlan => ({
     byAccount: new Map(byAccount.map(([ref, turns]) => [ref, turns.map((t) => record(t))])),
-    discovered: 0, inCloud: 0, withheld: {}, heldForKey: {}, deniedPathResults: 0,
+    discovered: 0, inCloud: 0, withheld: {}, heldForKey: {}, deniedPathResults: 0, changes: new Map(),
   });
 
   it('posts each account its own turns as NDJSON with its key, in batches of the contract size', async () => {

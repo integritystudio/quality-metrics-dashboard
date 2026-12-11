@@ -16,14 +16,16 @@
  * with no account (unmapped or unanchored) is never sent. Re-sending is safe:
  * ingest keeps the first copy of each turn key.
  *
- * Usage: tsx ship-turn-content.ts [--days=N | --date=YYYY-MM-DD] [--dry-run]
+ * Usage: tsx ship-turn-content.ts [--days=N | --date=YYYY-MM-DD] [--dry-run] [--preview=N]
+ * `--preview=N` prints, for up to N turns to send, each field redaction changed
+ * (redacted text only), and asks obtool-api (`GET /v1/privacy`) for each
+ * account's content level, so a user sees what would leave before it does.
  * Needs OBTOOL_INGEST_URL, OBTOOL_API_URL and the OBTOOL_API_KEY* account keys.
  * OBTOOL_REDACTION_CONFIG may name a JSON file of extra redaction
  * (`customRules`, `pathDenylist`; src/lib/privacy/client-config.ts). A file
  * that cannot be read or fails a check stops the run before anything is sent.
  */
 
-import { readFileSync } from 'node:fs';
 import pLimit from 'p-limit';
 import {
   TURNS_PATH,
@@ -35,14 +37,15 @@ import {
 import { redactText, REDACTION_RULESET_VERSION, REDACTION_TRUNCATION_SENTINEL } from '../../src/lib/privacy/content-redaction.js';
 import { unredactedCategories } from '../../src/lib/privacy/redaction-patterns.js';
 import {
+  DENIED_PATH_PLACEHOLDER,
   EMPTY_REDACTION_CLIENT_CONFIG,
   REDACTION_CONFIG_ENV,
-  loadRedactionClientConfig,
   withholdDeniedPathResults,
   type RedactionClientConfig,
 } from '../../src/lib/privacy/client-config.js';
-import { turnContentKey, type TurnContentRecord, type TurnToolPart } from '../../src/lib/validation/api-schemas.js';
-import { getAccountKey } from '../../src/lib/core/constants.js';
+import { fetchPrivacyStatus, readRedactionClientConfigFile } from '../../src/lib/privacy/privacy-status.js';
+import { turnContentKey, type PrivacyStatus, type TurnContentRecord, type TurnToolPart } from '../../src/lib/validation/api-schemas.js';
+import { getAccountKey, getApiUrl } from '../../src/lib/core/constants.js';
 import { describeUnknown } from '../../src/lib/core/describe-unknown.js';
 import { toDateOnly } from '../src/api/api-constants.js';
 import { CONTENT_TYPE_HEADER, ContentType } from '../src/lib/http-constants.js';
@@ -55,7 +58,7 @@ import { anchorTurns, fitContextForJudge, fitToolPartsForJudge, turnKey, type Tu
 import { extractTurns } from './transcript-turns.js';
 import { msToNs } from './hrt.js';
 import { DRY_RUN_FLAG, JUDGE_DEFAULT_DAYS, SHIP_TURNS_EXIT_DISCOVERY_FAILED, SHIP_TURNS_EXIT_POST_FAILED, rejectRemovedFlags } from './pipeline-stages.js';
-import { exitOnCliArgError, parseCli } from './cli-args.js';
+import { exitOnCliArgError, parseCli, positiveIntArg } from './cli-args.js';
 import { runIfMain } from './cli-main.js';
 import { increment } from './collections.js';
 import { sleep } from './sleep.js';
@@ -74,7 +77,39 @@ export type WithholdReason =
   | 'unredacted'
   | 'too-large';
 
-export type RecordResult = { record: TurnContentRecord; deniedPathResults: number } | { withheld: WithholdReason };
+/** One field redaction or the denylist changed, for `--preview`: where, and the redacted text around the first change. */
+export type FieldChange = { field: string; excerpt: string };
+
+export type RecordResult =
+  | { record: TurnContentRecord; deniedPathResults: number; changes: FieldChange[] }
+  | { withheld: WithholdReason };
+
+/** Characters of redacted text `--preview` shows before and after a field's first change. */
+const PREVIEW_CONTEXT_BEFORE = 60;
+const PREVIEW_CONTEXT_AFTER = 180;
+
+/**
+ * The redacted text around the first character where it differs from the
+ * original. Only redacted text is shown: the original may hold what redaction
+ * removed.
+ */
+function changeExcerpt(original: string, redacted: string): string {
+  let at = 0;
+  while (at < original.length && at < redacted.length && original[at] === redacted[at]) at++;
+  const start = Math.max(0, at - PREVIEW_CONTEXT_BEFORE);
+  const end = Math.min(redacted.length, at + PREVIEW_CONTEXT_AFTER);
+  return `${start > 0 ? '…' : ''}${redacted.slice(start, end)}${end < redacted.length ? '…' : ''}`.replaceAll(/\s+/gu, ' ');
+}
+
+/** The record field each entry of a turn's text list fills, in the order `toTurnContentRecord` lists them. */
+function fieldLabels(contextCount: number, parts: readonly TurnToolPart[]): string[] {
+  return [
+    'userText',
+    'assistantText',
+    ...Array.from({ length: contextCount }, (_, i) => `toolContext[${i}]`),
+    ...parts.flatMap((part, i) => (part.type === TOOL_CALL_PART_TYPE ? [`toolParts[${i}].name`, `toolParts[${i}].arguments`] : [`toolParts[${i}].response`])),
+  ];
+}
 
 /**
  * The record shipped for `turn`: every text field through `redactText`, the
@@ -95,12 +130,16 @@ export function toTurnContentRecord(turn: Turn, config: RedactionClientConfig = 
   const partTexts = parts.flatMap((part) => (part.type === TOOL_CALL_PART_TYPE ? [part.name, part.arguments] : [part.response]));
   const original = [turn.userText, turn.assistantText, ...context, ...partTexts];
   const redacted = original.map((text) => redactText(text, { customRules: config.customRules }));
-  if (redacted.some((text) => text.includes(REDACTION_TRUNCATION_SENTINEL))) return { withheld: 'incomplete-redaction' };
-  if (redacted.some((text) => unredactedCategories(text).length > 0)) return { withheld: 'unredacted' };
-  if (redacted.some((text) => text.length > TURN_CONTENT_MAX_FIELD_LENGTH)) return { withheld: 'too-large' };
+  const withheld = withholdReason(redacted);
+  if (withheld !== undefined) return { withheld };
   const [userText = '', assistantText = ''] = redacted;
   const toolContext = redacted.slice(2, 2 + context.length);
   const toolParts = redactedParts(parts, redacted.slice(2 + context.length));
+  const labels = fieldLabels(context.length, parts);
+  const changes = redacted.flatMap((text, i): FieldChange[] => {
+    const before = original[i] ?? '';
+    return text !== before || text === DENIED_PATH_PLACEHOLDER ? [{ field: labels[i] ?? `field[${i}]`, excerpt: changeExcerpt(before, text) }] : [];
+  });
   return {
     record: {
       turnKey: turnContentKey(turn.sessionId, turn.timestamp),
@@ -113,10 +152,23 @@ export function toTurnContentRecord(turn: Turn, config: RedactionClientConfig = 
       assistantText,
       toolContext,
       ...(toolParts.length > 0 && { toolParts }),
-      redaction: { version: REDACTION_RULESET_VERSION, changed: denied.withheld > 0 || redacted.some((text, i) => text !== original[i]) },
+      redaction: {
+        version: REDACTION_RULESET_VERSION,
+        changed: changes.length > 0,
+        ...(config.fingerprint !== undefined && { clientConfig: config.fingerprint }),
+      },
     },
     deniedPathResults: denied.withheld,
+    changes,
   };
+}
+
+/** Why a turn's redacted texts may not be sent, or undefined when they may. */
+function withholdReason(redacted: readonly string[]): WithholdReason | undefined {
+  if (redacted.some((text) => text.includes(REDACTION_TRUNCATION_SENTINEL))) return 'incomplete-redaction';
+  if (redacted.some((text) => unredactedCategories(text).length > 0)) return 'unredacted';
+  if (redacted.some((text) => text.length > TURN_CONTENT_MAX_FIELD_LENGTH)) return 'too-large';
+  return undefined;
 }
 
 /** `parts` with their texts replaced, in order, by `texts`: the redacted name and arguments of a call, the redacted response of a result. */
@@ -138,6 +190,8 @@ export type ShipmentPlan = {
   heldForKey: Record<string, number>;
   /** Tool results withheld from records to send because they were read from a denylisted path. */
   deniedPathResults: number;
+  /** What redaction changed in each record to send, by turn key; turns it left untouched are absent. */
+  changes: Map<string, FieldChange[]>;
 };
 
 /**
@@ -150,7 +204,7 @@ export function planShipment(
   env: NodeJS.ProcessEnv,
   config: RedactionClientConfig = EMPTY_REDACTION_CLIENT_CONFIG,
 ): ShipmentPlan {
-  const plan: ShipmentPlan = { byAccount: new Map(), discovered: turns.length, inCloud: 0, withheld: {}, heldForKey: {}, deniedPathResults: 0 };
+  const plan: ShipmentPlan = { byAccount: new Map(), discovered: turns.length, inCloud: 0, withheld: {}, heldForKey: {}, deniedPathResults: 0, changes: new Map() };
   for (const turn of turns) {
     const ref = turn.identityKeyRef;
     if (ref === undefined) { increment(plan.withheld, 'no-account'); continue; }
@@ -160,6 +214,7 @@ export function planShipment(
     const result = toTurnContentRecord(turn, config);
     if ('withheld' in result) { increment(plan.withheld, result.withheld); continue; }
     plan.deniedPathResults += result.deniedPathResults;
+    if (result.changes.length > 0) plan.changes.set(result.record.turnKey, result.changes);
     const records = plan.byAccount.get(ref) ?? [];
     records.push(result.record);
     plan.byAccount.set(ref, records);
@@ -231,30 +286,54 @@ function formatPlan(plan: ShipmentPlan): string {
   return `discovered=${plan.discovered} inCloud=${plan.inCloud} toSend[${toSend}] withheld[${formatCounts(plan.withheld)}]${held}${denied}`;
 }
 
-/**
- * The client's redaction config: the file `OBTOOL_REDACTION_CONFIG` names, or
- * the defaults when it is unset. Throws when the file cannot be read, is not
- * JSON, or fails a check: a rule the user wrote must run, or nothing ships.
- */
-export function readRedactionClientConfig(env: NodeJS.ProcessEnv): { config: RedactionClientConfig; source: string } {
-  const path = asString(env[REDACTION_CONFIG_ENV]);
-  if (path === undefined) return { config: EMPTY_REDACTION_CLIENT_CONFIG, source: 'defaults' };
-  const json: unknown = JSON.parse(readFileSync(path, 'utf8'));
-  return { config: loadRedactionClientConfig(json), source: path };
+/** Shows what redaction changed in up to N turns, and each account's content level. */
+export const PREVIEW_FLAG = '--preview';
+
+/** The preview's lines for up to `limit` changed turns, and a count of the rest. */
+export function formatPreview(plan: ShipmentPlan, limit: number): string[] {
+  const records = [...plan.byAccount.values()].flat();
+  const changed = records.filter((record) => plan.changes.has(record.turnKey));
+  const lines = [`preview: ${changed.length} of ${records.length} turns to send were changed by redaction; showing ${Math.min(limit, changed.length)}`];
+  for (const record of changed.slice(0, limit)) {
+    lines.push(`  turn ${record.turnKey}`);
+    for (const change of plan.changes.get(record.turnKey) ?? []) lines.push(`    ${change.field}: ${change.excerpt}`);
+  }
+  return lines;
+}
+
+/** One line per account: what its org's level does with the turns planned for it. */
+export function formatPrivacyStatus(ref: string, turns: number, status: PrivacyStatus | { error: string }): string {
+  if ('error' in status) return `  ${ref}: content level unknown (${status.error}); ingest decides when the turns arrive`;
+  const refused = !status.storesTurnText || status.turnContentOptedOut;
+  const fate = refused ? `its ${turns} turns would be refused` : `${turns} turns would be stored`;
+  return `  ${ref}: org ${status.orgId} content level '${status.contentLevel}' (ruleset ${status.rulesetVersion}${status.turnContentOptedOut ? ', opted out' : ''}): ${fate}. ${status.description}`;
+}
+
+async function printPreview(plan: ShipmentPlan, limit: number, env: NodeJS.ProcessEnv): Promise<void> {
+  for (const line of formatPreview(plan, limit)) console.log(`${CLI_PREFIX} ${line}`);
+  console.log(`${CLI_PREFIX} content levels:`);
+  const apiUrl = getApiUrl();
+  for (const [ref, records] of plan.byAccount) {
+    const apiKey = getAccountKey(ref, env);
+    if (apiKey === undefined) continue;
+    // eslint-disable-next-line no-await-in-loop -- one account at a time keeps the lines in plan order
+    console.log(`${CLI_PREFIX} ${formatPrivacyStatus(ref, records.length, await fetchPrivacyStatus(apiUrl, apiKey))}`);
+  }
 }
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  const dryRun = exitOnCliArgError(`${CLI_PREFIX} Error:`, () => {
+  const { dryRun, previewLimit } = exitOnCliArgError(`${CLI_PREFIX} Error:`, () => {
     rejectRemovedFlags(args);
-    return parseCli(args, { switches: [DRY_RUN_FLAG] }).has(DRY_RUN_FLAG);
+    const cli = parseCli(args, { switches: [DRY_RUN_FLAG], values: [PREVIEW_FLAG] });
+    return { dryRun: cli.has(DRY_RUN_FLAG), previewLimit: positiveIntArg(PREVIEW_FLAG, cli.value(PREVIEW_FLAG)) };
   });
   const dates = readScope(resolveDateScope(args), JUDGE_DEFAULT_DAYS);
   const env = process.env;
 
   let config: RedactionClientConfig;
   try {
-    const loaded = readRedactionClientConfig(env);
+    const loaded = readRedactionClientConfigFile(env);
     config = loaded.config;
     console.log(`${CLI_PREFIX} redaction config=${loaded.source} customRules=${config.customRules.length} pathDenylist=${config.pathDenylist.length}`);
   } catch (err) {
@@ -275,6 +354,7 @@ async function main(): Promise<void> {
     return;
   }
   console.log(`${CLI_PREFIX} ${formatPlan(plan)}`);
+  if (previewLimit !== undefined) await printPreview(plan, previewLimit, env);
   if (dryRun) return;
 
   const baseUrl = asString(env[INGEST_URL_ENV]);
