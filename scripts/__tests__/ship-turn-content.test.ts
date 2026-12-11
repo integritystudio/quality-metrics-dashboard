@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { startRecordingServer, inOrder, type RecordingServer } from './support/recording-server.js';
 import { planShipment, sendPlan, toTurnContentRecord, type ShipmentPlan } from '../ship-turn-content.js';
 import { turnFromRecord, turnsFromCloudRows } from '../judge-cloud-source.js';
-import { turnKey, type Turn } from '../judge-turns.js';
+import { MAX_TOOL_ARGUMENTS_LENGTH, turnKey, type Turn } from '../judge-turns.js';
 import {
   TURNS_PATH,
   TURN_CONTENT_MAX_BATCH_SIZE,
@@ -67,6 +67,31 @@ describe('toTurnContentRecord', () => {
     expect(shipped.redaction.changed).toBe(false);
     expect(shipped).not.toHaveProperty('traceId');
     expect(shipped.spanId).toBe('0123456789abcdef');
+  });
+
+  it('redacts a tool call\'s arguments and result, keeps the tool context as it was, and leaves out tool parts a turn has none of', () => {
+    const shipped = record(turn({
+      toolResults: [`owner: ${EMAIL}`],
+      toolParts: [
+        { type: 'tool_call', id: 'toolu_1', name: 'Bash', arguments: JSON.stringify({ command: `mail ${EMAIL}` }) },
+        { type: 'tool_call_response', id: 'toolu_1', response: `sent to ${EMAIL}`, isError: true },
+      ],
+    }));
+
+    expect(shipped.toolContext).toEqual([`owner: ${REDACTION_PLACEHOLDERS.email}`]);
+    expect(shipped.toolParts).toEqual([
+      { type: 'tool_call', id: 'toolu_1', name: 'Bash', arguments: JSON.stringify({ command: `mail ${REDACTION_PLACEHOLDERS.email}` }) },
+      { type: 'tool_call_response', id: 'toolu_1', response: `sent to ${REDACTION_PLACEHOLDERS.email}`, isError: true },
+    ]);
+    expect(turnContentRecordSchema.safeParse(shipped).success).toBe(true);
+    expect(record(turn())).not.toHaveProperty('toolParts');
+  });
+
+  it('cuts a call\'s arguments to the judge\'s cap', () => {
+    const shipped = record(turn({ toolParts: [{ type: 'tool_call', id: 'toolu_1', name: 'Write', arguments: 'x'.repeat(MAX_TOOL_ARGUMENTS_LENGTH * 2) }] }));
+
+    expect(shipped.toolParts?.[0]).toMatchObject({ arguments: expect.stringMatching(/truncated/) as string });
+    expect((shipped.toolParts?.[0] as { arguments: string }).arguments.length).toBe(MAX_TOOL_ARGUMENTS_LENGTH);
   });
 
   it('withholds a turn whose redaction was truncated', () => {
@@ -167,5 +192,15 @@ describe('turnsFromCloudRows', () => {
       userText: shipped.userText, assistantText: shipped.assistantText, toolResults: shipped.toolContext, responseId: 'msg_1',
     });
     expect(withoutContent).toBe(1);
+  });
+
+  it('gives a turn back its tool parts', () => {
+    const toolParts = [
+      { type: 'tool_call' as const, id: 'toolu_1', name: 'Read', arguments: '{}' },
+      { type: 'tool_call_response' as const, id: 'toolu_1', response: 'body' },
+    ];
+    const shipped = record(turn({ toolParts }));
+
+    expect(turnFromRecord(shipped).toolParts).toEqual(toolParts);
   });
 });

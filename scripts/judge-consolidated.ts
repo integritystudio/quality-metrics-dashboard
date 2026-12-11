@@ -46,7 +46,9 @@ import {
   G_EVAL_MAX_STEPS,
 } from '../../src/lib/judge/llm-judge-constants.js';
 import { HALLUCINATION_EVAL_NAME } from '../../src/lib/validation/dashboard-schemas.js';
-import { type Turn, fitContextForJudge, judgeRecord } from './judge-turns.js';
+import { type Turn, fitContextForJudge, fitToolPartsForJudge, judgeRecord } from './judge-turns.js';
+import type { TurnToolPart } from '../../src/lib/validation/api-schemas.js';
+import { TOOL_CALL_PART_TYPE } from '../../src/lib/core/obtool-contract.js';
 import {
   type EvalRecord,
   SESSION_ID_PREVIEW_LEN,
@@ -295,6 +297,27 @@ Format: a plain numbered list, one step per line ("1. ...", "2. ..."). No JSON, 
 }
 
 /**
+ * A turn's tool parts as numbered lines: each call with its tool's name and
+ * arguments, then its result under it (marked when the tool reported an error).
+ * A result whose call fell outside the kept parts is shown as such, not dropped.
+ */
+export function toolCallLines(toolParts: readonly TurnToolPart[]): string[] {
+  const numberOf = new Map<string, number>();
+  const lines: string[] = [];
+  for (const part of toolParts) {
+    if (part.type === TOOL_CALL_PART_TYPE) {
+      numberOf.set(part.id, numberOf.size + 1);
+      lines.push(`${numberOf.size}. ${sanitizeForPrompt(part.name)} ${sanitizeForPrompt(part.arguments)}`);
+      continue;
+    }
+    const number = numberOf.get(part.id);
+    const label = `${number === undefined ? 'result of an earlier call' : `result of call ${number}`}${part.isError === true ? ' (the tool reported an error)' : ''}`;
+    lines.push(`   ${label}: ${sanitizeForPrompt(part.response)}`);
+  }
+  return lines;
+}
+
+/**
  * One prompt: the turn content once, then every criterion with its criteria
  * text and evaluation steps, then the per-criterion path's score anchoring.
  */
@@ -318,8 +341,10 @@ export function buildConsolidatedPrompt(
   if (usesParam('output')) {
     parts.push(`\nOutput: ${sanitizeForPrompt(turn.assistantText)}`);
   }
-  if (usesParam('context') && toolContext.length > 0) {
-    parts.push(`\nContext: ${sanitizeContextArray([...toolContext]).join('\n')}`);
+  if (usesParam('context')) {
+    const toolParts = fitToolPartsForJudge(turn.toolParts ?? []);
+    if (toolParts.length > 0) parts.push(`\nContext (the turn's tool calls, in order, each with its result):\n${toolCallLines(toolParts).join('\n')}`);
+    else if (toolContext.length > 0) parts.push(`\nContext: ${sanitizeContextArray([...toolContext]).join('\n')}`);
   }
 
   for (const { config, steps } of prepared) {

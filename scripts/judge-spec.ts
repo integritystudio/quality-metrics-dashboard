@@ -38,10 +38,12 @@ export type JudgeMode = typeof JUDGE_MODES[number];
  * text, the prompt templates or the verdict schema, so rows from either side of
  * the change can be segmented.
  *
+ * 3 (2026-12-11): a turn with tool parts is shown its tool calls, each with its name,
+ * arguments and result, in order (`Tool calls:`), in place of the bare results.
  * 2 (2026-12-11): the consolidated prompt states that each criterion's value is a
  * `{ reasoning, score }` object. 1: everything before.
  */
-export const JUDGE_PROMPT_VERSION = '2';
+export const JUDGE_PROMPT_VERSION = '3';
 
 export const JUDGE_PROVIDER_ENV = 'JUDGE_PROVIDER';
 export const JUDGE_MODEL_ENV = 'JUDGE_MODEL';

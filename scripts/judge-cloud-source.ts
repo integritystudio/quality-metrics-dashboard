@@ -172,6 +172,7 @@ export function turnFromRecord(record: TurnContentRecord): Turn {
     userText: record.userText,
     assistantText: record.assistantText,
     toolResults: record.toolContext,
+    ...(record.toolParts && record.toolParts.length > 0 && { toolParts: record.toolParts }),
     ...(record.responseId && { responseId: record.responseId }),
   };
 }

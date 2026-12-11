@@ -8,7 +8,8 @@ import { sanitizeForPrompt } from '../../src/lib/judge/llm-as-judge.js';
 import { transcriptEntrySchema, type TranscriptEntry } from '../../src/lib/validation/dashboard-schemas.js';
 import { streamJsonlWithValidation } from '../src/lib/dashboard-file-utils.js';
 import { HOME } from './evaluation-constants.js';
-import { extractTextFromContent, extractToolResults, isSystemPrompt, isToolResultOnly, type Turn } from './judge-turns.js';
+import { extractTextFromContent, extractToolParts, extractToolResults, isSystemPrompt, isToolResultOnly, MAX_TOOL_PARTS, type Turn } from './judge-turns.js';
+import type { TurnToolPart } from '../../src/lib/validation/api-schemas.js';
 
 /** Maximum characters per turn to prevent oversized LLM prompts and token explosion */
 export const MAX_TURN_TEXT_LEN = 8000;
@@ -140,7 +141,7 @@ function completedTurn(
   info: TranscriptInfo,
   message: TranscriptMessage,
   pendingUser: PendingUser,
-  toolResults: readonly string[],
+  tool: { results: readonly string[]; parts: readonly TurnToolPart[] },
 ): Turn | null {
   const assistantText = extractTextFromContent(message.content);
   if (!assistantText) return null;
@@ -151,7 +152,8 @@ function completedTurn(
     timestamp: pendingUser.timestamp,
     userText: pendingUser.text,
     assistantText: sanitizeForPrompt(assistantText, MAX_TURN_TEXT_LEN),
-    toolResults: toolResults.slice(-MAX_TOOL_RESULTS_PER_TURN),
+    toolResults: tool.results.slice(-MAX_TOOL_RESULTS_PER_TURN),
+    ...(tool.parts.length > 0 && { toolParts: tool.parts.slice(-MAX_TOOL_PARTS) }),
     ...(message.id && { responseId: message.id }),
   };
 }
@@ -160,6 +162,7 @@ export async function extractTurns(info: TranscriptInfo): Promise<Turn[]> {
   const turns: Turn[] = [];
   let pendingUser: PendingUser | null = null;
   const accumulatedToolResults: string[] = [];
+  const accumulatedToolParts: TurnToolPart[] = [];
 
   for await (const entry of streamJsonlWithValidation(info.path, transcriptEntrySchema)) {
     if (isForkStart(entry)) {
@@ -167,6 +170,7 @@ export async function extractTurns(info: TranscriptInfo): Promise<Turn[]> {
       turns.length = 0;
       pendingUser = null;
       accumulatedToolResults.length = 0;
+      accumulatedToolParts.length = 0;
       continue;
     }
     const message = evaluableMessage(entry);
@@ -175,17 +179,23 @@ export async function extractTurns(info: TranscriptInfo): Promise<Turn[]> {
     if (entry.type === 'user' && message.role === 'user') {
       const toolRes = extractToolResults(message.content);
       if (toolRes.length > 0) accumulatedToolResults.push(...toolRes);
+      accumulatedToolParts.push(...extractToolParts(message.content));
       // A skipped user entry leaves the previous pending turn in place.
       pendingUser = pendingUserFrom(message.content, entry.timestamp) ?? pendingUser;
       continue;
     }
 
-    if (entry.type === 'assistant' && message.role === 'assistant' && pendingUser) {
-      const turn = completedTurn(info, message, pendingUser, accumulatedToolResults);
-      if (!turn) continue;
-      turns.push(turn);
-      pendingUser = null;
-      accumulatedToolResults.length = 0;
+    if (entry.type === 'assistant' && message.role === 'assistant') {
+      const calls = extractToolParts(message.content);
+      const turn = pendingUser ? completedTurn(info, message, pendingUser, { results: accumulatedToolResults, parts: accumulatedToolParts }) : null;
+      if (turn) {
+        turns.push(turn);
+        pendingUser = null;
+        accumulatedToolResults.length = 0;
+        accumulatedToolParts.length = 0;
+      }
+      // Calls in the message that closes a turn go with the results that follow it, as those results do.
+      accumulatedToolParts.push(...calls);
     }
   }
 

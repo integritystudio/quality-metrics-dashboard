@@ -183,6 +183,46 @@ describe('extractTurns', () => {
     })]);
   });
 
+  it('keeps each tool call with its result, in order, as tool_call and tool_call_response parts', async () => {
+    const call = (id: string, name: string, input: object): object => transcriptMessage('assistant', [{ type: 'tool_use', id, name, input }]);
+    const result = (id: string, content: string, isError = false): object => user([{ type: 'tool_result', tool_use_id: id, content, ...(isError && { is_error: true }) }]);
+
+    const [only] = await extract(
+      user('Read the config'),
+      call('toolu_1', 'Read', { file_path: 'config.ts' }),
+      result('toolu_1', 'export const PORT = 3001'),
+      call('toolu_2', 'Bash', { command: 'npm test' }),
+      result('toolu_2', '1 failed', true),
+      assistant('The port is 3001; one test fails.'),
+    );
+
+    expect(only?.toolResults).toEqual(['export const PORT = 3001', '1 failed']);
+    expect(only?.toolParts).toEqual([
+      { type: 'tool_call', id: 'toolu_1', name: 'Read', arguments: '{"file_path":"config.ts"}' },
+      { type: 'tool_call_response', id: 'toolu_1', response: 'export const PORT = 3001' },
+      { type: 'tool_call', id: 'toolu_2', name: 'Bash', arguments: '{"command":"npm test"}' },
+      { type: 'tool_call_response', id: 'toolu_2', response: '1 failed', isError: true },
+    ]);
+  });
+
+  it('gives a call made in the message that closes a turn to the next turn, with its result', async () => {
+    const closing = transcriptMessage('assistant', [{ type: 'text', text: 'Reading it now.' }, { type: 'tool_use', id: 'toolu_9', name: 'Read', input: {} }]);
+
+    const [first, second] = await extract(
+      user('First'),
+      closing,
+      user([{ type: 'tool_result', tool_use_id: 'toolu_9', content: 'file body' }]),
+      user('Second'),
+      assistant('Done.'),
+    );
+
+    expect(first?.toolParts).toBeUndefined();
+    expect(second?.toolParts).toEqual([
+      { type: 'tool_call', id: 'toolu_9', name: 'Read', arguments: '{}' },
+      { type: 'tool_call_response', id: 'toolu_9', response: 'file body' },
+    ]);
+  });
+
   it('skips a system prompt', async () => {
     expect(await extract(user('<system-reminder>hook info</system-reminder>'), assistant('Response'))).toEqual([]);
   });

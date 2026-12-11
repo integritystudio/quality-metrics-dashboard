@@ -216,6 +216,38 @@ describe('buildConsolidatedPrompt', () => {
     expect(withContext).toContain(TOOL_RESULT);
   });
 
+  it('shows a turn\'s tool calls in order, each with its name, arguments and result, in place of the bare results', () => {
+    const withContext = [{ config: TOOL_CORRECTNESS_CRITERIA, steps: FAKE_STEPS }];
+    const turn = makeTurn({
+      toolResults: ['bare result'],
+      toolParts: [
+        { type: 'tool_call_response', id: 'toolu_0', response: 'from before the kept calls' },
+        { type: 'tool_call', id: 'toolu_1', name: 'Read', arguments: '{"file_path":"config.ts"}' },
+        { type: 'tool_call_response', id: 'toolu_1', response: 'export const PORT = 3001' },
+        { type: 'tool_call', id: 'toolu_2', name: 'Bash', arguments: '{"command":"npm test"}' },
+        { type: 'tool_call_response', id: 'toolu_2', response: '1 failed', isError: true },
+      ],
+    });
+
+    const prompt = buildConsolidatedPrompt(turn, ['bare result'], withContext);
+
+    expect(prompt).toContain([
+      "Context (the turn's tool calls, in order, each with its result):",
+      '   result of an earlier call: from before the kept calls',
+      '1. Read {"file_path":"config.ts"}',
+      '   result of call 1: export const PORT = 3001',
+      '2. Bash {"command":"npm test"}',
+      '   result of call 2 (the tool reported an error): 1 failed',
+    ].join('\n'));
+    expect(prompt).not.toContain('bare result');
+  });
+
+  it('shows the bare results of a turn shipped without tool parts', () => {
+    const prompt = buildConsolidatedPrompt(makeTurn({ toolResults: ['bare result'] }), ['bare result'], [{ config: TOOL_CORRECTNESS_CRITERIA, steps: FAKE_STEPS }]);
+
+    expect(prompt).toContain('Context: bare result');
+  });
+
   it('names the exact JSON keys expected', () => {
     const prompt = buildConsolidatedPrompt(makeTurn(), [], prepared);
     expect(prompt).toContain(`keys are exactly: ${RELEVANCE_EVAL_NAME}, ${COHERENCE_EVAL_NAME}.`);

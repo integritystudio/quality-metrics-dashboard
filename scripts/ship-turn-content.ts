@@ -26,10 +26,11 @@ import {
   TURN_CONTENT_MAX_BATCH_SIZE,
   TURN_CONTENT_MAX_FIELD_LENGTH,
   TURN_CONTENT_OPTED_OUT_CODE,
+  TOOL_CALL_PART_TYPE,
 } from '../../src/lib/core/obtool-contract.js';
 import { redactText, REDACTION_RULESET_VERSION, REDACTION_TRUNCATION_SENTINEL } from '../../src/lib/privacy/content-redaction.js';
 import { unredactedCategories } from '../../src/lib/privacy/redaction-patterns.js';
-import { turnContentKey, type TurnContentRecord } from '../../src/lib/validation/api-schemas.js';
+import { turnContentKey, type TurnContentRecord, type TurnToolPart } from '../../src/lib/validation/api-schemas.js';
 import { getAccountKey } from '../../src/lib/core/constants.js';
 import { describeUnknown } from '../../src/lib/core/describe-unknown.js';
 import { toDateOnly } from '../src/api/api-constants.js';
@@ -39,7 +40,7 @@ import { dateScopeBounds, queryEachAccount } from './cloud-trace-source.js';
 import { readScope, resolveDateScope } from './derive-evaluations.js';
 import { formatCounts, INGEST_URL_ENV, INGEST_URL_NOT_SET_MESSAGE, INTER_BATCH_DELAY_MS, postBatch } from './evaluation-delivery.js';
 import { discoverCloudSessions } from './judge-cloud-source.js';
-import { anchorTurns, fitContextForJudge, turnKey, type Turn } from './judge-turns.js';
+import { anchorTurns, fitContextForJudge, fitToolPartsForJudge, turnKey, type Turn } from './judge-turns.js';
 import { extractTurns } from './transcript-turns.js';
 import { msToNs } from './hrt.js';
 import { DRY_RUN_FLAG, JUDGE_DEFAULT_DAYS, SHIP_TURNS_EXIT_DISCOVERY_FAILED, SHIP_TURNS_EXIT_POST_FAILED, rejectRemovedFlags } from './pipeline-stages.js';
@@ -66,17 +67,24 @@ export type RecordResult = { record: TurnContentRecord } | { withheld: WithholdR
 
 /**
  * The record shipped for `turn`: every text field through `redactText`, the
- * tool context fitted as the judge fits it first. Withheld when redaction
- * reports truncation (the sentinel), when a field still matches a rule (a
- * redactor fault ingest would refuse anyway), or when a field outgrows the cap.
+ * tool context and tool parts fitted as the judge fits them first. A tool part's
+ * texts (a call's name and arguments, a result's response) are redacted and
+ * checked like the rest. Withheld when redaction reports truncation (the
+ * sentinel), when a field still matches a rule (a redactor fault ingest would
+ * refuse anyway), or when a field outgrows the cap.
  */
 export function toTurnContentRecord(turn: Turn): RecordResult {
-  const original = [turn.userText, turn.assistantText, ...fitContextForJudge(turn.toolResults)];
+  const context = fitContextForJudge(turn.toolResults);
+  const parts = fitToolPartsForJudge(turn.toolParts ?? []);
+  const partTexts = parts.flatMap((part) => (part.type === TOOL_CALL_PART_TYPE ? [part.name, part.arguments] : [part.response]));
+  const original = [turn.userText, turn.assistantText, ...context, ...partTexts];
   const redacted = original.map((text) => redactText(text));
   if (redacted.some((text) => text.includes(REDACTION_TRUNCATION_SENTINEL))) return { withheld: 'incomplete-redaction' };
   if (redacted.some((text) => unredactedCategories(text).length > 0)) return { withheld: 'unredacted' };
   if (redacted.some((text) => text.length > TURN_CONTENT_MAX_FIELD_LENGTH)) return { withheld: 'too-large' };
-  const [userText = '', assistantText = '', ...toolContext] = redacted;
+  const [userText = '', assistantText = ''] = redacted;
+  const toolContext = redacted.slice(2, 2 + context.length);
+  const toolParts = redactedParts(parts, redacted.slice(2 + context.length));
   return {
     record: {
       turnKey: turnContentKey(turn.sessionId, turn.timestamp),
@@ -88,9 +96,19 @@ export function toTurnContentRecord(turn: Turn): RecordResult {
       userText,
       assistantText,
       toolContext,
+      ...(toolParts.length > 0 && { toolParts }),
       redaction: { version: REDACTION_RULESET_VERSION, changed: redacted.some((text, i) => text !== original[i]) },
     },
   };
+}
+
+/** `parts` with their texts replaced, in order, by `texts`: the redacted name and arguments of a call, the redacted response of a result. */
+function redactedParts(parts: readonly TurnToolPart[], texts: readonly string[]): TurnToolPart[] {
+  let at = 0;
+  const next = (): string => texts[at++] ?? '';
+  return parts.map((part): TurnToolPart => (part.type === TOOL_CALL_PART_TYPE
+    ? { ...part, name: next(), arguments: next() }
+    : { ...part, response: next() }));
 }
 
 export type ShipmentPlan = {
