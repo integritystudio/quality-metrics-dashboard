@@ -50,6 +50,11 @@ export type Turn = {
   spanId?: string;
   /** API response id of the turn's assistant message — semconv `gen_ai.response.id`. */
   responseId?: string;
+  /**
+   * The session's working directory when the turn closed, against which the
+   * path denylist resolves a relative tool path. Never shipped.
+   */
+  cwd?: string;
 }
 
 /**

@@ -141,7 +141,7 @@ function completedTurn(
   info: TranscriptInfo,
   message: TranscriptMessage,
   pendingUser: PendingUser,
-  tool: { results: readonly string[]; parts: readonly TurnToolPart[] },
+  tool: { results: readonly string[]; parts: readonly TurnToolPart[]; cwd: string | undefined },
 ): Turn | null {
   const assistantText = extractTextFromContent(message.content);
   if (!assistantText) return null;
@@ -155,6 +155,7 @@ function completedTurn(
     toolResults: tool.results.slice(-MAX_TOOL_RESULTS_PER_TURN),
     ...(tool.parts.length > 0 && { toolParts: tool.parts.slice(-MAX_TOOL_PARTS) }),
     ...(message.id && { responseId: message.id }),
+    ...(tool.cwd !== undefined && { cwd: tool.cwd }),
   };
 }
 
@@ -187,7 +188,7 @@ export async function extractTurns(info: TranscriptInfo): Promise<Turn[]> {
 
     if (entry.type === 'assistant' && message.role === 'assistant') {
       const calls = extractToolParts(message.content);
-      const turn = pendingUser ? completedTurn(info, message, pendingUser, { results: accumulatedToolResults, parts: accumulatedToolParts }) : null;
+      const turn = pendingUser ? completedTurn(info, message, pendingUser, { results: accumulatedToolResults, parts: accumulatedToolParts, cwd: entry.cwd }) : null;
       if (turn) {
         turns.push(turn);
         pendingUser = null;

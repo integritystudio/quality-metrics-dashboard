@@ -183,6 +183,12 @@ describe('extractTurns', () => {
     })]);
   });
 
+  it('carries the working directory of the entry that closes the turn, for the path denylist', async () => {
+    const [turn] = await extract(user('Fix the bug'), { ...assistant('Fixed'), cwd: '/repo/secrets' });
+    expect(turn?.cwd).toBe('/repo/secrets');
+    expect((await extract(user('Fix the bug'), assistant('Fixed')))[0]).not.toHaveProperty('cwd');
+  });
+
   it('keeps each tool call with its result, in order, as tool_call and tool_call_response parts', async () => {
     const call = (id: string, name: string, input: object): object => transcriptMessage('assistant', [{ type: 'tool_use', id, name, input }]);
     const result = (id: string, content: string, isError = false): object => user([{ type: 'tool_result', tool_use_id: id, content, ...(isError && { is_error: true }) }]);
