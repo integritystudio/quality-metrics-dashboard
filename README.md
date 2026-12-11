@@ -85,7 +85,7 @@ parent's `kv-sync` Workflow builds those hourly from the cloud.
 |------|--------|--------|
 | 0. Hook gap check | `hook-gap-check.ts` | Flags background sessions whose turns ran without hooks (local transcripts, read-only) |
 | 1. Derive | `derive-evaluations.ts` | Rule-based: tool_correctness, evaluation_latency, task_completion, handoff_correctness, plus the five agent heuristics from local transcripts, over spans the cloud holds for the last 7 days (`--days=7 --post-days=2`); the last 2 days are POSTed straight to ingest. Never posts a record dated before 2026-11-22T01:01Z (`DERIVE_NO_REPOST_BEFORE_MS`) |
-| 2. Ship turns | `ship-turn-content.ts` | Redacts each judge turn from this machine's transcripts and POSTs it to ingest `/v1/turns` under its own account |
+| 2. Ship turns | `ship-turn-content.ts` | Redacts each judge turn from this machine's transcripts and POSTs it to ingest `/v1/turns` under its own account. It applies the built-in rules, the client config the file `OBTOOL_REDACTION_CONFIG` names (custom rules, path denylist) and the categories the account's org turned off; `--preview=N` shows what changed |
 | 3. Judge | `judge-evaluations.ts` | LLM-based: relevance, coherence, faithfulness, hallucination, over turns the cloud lists for the last 7 days (`--days=7`; turn text is read back from `GET /v1/turns`, never a local transcript), POSTed straight to ingest; a failed post waits in `.judge-pending.jsonl` for the next run |
 
 The four rule metrics, calibration and the input-drift check also run in the parent's derive
