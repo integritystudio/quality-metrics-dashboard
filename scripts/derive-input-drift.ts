@@ -7,17 +7,11 @@
 
 import { ascending } from 'd3-array';
 import type { LocalTraceSpan } from '../../src/lib/validation/dashboard-schemas.js';
-import { GENAI_CORE_ATTRIBUTES } from '../../src/lib/otel/genai-attributes.js';
+import { isSubagentInvocation } from '../../src/lib/otel/invoke-agent-spans.js';
 import { toDateOnly } from '../src/api/api-constants.js';
 import { AGENT_FINALIZE_SPAN, AGENT_PREPARE_SPAN, isToolSpan, toolSuccessOf } from './derive-rule-metrics.js';
 import { hrtToISO } from './hrt.js';
 
-/**
- * `gen_ai.operation.name` of the synthetic `invoke_agent <agent>` span each agent
- * invocation emits, whatever the hook spans are named. No other span carries it, so
- * this counts one span per invocation; before 2026-09-29 the hook spans carried it too.
- */
-const INVOKE_AGENT_OPERATION = 'invoke_agent';
 /** Fewer tool spans than this in a day cannot tell a renamed attribute from a few hooks that failed before recording one. */
 export const DRIFT_MIN_TOOL_SPANS = 20;
 /** A day's tool spans may lack a success flag up to this share; past it the flag has most likely been renamed. */
@@ -39,7 +33,11 @@ export function tallyDayInputs(spans: readonly LocalTraceSpan[], dateScope: Read
     let day = days.get(date);
     if (!day) days.set(date, day = { agentEvidence: 0, agentMatched: 0, toolSpans: 0, toolMissingSuccess: 0 });
     const attrs = span.attributes;
-    if (attrs[GENAI_CORE_ATTRIBUTES.OPERATION_NAME] === INVOKE_AGENT_OPERATION) day.agentEvidence++;
+    // The synthetic `invoke_agent <agent>` span each subagent invocation emits, whatever the
+    // hook spans are named: one per invocation (before 2026-09-29 the hook spans carried the
+    // operation too). Main-loop turn spans (hooks 1.2.0) share the operation but have no agent
+    // name, and a day of turns with no subagent is no evidence of a renamed hook span.
+    if (isSubagentInvocation(attrs)) day.agentEvidence++;
     if (span.name === AGENT_PREPARE_SPAN || span.name === AGENT_FINALIZE_SPAN) day.agentMatched++;
     if (isToolSpan(span)) {
       day.toolSpans++;

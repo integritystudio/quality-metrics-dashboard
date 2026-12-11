@@ -655,6 +655,26 @@ describe('detectInputDrift', () => {
     ]);
   });
 
+  // hooks 1.2.0 writes a nameless `invoke_agent` span per main-loop turn.
+  const mainLoopTurnSpan: TraceSpan = {
+    ...syntheticInvokeSpan,
+    spanId: 'span-turn1',
+    name: 'invoke_agent',
+    attributes: { [SESSION_ATTRIBUTES.ID]: 'sess-agents', [GENAI_CORE_ATTRIBUTES.OPERATION_NAME]: 'invoke_agent' },
+  };
+
+  it('is quiet on a day of main-loop turns with no subagent', () => {
+    expect(detectInputDrift([mainLoopTurnSpan, { ...mainLoopTurnSpan, spanId: 'span-turn2' }], null)).toEqual([]);
+  });
+
+  it('counts subagent invocations only, beside main-loop turns', () => {
+    const spans = [...agentSpans('hook:agent.lifecycle.finalize').map(span => withoutOperation(span)), syntheticInvokeSpan, mainLoopTurnSpan];
+
+    expect(detectInputDrift(spans, null)).toEqual([
+      expect.stringMatching(new RegExp(`^${DAY}: 1 spans record agent invocations, but none is named`)),
+    ]);
+  });
+
   it('flags a day where most tool spans carry no success flag under the key derive reads', () => {
     const renamed = toolSpans(TOOL_SPANS_PER_DAY, { 'integritystudio.tool.succeeded': true });
 
