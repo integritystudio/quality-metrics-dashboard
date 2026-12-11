@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { startRecordingServer, inOrder, type RecordingServer } from './support/recording-server.js';
-import { formatPreview, formatPrivacyStatus, planShipment, sendPlan, toTurnContentRecord, type ShipmentPlan } from '../ship-turn-content.js';
+import { disabledCategoriesByAccount, formatPreview, formatPrivacyStatus, planShipment, sendPlan, toTurnContentRecord, type ShipmentPlan } from '../ship-turn-content.js';
 import { CONTENT_LEVEL_POLICIES } from '../../../src/lib/privacy/content-level.js';
 import { DENIED_PATH_PLACEHOLDER, EMPTY_REDACTION_CLIENT_CONFIG, loadRedactionClientConfig } from '../../../src/lib/privacy/client-config.js';
 import { turnFromRecord, turnsFromCloudRows } from '../judge-cloud-source.js';
@@ -23,6 +23,8 @@ const OTHER_API_KEY = 'ship-other-key';
 const SESSION_ID = '0a1b2c3d-1111-2222-3333-444455556666';
 const TIMESTAMP = '2026-11-19T10:00:00.000Z';
 const EMAIL = 'someone@example.com';
+/** Characters after `ghp_` in a GitHub token the secret rule matches. */
+const GITHUB_TOKEN_BODY_LENGTH = 36;
 
 function turn(overrides: Partial<Turn> = {}): Turn {
   return {
@@ -134,7 +136,7 @@ describe('toTurnContentRecord with the client\'s redaction config', () => {
   });
 
   it('counts denied results in the plan', () => {
-    const plan = planShipment([envRead], new Map(), { [ACCOUNT]: API_KEY }, EMPTY_REDACTION_CLIENT_CONFIG);
+    const plan = planShipment([envRead], new Map(), { [ACCOUNT]: API_KEY }, { config: EMPTY_REDACTION_CLIENT_CONFIG });
     expect(plan.deniedPathResults).toBe(1);
   });
 });
@@ -174,12 +176,31 @@ describe('what a user can see of the redaction applied', () => {
     ]);
   });
 
+  it('leaves the categories the org turned off, says so on the record, and still redacts the rest', () => {
+    const result = toTurnContentRecord(turn({ userText: `mail ${EMAIL} from 10.0.0.1, key gh${'p_'}${'A'.repeat(GITHUB_TOKEN_BODY_LENGTH)}` }), undefined, ['email']);
+    if (!('record' in result)) throw new Error(`withheld: ${result.withheld}`);
+
+    expect(result.record.userText).toBe(`mail ${EMAIL} from ${REDACTION_PLACEHOLDERS.ipAddress}, key ${REDACTION_PLACEHOLDERS.secret}`);
+    expect(result.record.redaction.disabledCategories).toEqual(['email']);
+    expect(turnContentRecordSchema.safeParse(result.record).success).toBe(true);
+  });
+
+  it('turns categories off only for accounts whose status was read, and only disableable ones', () => {
+    const base = { orgId: 'o', contentLevel: 'redacted' as const, description: '', storesTurnText: true, omitsFreeText: false, levelSetAt: null, turnContentOptedOut: false, rulesetVersion: REDACTION_RULESET_VERSION, disableableCategories: [], changes: [], levels: [] };
+    const byAccount = disabledCategoriesByAccount(new Map<string, PrivacyStatus | { error: string }>([
+      [ACCOUNT, { ...base, disabledCategories: ['ipAddress'] }],
+      [OTHER_ACCOUNT, { error: 'HTTP 503' }],
+      ['OBTOOL_API_KEY_NONE', { ...base, disabledCategories: [] }],
+    ]));
+    expect([...byAccount]).toEqual([[ACCOUNT, ['ipAddress']]]);
+  });
+
   describe('content level', () => {
     const PLANNED_TURNS = 4;
     const status: PrivacyStatus = {
       orgId: 'org-1', contentLevel: 'redacted', description: CONTENT_LEVEL_POLICIES.redacted.description,
       storesTurnText: true, omitsFreeText: false, levelSetAt: null, turnContentOptedOut: false, rulesetVersion: REDACTION_RULESET_VERSION,
-      levels: [],
+      disabledCategories: [], disableableCategories: [], changes: [], levels: [],
     };
 
 

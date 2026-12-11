@@ -35,7 +35,8 @@ import {
   TOOL_CALL_PART_TYPE,
 } from '../../src/lib/core/obtool-contract.js';
 import { redactText, REDACTION_RULESET_VERSION, REDACTION_TRUNCATION_SENTINEL } from '../../src/lib/privacy/content-redaction.js';
-import { unredactedCategories } from '../../src/lib/privacy/redaction-patterns.js';
+import { unredactedCategories, type RedactionCategory } from '../../src/lib/privacy/redaction-patterns.js';
+import { isDisableableCategory, type DisableableRedactionCategory } from '../../src/lib/privacy/content-level.js';
 import {
   DENIED_PATH_PLACEHOLDER,
   EMPTY_REDACTION_CLIENT_CONFIG,
@@ -121,16 +122,22 @@ function fieldLabels(contextCount: number, parts: readonly TurnToolPart[]): stri
  *
  * `config` adds the client's own redaction: a tool result read from a
  * denylisted path is withheld before anything else, and the custom rules run
- * after the built-in ones.
+ * after the built-in ones. `disabled` are the categories the turn's org turned
+ * off (`GET /v1/privacy`, migration 0038): their matches are left in place,
+ * and the record says so, which ingest checks against the org's setting.
  */
-export function toTurnContentRecord(turn: Turn, config: RedactionClientConfig = EMPTY_REDACTION_CLIENT_CONFIG): RecordResult {
+export function toTurnContentRecord(
+  turn: Turn,
+  config: RedactionClientConfig = EMPTY_REDACTION_CLIENT_CONFIG,
+  disabled: readonly DisableableRedactionCategory[] = [],
+): RecordResult {
   const denied = withholdDeniedPathResults(turn, config.pathDenylist);
   const context = fitContextForJudge(denied.toolResults);
   const parts = fitToolPartsForJudge(denied.toolParts ?? []);
   const partTexts = parts.flatMap((part) => (part.type === TOOL_CALL_PART_TYPE ? [part.name, part.arguments] : [part.response]));
   const original = [turn.userText, turn.assistantText, ...context, ...partTexts];
-  const redacted = original.map((text) => redactText(text, { customRules: config.customRules }));
-  const withheld = withholdReason(redacted);
+  const redacted = original.map((text) => redactText(text, { customRules: config.customRules, disabledCategories: [...disabled] }));
+  const withheld = withholdReason(redacted, new Set(disabled));
   if (withheld !== undefined) return { withheld };
   const [userText = '', assistantText = ''] = redacted;
   const toolContext = redacted.slice(2, 2 + context.length);
@@ -152,21 +159,27 @@ export function toTurnContentRecord(turn: Turn, config: RedactionClientConfig = 
       assistantText,
       toolContext,
       ...(toolParts.length > 0 && { toolParts }),
-      redaction: {
-        version: REDACTION_RULESET_VERSION,
-        changed: changes.length > 0,
-        ...(config.fingerprint !== undefined && { clientConfig: config.fingerprint }),
-      },
+      redaction: redactionInfo(changes.length > 0, config, disabled),
     },
     deniedPathResults: denied.withheld,
     changes,
   };
 }
 
+/** The record's `redaction` field: the ruleset, whether anything changed, and what the client and the org added or turned off. */
+function redactionInfo(changed: boolean, config: RedactionClientConfig, disabled: readonly DisableableRedactionCategory[]): TurnContentRecord['redaction'] {
+  return {
+    version: REDACTION_RULESET_VERSION,
+    changed,
+    ...(config.fingerprint !== undefined && { clientConfig: config.fingerprint }),
+    ...(disabled.length > 0 && { disabledCategories: [...disabled] }),
+  };
+}
+
 /** Why a turn's redacted texts may not be sent, or undefined when they may. */
-function withholdReason(redacted: readonly string[]): WithholdReason | undefined {
+function withholdReason(redacted: readonly string[], skipped: ReadonlySet<RedactionCategory>): WithholdReason | undefined {
   if (redacted.some((text) => text.includes(REDACTION_TRUNCATION_SENTINEL))) return 'incomplete-redaction';
-  if (redacted.some((text) => unredactedCategories(text).length > 0)) return 'unredacted';
+  if (redacted.some((text) => unredactedCategories(text, skipped).length > 0)) return 'unredacted';
   if (redacted.some((text) => text.length > TURN_CONTENT_MAX_FIELD_LENGTH)) return 'too-large';
   return undefined;
 }
@@ -179,6 +192,12 @@ function redactedParts(parts: readonly TurnToolPart[], texts: readonly string[])
     ? { ...part, name: next(), arguments: next() }
     : { ...part, response: next() }));
 }
+
+/** The client's own redaction, and the categories each account's org turned off. */
+export type ShipmentOptions = {
+  config?: RedactionClientConfig;
+  disabledByAccount?: ReadonlyMap<string, readonly DisableableRedactionCategory[]>;
+};
 
 export type ShipmentPlan = {
   /** Records to POST, by account env var. */
@@ -202,7 +221,7 @@ export function planShipment(
   turns: readonly Turn[],
   inCloud: ReadonlyMap<string, ReadonlySet<string>>,
   env: NodeJS.ProcessEnv,
-  config: RedactionClientConfig = EMPTY_REDACTION_CLIENT_CONFIG,
+  { config = EMPTY_REDACTION_CLIENT_CONFIG, disabledByAccount = new Map() }: ShipmentOptions = {},
 ): ShipmentPlan {
   const plan: ShipmentPlan = { byAccount: new Map(), discovered: turns.length, inCloud: 0, withheld: {}, heldForKey: {}, deniedPathResults: 0, changes: new Map() };
   for (const turn of turns) {
@@ -211,7 +230,7 @@ export function planShipment(
     if (ref === null) { increment(plan.withheld, 'unmapped-account'); continue; }
     if (inCloud.get(ref)?.has(turnKey(turn))) { plan.inCloud++; continue; }
     if (getAccountKey(ref, env) === undefined) { increment(plan.heldForKey, ref); continue; }
-    const result = toTurnContentRecord(turn, config);
+    const result = toTurnContentRecord(turn, config, disabledByAccount.get(ref));
     if ('withheld' in result) { increment(plan.withheld, result.withheld); continue; }
     plan.deniedPathResults += result.deniedPathResults;
     if (result.changes.length > 0) plan.changes.set(result.record.turnKey, result.changes);
@@ -306,19 +325,44 @@ export function formatPrivacyStatus(ref: string, turns: number, status: PrivacyS
   if ('error' in status) return `  ${ref}: content level unknown (${status.error}); ingest decides when the turns arrive`;
   const refused = !status.storesTurnText || status.turnContentOptedOut;
   const fate = refused ? `its ${turns} turns would be refused` : `${turns} turns would be stored`;
-  return `  ${ref}: org ${status.orgId} content level '${status.contentLevel}' (ruleset ${status.rulesetVersion}${status.turnContentOptedOut ? ', opted out' : ''}): ${fate}. ${status.description}`;
+  const off = status.disabledCategories.length > 0 ? `, ${status.disabledCategories.join(', ')} not redacted` : '';
+  return `  ${ref}: org ${status.orgId} content level '${status.contentLevel}' (ruleset ${status.rulesetVersion}${off}${status.turnContentOptedOut ? ', opted out' : ''}): ${fate}. ${status.description}`;
 }
 
-async function printPreview(plan: ShipmentPlan, limit: number, env: NodeJS.ProcessEnv): Promise<void> {
+function printPreview(plan: ShipmentPlan, limit: number, statuses: ReadonlyMap<string, AccountPrivacy>): void {
   for (const line of formatPreview(plan, limit)) console.log(`${CLI_PREFIX} ${line}`);
   console.log(`${CLI_PREFIX} content levels:`);
-  const apiUrl = getApiUrl();
   for (const [ref, records] of plan.byAccount) {
-    const apiKey = getAccountKey(ref, env);
-    if (apiKey === undefined) continue;
-    // eslint-disable-next-line no-await-in-loop -- one account at a time keeps the lines in plan order
-    console.log(`${CLI_PREFIX} ${formatPrivacyStatus(ref, records.length, await fetchPrivacyStatus(apiUrl, apiKey))}`);
+    const status = statuses.get(ref);
+    if (status !== undefined) console.log(`${CLI_PREFIX} ${formatPrivacyStatus(ref, records.length, status)}`);
   }
+}
+
+type AccountPrivacy = PrivacyStatus | { error: string };
+
+/** Each account's privacy status, read once with its own key, for the accounts `turns` would ship under. */
+async function loadAccountPrivacy(turns: readonly Turn[], env: NodeJS.ProcessEnv): Promise<Map<string, AccountPrivacy>> {
+  const refs = [...new Set(turns.map((turn) => turn.identityKeyRef).filter((ref): ref is string => typeof ref === 'string'))];
+  const apiUrl = getApiUrl();
+  const entries = await Promise.all(refs.map(async (ref): Promise<[string, AccountPrivacy] | undefined> => {
+    const apiKey = getAccountKey(ref, env);
+    return apiKey === undefined ? undefined : [ref, await fetchPrivacyStatus(apiUrl, apiKey)];
+  }));
+  return new Map(entries.filter((entry) => entry !== undefined));
+}
+
+/**
+ * The categories each account's org turned off. An account whose status could
+ * not be read turns nothing off: every category is redacted, never fewer.
+ */
+export function disabledCategoriesByAccount(statuses: ReadonlyMap<string, AccountPrivacy>): Map<string, DisableableRedactionCategory[]> {
+  const result = new Map<string, DisableableRedactionCategory[]>();
+  for (const [ref, status] of statuses) {
+    if ('error' in status) continue;
+    const off = status.disabledCategories.filter((category) => isDisableableCategory(category));
+    if (off.length > 0) result.set(ref, off);
+  }
+  return result;
 }
 
 async function main(): Promise<void> {
@@ -344,9 +388,15 @@ async function main(): Promise<void> {
   }
 
   let plan: ShipmentPlan;
+  let statuses: Map<string, AccountPrivacy>;
   try {
     const turns = await discoverLocalTurns(dates, env);
-    plan = planShipment(turns, await loadCloudTurnKeys(dates, env), env, config);
+    statuses = await loadAccountPrivacy(turns, env);
+    for (const [ref, status] of statuses) {
+      if ('error' in status) console.warn(`${CLI_PREFIX} ${ref}: privacy status unread (${status.error}); every category is redacted`);
+      else if (status.disabledCategories.length > 0) console.log(`${CLI_PREFIX} ${ref}: org turned off ${status.disabledCategories.join(', ')}`);
+    }
+    plan = planShipment(turns, await loadCloudTurnKeys(dates, env), env, { config, disabledByAccount: disabledCategoriesByAccount(statuses) });
   } catch (err) {
     // Nothing was sent; the next run covers the same window.
     console.error(`${CLI_PREFIX} discovery failed: ${describeUnknown(err)}`);
@@ -354,7 +404,7 @@ async function main(): Promise<void> {
     return;
   }
   console.log(`${CLI_PREFIX} ${formatPlan(plan)}`);
-  if (previewLimit !== undefined) await printPreview(plan, previewLimit, env);
+  if (previewLimit !== undefined) printPreview(plan, previewLimit, statuses);
   if (dryRun) return;
 
   const baseUrl = asString(env[INGEST_URL_ENV]);
