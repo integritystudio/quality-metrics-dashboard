@@ -11,7 +11,7 @@ import type { z } from 'zod';
 import type { AppSession, DashboardPermission } from '../src/types/auth.js';
 import { PERMISSION } from '../src/lib/org-rbac.js';
 import { HttpStatus } from '../src/lib/http-constants.js';
-import { ERR_AUTH_UNAVAILABLE, ERR_FORBIDDEN, ERR_INTERNAL, ERR_INVALID_REQUEST_BODY, ERR_UNAUTHORIZED } from './error-messages.js';
+import { ERR_AUTH_UNAVAILABLE, ERR_AUTH_UNCONFIGURED, ERR_FORBIDDEN, ERR_INTERNAL, ERR_INVALID_REQUEST_BODY, ERR_UNAUTHORIZED } from './error-messages.js';
 
 export type Bindings = {
   DASHBOARD: KVNamespace;
@@ -81,6 +81,14 @@ export function forbidden(c: AppContext): Response {
 /** 503: the client retries it, as it never retries a 401. */
 export function authUnavailable(c: AppContext): Response {
   return c.json({ error: ERR_AUTH_UNAVAILABLE }, HttpStatus.ServiceUnavailable);
+}
+
+/**
+ * 503: a setting token verification needs is not set, so no token is accepted. Not
+ * `authUnavailable`: no retry passes until someone sets it.
+ */
+export function authUnconfigured(c: AppContext): Response {
+  return c.json({ error: ERR_AUTH_UNCONFIGURED }, HttpStatus.ServiceUnavailable);
 }
 
 export function internalError(c: AppContext, error: string = ERR_INTERNAL): Response {

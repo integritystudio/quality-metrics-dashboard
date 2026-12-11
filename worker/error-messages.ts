@@ -5,6 +5,7 @@
  */
 
 export const ERR_AUTH_UNAVAILABLE = 'Authentication service unavailable';
+export const ERR_AUTH_UNCONFIGURED = 'Authentication is not configured';
 export const ERR_UNAUTHORIZED = 'Unauthorized';
 export const ERR_FORBIDDEN = 'Forbidden';
 export const ERR_INTERNAL = 'Internal server error';

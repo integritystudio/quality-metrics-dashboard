@@ -90,6 +90,25 @@ describe('upstream failures are 503', () => {
   });
 });
 
+// Auth review F2, error-and-limit-handling.md step 9: jose skips the `aud` check when given no
+// audience, so an unset AUTH0_AUDIENCE must refuse every token rather than accept any the tenant issued.
+describe('an unset AUTH0_AUDIENCE refuses every token', () => {
+  it.each<[string, () => Promise<string>]>([
+    ['a token for this API', () => tenant.sign({ sub: AUTH0_ID })],
+    ['a token the tenant issued for another API', () => tenant.sign({ sub: AUTH0_ID, audience: 'https://other.api.dev' })],
+  ])('answers 503 to %s, and fetches no key set', async (_label, mint) => {
+    const token = await mint();
+    const fetched: string[] = [];
+    vi.stubGlobal('fetch', (url: string) => { fetched.push(url); return noUpstream(); });
+
+    const res = await app.request('/api/me', { headers: { Authorization: `Bearer ${token}` } }, makeWorkerEnv({ AUTH0_AUDIENCE: '' }), makeCtx());
+
+    expect(res.status).toBe(HttpStatus.ServiceUnavailable);
+    expect(await res.json()).toEqual({ error: 'Authentication is not configured' });
+    expect(fetched).toEqual([]);
+  });
+});
+
 describe('Supabase reads during auth', () => {
   const APP_USER_ID = 'a0000000-0000-4000-8000-000000000051';
   const orgEnv = () => makeWorkerEnv({ HOME_ORG_ID: 'a0000000-0000-4000-8000-0000000000aa', STAFF_USER_IDS: NO_STAFF_USER_IDS });

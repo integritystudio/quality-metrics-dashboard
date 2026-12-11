@@ -14,6 +14,7 @@ import { ROLES } from '../src/lib/roles.js';
 import {
   abort,
   authUnavailable,
+  authUnconfigured,
   factory,
   forbidden,
   internalError,
@@ -175,8 +176,19 @@ function applyTestBypass(c: AppContext, jwt: string | null): boolean {
   return true;
 }
 
-/** The verified token's `sub`. A rejected token is 401; failing to reach Auth0 is 503. */
+/**
+ * The verified token's `sub`. A rejected token is 401; failing to reach Auth0 is 503.
+ *
+ * An unset AUTH0_AUDIENCE refuses every token, 503, before anything is verified: jose skips the
+ * `aud` check when given no audience, so the Worker would accept a token the tenant issued for
+ * any other API, or an ID token, as if it were for this one (auth review F2;
+ * docs/reliability/error-and-limit-handling.md step 9). api-gateway does the same (dfe4af9).
+ */
 async function verifiedAuth0Id(c: AppContext, jwt: string): Promise<string> {
+  if (!c.env.AUTH0_AUDIENCE) {
+    console.error('[auth] AUTH0_AUDIENCE is not set; refusing every token rather than skipping the audience check');
+    abort(authUnconfigured(c));
+  }
   let jwtPayload: Record<string, unknown>;
   try {
     const { payload } = await jwtVerify(jwt, getJwks(c.env.AUTH0_DOMAIN), {
