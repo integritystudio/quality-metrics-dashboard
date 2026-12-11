@@ -1,6 +1,10 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { startRecordingServer, inOrder, type RecordingServer } from './support/recording-server.js';
-import { planShipment, sendPlan, toTurnContentRecord, type ShipmentPlan } from '../ship-turn-content.js';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { planShipment, readRedactionClientConfig, sendPlan, toTurnContentRecord, type ShipmentPlan } from '../ship-turn-content.js';
+import { DENIED_PATH_PLACEHOLDER, EMPTY_REDACTION_CLIENT_CONFIG, REDACTION_CONFIG_ENV, RedactionConfigError, loadRedactionClientConfig } from '../../../src/lib/privacy/client-config.js';
 import { turnFromRecord, turnsFromCloudRows } from '../judge-cloud-source.js';
 import { MAX_TOOL_ARGUMENTS_LENGTH, turnKey, type Turn } from '../judge-turns.js';
 import {
@@ -100,6 +104,70 @@ describe('toTurnContentRecord', () => {
   });
 });
 
+describe('toTurnContentRecord with the client\'s redaction config', () => {
+  const ENV_TEXT = 'API_TOKEN=abc123';
+  const envRead = turn({
+    toolResults: [ENV_TEXT],
+    toolParts: [
+      { type: 'tool_call', id: 'toolu_env', name: 'Read', arguments: JSON.stringify({ file_path: '/repo/.env' }) },
+      { type: 'tool_call_response', id: 'toolu_env', response: ENV_TEXT },
+    ],
+  });
+
+  it('withholds a result read from a denylisted file, by default, and keeps the call', () => {
+    const result = toTurnContentRecord(envRead);
+    if (!('record' in result)) throw new Error(`withheld: ${result.withheld}`);
+
+    expect(result.deniedPathResults).toBe(1);
+    expect(result.record.toolContext).toEqual([DENIED_PATH_PLACEHOLDER]);
+    expect(result.record.toolParts?.[1]).toMatchObject({ response: DENIED_PATH_PLACEHOLDER });
+    expect(result.record.toolParts?.[0]).toMatchObject({ name: 'Read' });
+    expect(result.record.redaction.changed).toBe(true);
+    expect(JSON.stringify(result.record)).not.toContain('abc123');
+    expect(turnContentRecordSchema.safeParse(result.record).success).toBe(true);
+  });
+
+  it('applies the config\'s custom rules after the built-in ones', () => {
+    const config = loadRedactionClientConfig({ customRules: [{ name: 'acme', pattern: 'ACME-\\d{6}', placeholder: '[ACME-ID]' }] });
+    const shipped = toTurnContentRecord(turn({ userText: `see ACME-123456 and ${EMAIL}` }), config);
+    if (!('record' in shipped)) throw new Error(`withheld: ${shipped.withheld}`);
+
+    expect(shipped.record.userText).toBe(`see [ACME-ID] and ${REDACTION_PLACEHOLDERS.email}`);
+  });
+
+  it('counts denied results in the plan', () => {
+    const plan = planShipment([envRead], new Map(), { [ACCOUNT]: API_KEY }, EMPTY_REDACTION_CLIENT_CONFIG);
+    expect(plan.deniedPathResults).toBe(1);
+  });
+});
+
+describe('readRedactionClientConfig', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ship-turns-config-'));
+  const file = (name: string, body: string): string => {
+    const path = join(dir, name);
+    writeFileSync(path, body);
+    return path;
+  };
+
+  it('is the defaults when the variable is unset', () => {
+    expect(readRedactionClientConfig({})).toEqual({ config: EMPTY_REDACTION_CLIENT_CONFIG, source: 'defaults' });
+  });
+
+  it('reads the file the variable names', () => {
+    const path = file('ok.json', JSON.stringify({ pathDenylist: ['secrets.yaml'] }));
+    const { config, source } = readRedactionClientConfig({ [REDACTION_CONFIG_ENV]: path });
+    expect(source).toBe(path);
+    expect(config.pathDenylist).toContain('secrets.yaml');
+  });
+
+  it('throws for a missing file, a file that is not JSON, and one that fails a check', () => {
+    expect(() => readRedactionClientConfig({ [REDACTION_CONFIG_ENV]: join(dir, 'absent.json') })).toThrow(/ENOENT/);
+    expect(() => readRedactionClientConfig({ [REDACTION_CONFIG_ENV]: file('bad.json', '{') })).toThrow(SyntaxError);
+    expect(() => readRedactionClientConfig({ [REDACTION_CONFIG_ENV]: file('rule.json', JSON.stringify({ customRules: [{ name: 'r', pattern: '(' }] })) }))
+      .toThrow(RedactionConfigError);
+  });
+});
+
 describe('planShipment', () => {
   const env = { [ACCOUNT]: API_KEY };
 
@@ -137,7 +205,7 @@ describe('sendPlan', () => {
 
   const planOf = (byAccount: Array<[string, Turn[]]>): ShipmentPlan => ({
     byAccount: new Map(byAccount.map(([ref, turns]) => [ref, turns.map((t) => record(t))])),
-    discovered: 0, inCloud: 0, withheld: {}, heldForKey: {},
+    discovered: 0, inCloud: 0, withheld: {}, heldForKey: {}, deniedPathResults: 0,
   });
 
   it('posts each account its own turns as NDJSON with its key, in batches of the contract size', async () => {

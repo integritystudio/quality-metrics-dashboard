@@ -18,8 +18,12 @@
  *
  * Usage: tsx ship-turn-content.ts [--days=N | --date=YYYY-MM-DD] [--dry-run]
  * Needs OBTOOL_INGEST_URL, OBTOOL_API_URL and the OBTOOL_API_KEY* account keys.
+ * OBTOOL_REDACTION_CONFIG may name a JSON file of extra redaction
+ * (`customRules`, `pathDenylist`; src/lib/privacy/client-config.ts). A file
+ * that cannot be read or fails a check stops the run before anything is sent.
  */
 
+import { readFileSync } from 'node:fs';
 import pLimit from 'p-limit';
 import {
   TURNS_PATH,
@@ -30,6 +34,13 @@ import {
 } from '../../src/lib/core/obtool-contract.js';
 import { redactText, REDACTION_RULESET_VERSION, REDACTION_TRUNCATION_SENTINEL } from '../../src/lib/privacy/content-redaction.js';
 import { unredactedCategories } from '../../src/lib/privacy/redaction-patterns.js';
+import {
+  EMPTY_REDACTION_CLIENT_CONFIG,
+  REDACTION_CONFIG_ENV,
+  loadRedactionClientConfig,
+  withholdDeniedPathResults,
+  type RedactionClientConfig,
+} from '../../src/lib/privacy/client-config.js';
 import { turnContentKey, type TurnContentRecord, type TurnToolPart } from '../../src/lib/validation/api-schemas.js';
 import { getAccountKey } from '../../src/lib/core/constants.js';
 import { describeUnknown } from '../../src/lib/core/describe-unknown.js';
@@ -63,7 +74,7 @@ export type WithholdReason =
   | 'unredacted'
   | 'too-large';
 
-export type RecordResult = { record: TurnContentRecord } | { withheld: WithholdReason };
+export type RecordResult = { record: TurnContentRecord; deniedPathResults: number } | { withheld: WithholdReason };
 
 /**
  * The record shipped for `turn`: every text field through `redactText`, the
@@ -72,13 +83,18 @@ export type RecordResult = { record: TurnContentRecord } | { withheld: WithholdR
  * checked like the rest. Withheld when redaction reports truncation (the
  * sentinel), when a field still matches a rule (a redactor fault ingest would
  * refuse anyway), or when a field outgrows the cap.
+ *
+ * `config` adds the client's own redaction: a tool result read from a
+ * denylisted path is withheld before anything else, and the custom rules run
+ * after the built-in ones.
  */
-export function toTurnContentRecord(turn: Turn): RecordResult {
-  const context = fitContextForJudge(turn.toolResults);
-  const parts = fitToolPartsForJudge(turn.toolParts ?? []);
+export function toTurnContentRecord(turn: Turn, config: RedactionClientConfig = EMPTY_REDACTION_CLIENT_CONFIG): RecordResult {
+  const denied = withholdDeniedPathResults(turn, config.pathDenylist);
+  const context = fitContextForJudge(denied.toolResults);
+  const parts = fitToolPartsForJudge(denied.toolParts ?? []);
   const partTexts = parts.flatMap((part) => (part.type === TOOL_CALL_PART_TYPE ? [part.name, part.arguments] : [part.response]));
   const original = [turn.userText, turn.assistantText, ...context, ...partTexts];
-  const redacted = original.map((text) => redactText(text));
+  const redacted = original.map((text) => redactText(text, { customRules: config.customRules }));
   if (redacted.some((text) => text.includes(REDACTION_TRUNCATION_SENTINEL))) return { withheld: 'incomplete-redaction' };
   if (redacted.some((text) => unredactedCategories(text).length > 0)) return { withheld: 'unredacted' };
   if (redacted.some((text) => text.length > TURN_CONTENT_MAX_FIELD_LENGTH)) return { withheld: 'too-large' };
@@ -97,8 +113,9 @@ export function toTurnContentRecord(turn: Turn): RecordResult {
       assistantText,
       toolContext,
       ...(toolParts.length > 0 && { toolParts }),
-      redaction: { version: REDACTION_RULESET_VERSION, changed: redacted.some((text, i) => text !== original[i]) },
+      redaction: { version: REDACTION_RULESET_VERSION, changed: denied.withheld > 0 || redacted.some((text, i) => text !== original[i]) },
     },
+    deniedPathResults: denied.withheld,
   };
 }
 
@@ -119,6 +136,8 @@ export type ShipmentPlan = {
   withheld: Record<string, number>;
   /** Turns whose account key is not in this environment, by account. */
   heldForKey: Record<string, number>;
+  /** Tool results withheld from records to send because they were read from a denylisted path. */
+  deniedPathResults: number;
 };
 
 /**
@@ -129,16 +148,18 @@ export function planShipment(
   turns: readonly Turn[],
   inCloud: ReadonlyMap<string, ReadonlySet<string>>,
   env: NodeJS.ProcessEnv,
+  config: RedactionClientConfig = EMPTY_REDACTION_CLIENT_CONFIG,
 ): ShipmentPlan {
-  const plan: ShipmentPlan = { byAccount: new Map(), discovered: turns.length, inCloud: 0, withheld: {}, heldForKey: {} };
+  const plan: ShipmentPlan = { byAccount: new Map(), discovered: turns.length, inCloud: 0, withheld: {}, heldForKey: {}, deniedPathResults: 0 };
   for (const turn of turns) {
     const ref = turn.identityKeyRef;
     if (ref === undefined) { increment(plan.withheld, 'no-account'); continue; }
     if (ref === null) { increment(plan.withheld, 'unmapped-account'); continue; }
     if (inCloud.get(ref)?.has(turnKey(turn))) { plan.inCloud++; continue; }
     if (getAccountKey(ref, env) === undefined) { increment(plan.heldForKey, ref); continue; }
-    const result = toTurnContentRecord(turn);
+    const result = toTurnContentRecord(turn, config);
     if ('withheld' in result) { increment(plan.withheld, result.withheld); continue; }
+    plan.deniedPathResults += result.deniedPathResults;
     const records = plan.byAccount.get(ref) ?? [];
     records.push(result.record);
     plan.byAccount.set(ref, records);
@@ -206,7 +227,20 @@ async function discoverLocalTurns(dates: ReadonlySet<string>, env: NodeJS.Proces
 function formatPlan(plan: ShipmentPlan): string {
   const toSend = [...plan.byAccount].map(([ref, records]) => `${ref}=${records.length}`).join(' ') || 'none';
   const held = Object.keys(plan.heldForKey).length > 0 ? ` heldForKey[${formatCounts(plan.heldForKey)}]` : '';
-  return `discovered=${plan.discovered} inCloud=${plan.inCloud} toSend[${toSend}] withheld[${formatCounts(plan.withheld)}]${held}`;
+  const denied = plan.deniedPathResults > 0 ? ` deniedPathResults=${plan.deniedPathResults}` : '';
+  return `discovered=${plan.discovered} inCloud=${plan.inCloud} toSend[${toSend}] withheld[${formatCounts(plan.withheld)}]${held}${denied}`;
+}
+
+/**
+ * The client's redaction config: the file `OBTOOL_REDACTION_CONFIG` names, or
+ * the defaults when it is unset. Throws when the file cannot be read, is not
+ * JSON, or fails a check: a rule the user wrote must run, or nothing ships.
+ */
+export function readRedactionClientConfig(env: NodeJS.ProcessEnv): { config: RedactionClientConfig; source: string } {
+  const path = asString(env[REDACTION_CONFIG_ENV]);
+  if (path === undefined) return { config: EMPTY_REDACTION_CLIENT_CONFIG, source: 'defaults' };
+  const json: unknown = JSON.parse(readFileSync(path, 'utf8'));
+  return { config: loadRedactionClientConfig(json), source: path };
 }
 
 async function main(): Promise<void> {
@@ -218,10 +252,22 @@ async function main(): Promise<void> {
   const dates = readScope(resolveDateScope(args), JUDGE_DEFAULT_DAYS);
   const env = process.env;
 
+  let config: RedactionClientConfig;
+  try {
+    const loaded = readRedactionClientConfig(env);
+    config = loaded.config;
+    console.log(`${CLI_PREFIX} redaction config=${loaded.source} customRules=${config.customRules.length} pathDenylist=${config.pathDenylist.length}`);
+  } catch (err) {
+    // Not a soft exit: the run would ship without rules the user asked for, and only they can fix the file.
+    console.error(`${CLI_PREFIX} ${REDACTION_CONFIG_ENV} refused, nothing sent: ${describeUnknown(err)}`);
+    process.exitCode = 1;
+    return;
+  }
+
   let plan: ShipmentPlan;
   try {
     const turns = await discoverLocalTurns(dates, env);
-    plan = planShipment(turns, await loadCloudTurnKeys(dates, env), env);
+    plan = planShipment(turns, await loadCloudTurnKeys(dates, env), env, config);
   } catch (err) {
     // Nothing was sent; the next run covers the same window.
     console.error(`${CLI_PREFIX} discovery failed: ${describeUnknown(err)}`);
