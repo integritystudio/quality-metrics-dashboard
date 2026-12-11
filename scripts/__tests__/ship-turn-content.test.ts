@@ -12,7 +12,7 @@ import {
 } from '../../../src/lib/core/obtool-contract.js';
 import { MAX_SANITIZE_LENGTH } from '../../../src/lib/errors/error-sanitizer.js';
 import { REDACTION_PLACEHOLDERS, REDACTION_RULESET_VERSION } from '../../../src/lib/privacy/content-redaction.js';
-import { turnContentRecordSchema, type PrivacyStatus, type TurnContentRecord } from '../../../src/lib/validation/api-schemas.js';
+import { turnContentRecordSchema, type PrivacyStatus, type TurnContentRecord, type TurnToolPart } from '../../../src/lib/validation/api-schemas.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
 import { defined } from '../../src/__tests__/support/defined.js';
 
@@ -26,17 +26,29 @@ const EMAIL = 'someone@example.com';
 /** Characters after `ghp_` in a GitHub token the secret rule matches. */
 const GITHUB_TOKEN_BODY_LENGTH = 36;
 
+/** A Read call and its result for each text, as a transcript pairs them: a result with no call is withheld. */
+function readParts(texts: readonly string[]): TurnToolPart[] {
+  return texts.flatMap((response, i): TurnToolPart[] => [
+    { type: 'tool_call', id: `toolu_read${i}`, name: 'Read', arguments: JSON.stringify({ file_path: `/repo/f${i}.ts` }) },
+    { type: 'tool_call_response', id: `toolu_read${i}`, response },
+  ]);
+}
+
+/** A turn whose tool results each come with their Read call, unless `overrides` names its own `toolParts`. */
 function turn(overrides: Partial<Turn> = {}): Turn {
+  const toolResults = overrides.toolResults ?? ['config read'];
+  const toolParts = 'toolParts' in overrides ? overrides.toolParts : readParts(toolResults);
   return {
     sessionId: SESSION_ID,
     traceId: '',
     timestamp: TIMESTAMP,
     userText: 'How do I configure the flush?',
     assistantText: 'Set the cron.',
-    toolResults: ['config read'],
     identityKeyRef: ACCOUNT,
     spanId: '0123456789abcdef',
     ...overrides,
+    toolResults,
+    ...(toolParts && toolParts.length > 0 && { toolParts }),
   };
 }
 
@@ -75,24 +87,24 @@ describe('toTurnContentRecord', () => {
 
   it('redacts a tool call\'s arguments and result, keeps the tool context as it was, and leaves out tool parts a turn has none of', () => {
     const shipped = record(turn({
-      toolResults: [`owner: ${EMAIL}`],
+      toolResults: [`sent to ${EMAIL}`],
       toolParts: [
         { type: 'tool_call', id: 'toolu_1', name: 'Bash', arguments: JSON.stringify({ command: `mail ${EMAIL}` }) },
         { type: 'tool_call_response', id: 'toolu_1', response: `sent to ${EMAIL}`, isError: true },
       ],
     }));
 
-    expect(shipped.toolContext).toEqual([`owner: ${REDACTION_PLACEHOLDERS.email}`]);
+    expect(shipped.toolContext).toEqual([`sent to ${REDACTION_PLACEHOLDERS.email}`]);
     expect(shipped.toolParts).toEqual([
       { type: 'tool_call', id: 'toolu_1', name: 'Bash', arguments: JSON.stringify({ command: `mail ${REDACTION_PLACEHOLDERS.email}` }) },
       { type: 'tool_call_response', id: 'toolu_1', response: `sent to ${REDACTION_PLACEHOLDERS.email}`, isError: true },
     ]);
     expect(turnContentRecordSchema.safeParse(shipped).success).toBe(true);
-    expect(record(turn())).not.toHaveProperty('toolParts');
+    expect(record(turn({ toolResults: [] }))).not.toHaveProperty('toolParts');
   });
 
   it('cuts a call\'s arguments to the judge\'s cap', () => {
-    const shipped = record(turn({ toolParts: [{ type: 'tool_call', id: 'toolu_1', name: 'Write', arguments: 'x'.repeat(MAX_TOOL_ARGUMENTS_LENGTH * 2) }] }));
+    const shipped = record(turn({ toolParts: [{ type: 'tool_call', id: 'toolu_1', name: 'Write', arguments: JSON.stringify({ file_path: '/repo/a.ts', content: 'x'.repeat(MAX_TOOL_ARGUMENTS_LENGTH * 2) }) }] }));
 
     expect(shipped.toolParts?.[0]).toMatchObject({ arguments: expect.stringMatching(/truncated/) as string });
     expect((shipped.toolParts?.[0] as { arguments: string }).arguments.length).toBe(MAX_TOOL_ARGUMENTS_LENGTH);
@@ -304,7 +316,7 @@ describe('turnsFromCloudRows', () => {
     expect(turns).toEqual([turnFromRecord(shipped)]);
     expect(turns[0]).toEqual({
       sessionId: SESSION_ID, traceId: 'trace-1', timestamp: TIMESTAMP,
-      userText: shipped.userText, assistantText: shipped.assistantText, toolResults: shipped.toolContext, responseId: 'msg_1',
+      userText: shipped.userText, assistantText: shipped.assistantText, toolResults: shipped.toolContext, toolParts: shipped.toolParts, responseId: 'msg_1',
     });
     expect(withoutContent).toBe(1);
   });
