@@ -61,7 +61,7 @@ export type SessionEntryInput = {
   sessionId: string;
   /** The session's spans, newest start first. */
   spans: TraceSpan[];
-  /** The evaluations on the session's traces, newest id first. */
+  /** The evaluations on the session's traces, in the order the read returned them: newest id first from the Worker's D1 reader; newest timestamp, then newest id, from obtool-api. */
   evaluations: EvaluationResult[];
   /** The evaluation read was cut short, so every evaluation-derived field is partial. */
   evaluationsTruncated: boolean;

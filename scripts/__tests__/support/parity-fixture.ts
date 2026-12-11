@@ -66,7 +66,8 @@ export function serveParityFixture(rows: ParityRows): ParityFixture {
   beforeAll(async () => {
     fixture = await createFixtureServer({ dateWindow: true });
     process.env.OBTOOL_API_URL = fixture.url;
-    // obtool-api serves the newest id first: descending ids keep fixture order as served order.
+    // The fixture serves rows in the order given. obtool-api serves the newest timestamp first, then the
+    // newest id: descending ids keep fixture order as served order among rows that share a timestamp.
     fixture.setEvals(rows.evaluations.map((evaluation, index) => evaluationToWire(evaluation, rows.evaluations.length - index)));
     fixture.setTraces(rows.spans ?? []);
     backend = new CloudBackend({ baseUrl: fixture.url });

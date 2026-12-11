@@ -92,8 +92,9 @@ type EvaluationsByName = Map<string, EvaluationResult[]>;
 /**
  * One read serves every window: the periods, each metric-detail baseline and the
  * session/trace window. Separate reads fetched the same rows up to 22 times per org.
- * One extra row detects truncation (KV-SESSION-EVALS-TRUNCATION-UNFLAGGED); the server
- * returns the newest ids first, so a truncated read loses the oldest rows.
+ * One extra row detects truncation (KV-SESSION-EVALS-TRUNCATION-UNFLAGGED); both backends
+ * return their newest rows first (obtool-api by timestamp, then id; the Worker's D1 reader by
+ * id), so a truncated read loses the oldest rows.
  */
 async function readOrgEvaluations(backend: OrgReadBackend, nowMs: number, maxDaysMs: number): Promise<OrgEvaluations> {
   const fetched = await backend.queryEvaluations({
