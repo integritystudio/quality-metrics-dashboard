@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { ALPN_HTTP1_1 } from '../../../src/test-helpers/alpn-server.js';
 import { http1Fetch } from '../../../src/lib/core/http1-fetch.js';
-import { createJudgeAnthropicClient, responseText } from '../judge-anthropic-client.js';
+import { createJudgeAnthropicClient, JudgeCredentialMissingError, responseText } from '../judge-anthropic-client.js';
 import { setScriptFetch } from '../script-fetch.js';
 import { startRecordingServer, type RecordingServer } from './support/recording-server.js';
 import { assertDefined } from '../../src/__tests__/support/defined.js';
@@ -56,8 +56,23 @@ describe('createJudgeAnthropicClient', () => {
     expect(server.requests).toHaveLength(1);
     const [last] = server.requests;
     assertDefined(last);
-    expect(last.headers['x-api-key']).toBe(API_KEY);
+    // SDK 1.x sends the key as a bearer token; 0.x sent `x-api-key`.
+    expect(last.headers.authorization).toBe(`Bearer ${API_KEY}`);
     expect(last.alpnProtocol).toBe(ALPN_HTTP1_1);
+  });
+
+  it.each([
+    ['no key', {}],
+    ['an undefined key', { apiKey: undefined }],
+    ['an empty key', { apiKey: '' }],
+  ])('refuses to build a client with %s and no ANTHROPIC_API_KEY, so a signed-in profile is never used', async (_label, options) => {
+    await expect(createJudgeAnthropicClient(options, { ANTHROPIC_AUTH_TOKEN: 'token', ANTHROPIC_PROFILE: 'default' })).rejects.toThrow(JudgeCredentialMissingError);
+  });
+
+  it('builds a client from ANTHROPIC_API_KEY when no key is passed', async () => {
+    const client = await createJudgeAnthropicClient({}, { ANTHROPIC_API_KEY: API_KEY });
+
+    expect(client.apiKey).toBe(API_KEY);
   });
 
   it('uses the fetch the caller passes over the script fetch, as a Worker does', async () => {

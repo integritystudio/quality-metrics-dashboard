@@ -3,6 +3,12 @@
  * `scriptFetch()`, HTTP/1.1 under a CLI (NODE-FETCH-HTTP2-DEAD-SESSION), unless
  * the caller passes its own `fetch`. The SDK
  * import is dynamic so that a `--dry-run` never loads it.
+ *
+ * A client is built only with a credential the caller named or with `ANTHROPIC_API_KEY`.
+ * Since 1.x the SDK, given neither, goes on to `ANTHROPIC_AUTH_TOKEN`, workload identity
+ * and the `ant auth login` profile on disk (`ClientOptions.credentials` in
+ * `@anthropic-ai/sdk` 1.20.0), which would bill a judge run to whichever account this
+ * machine last signed in to. 0.133.0 threw instead; this keeps that.
  */
 
 import type Anthropic from '@anthropic-ai/sdk';
@@ -10,9 +16,23 @@ import type { ClientOptions } from '@anthropic-ai/sdk';
 import { JUDGE_EFFORT, JUDGE_THINKING } from './judge-criteria.js';
 import { scriptFetch } from './script-fetch.js';
 
-export async function createJudgeAnthropicClient(options: ClientOptions = {}): Promise<Anthropic> {
+const DEFAULT_API_KEY_ENV = 'ANTHROPIC_API_KEY';
+const CREDENTIAL_OPTIONS = ['apiKey', 'authToken', 'credentials', 'config', 'profile'] as const satisfies ReadonlyArray<keyof ClientOptions>;
+
+export class JudgeCredentialMissingError extends Error {
+  constructor() {
+    super(`no Anthropic credential for the judge: pass a key or set ${DEFAULT_API_KEY_ENV}; a signed-in profile is not used`);
+    this.name = 'JudgeCredentialMissingError';
+  }
+}
+
+export async function createJudgeAnthropicClient(options: ClientOptions = {}, env: NodeJS.ProcessEnv = process.env): Promise<Anthropic> {
+  // An empty string counts as unset, as it does in judge-credentials.ts.
+  const named = CREDENTIAL_OPTIONS.some(option => Boolean(options[option]));
+  const envKey = env[DEFAULT_API_KEY_ENV];
+  if (!named && !envKey) throw new JudgeCredentialMissingError();
   const { default: AnthropicClient } = await import('@anthropic-ai/sdk');
-  return new AnthropicClient({ ...options, fetch: options.fetch ?? scriptFetch() });
+  return new AnthropicClient({ ...options, ...(!named && { apiKey: envKey }), fetch: options.fetch ?? scriptFetch() });
 }
 
 export const MAX_TOKENS_STOP_REASON = 'max_tokens';
