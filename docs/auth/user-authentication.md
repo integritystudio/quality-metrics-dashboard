@@ -15,7 +15,7 @@ Org-scoping design and phases: parent [`docs/roadmap/org-scoped-multi-tenancy.md
 3. Worker verifies JWT via Auth0 JWKS (`jose.jwtVerify()`, issuer + audience) and reads `sub` directly from the payload
 4. Worker looks up `public.users` by `auth0_id` (Auth0 subject identifier); no row → 401
 5. Worker resolves the session (see [Session Resolution](#session-resolution)) and builds `AppSession`
-6. `/api/me` returns `{ email, roles, permissions, allowedViews }` plus, on org-scoped sessions, `activeOrg`, `memberships`, `role`, `isStaff` — no internal user IDs
+6. `/api/me` returns `{ email, roles, permissions, allowedViews, activeOrg, memberships, role, isStaff }` — no internal user IDs. `roles` lists the user's `user_roles` names for display only; no permission comes from them
 
 ### Session Resolution
 
@@ -27,7 +27,7 @@ The worker refuses to serve (500) if `HOME_ORG_ID` is empty.
    - first membership
    - `HOME_ORG_ID` for staff with no membership
 2. **Org path** — permissions derive only from the active org's `organization_memberships.role`, mapped in `src/lib/org-rbac.ts`. Staff (`STAFF_USER_IDS`, JSON array of app user UUIDs) resolve as `owner`.
-3. **No active org** — a non-staff user with no membership gets 403 `No organization membership` on every `/api/*` route but `/api/health`, whatever their `user_roles`. Until 2026-10-01 a user with `user_roles` rows fell back to the old global path and read the home org's bare keys; since the `on_user_created` trigger gives every new user a role, that meant every user who had not yet provisioned an org (`AUTH-NO-ORG-LEGACY-SESSION`). The global path (`user_roles → roles.permissions`, no org fields on the session) now applies only with `ORG_SCOPING_ENABLED` off.
+3. **No active org** — a non-staff user with no membership gets 403 `No organization membership` on every `/api/*` route but `/api/health`, whatever their `user_roles`. Until 2026-10-01 a user with `user_roles` rows fell back to the old global path and read the home org's bare keys; since the `on_user_created` trigger gives every new user a role, that meant every user who had not yet provisioned an org (`AUTH-NO-ORG-LEGACY-SESSION`). That global path (`user_roles → roles.permissions`) went with the `ORG_SCOPING_ENABLED` flag on 2026-11-21.
 
 | Membership role | Dashboard role | Permissions |
 |---|---|---|
@@ -55,9 +55,7 @@ dashboard.traces.read | dashboard.sessions.read | dashboard.agents.read
 dashboard.pipeline.read | dashboard.compliance.read | dashboard.admin
 ```
 
-`dashboard.admin` passes every `hasPermission` check. `allowedViews` is derived server-side:
-- **Org path**: strictly from `dashboard.executive`/`operator`/`auditor` — no admin shortcut, so an org `admin` gets `[]` views but keeps data-route access
-- **Legacy path**: `dashboard.admin` → all views; otherwise filtered by the same three permissions
+`dashboard.admin` passes every `hasPermission` check. `allowedViews` is derived server-side (`viewsForPermissions`), strictly from `dashboard.executive`/`operator`/`auditor` — no admin shortcut, so an org `admin` gets `[]` views but keeps data-route access.
 
 ### Protected Routes
 
@@ -66,14 +64,14 @@ dashboard.pipeline.read | dashboard.compliance.read | dashboard.admin
 | `/api/health` | none (skips auth) |
 | `/api/dashboard` | `dashboard.read`; `?role=` must be in `allowedViews` |
 | `/api/metrics/:name`, `/api/metrics/:name/evaluations`, `/api/trends/:name` | `dashboard.read` |
-| `/api/correlations`, `/api/degradation-signals`, `/api/coverage`, `/api/calibration`, `/api/routing-telemetry` | `dashboard.read` |
+| `/api/correlations`, `/api/degradation-signals`, `/api/coverage`, `/api/calibration`, `/api/routing-telemetry`, `/api/quality/live` | `dashboard.read` |
 | `/api/traces/:traceId`, `/api/evaluations/trace/:traceId` | `dashboard.traces.read` |
 | `/api/sessions/:sessionId` | `dashboard.sessions.read` |
-| `/api/agents`, `/api/agents/detail/:agentId`, `/api/agents/:sessionId` | `dashboard.agents.read` |
+| `/api/agents`, `/api/agents/detail/:agentId`, `/api/agents/:sessionId`, `/api/agents/:sessionId/graph` | `dashboard.agents.read` |
 | `/api/pipeline` | `dashboard.pipeline.read` |
 | `/api/compliance/sla`, `/api/compliance/verifications` | `dashboard.compliance.read` |
-| `/api/admin/members*` | `dashboard.admin` + org-scoped session |
-| `/api/admin/users*`, `/api/admin/roles` | staff only (under org scoping) |
+| `/api/admin/members*`, `/api/admin/keys*` | `dashboard.admin` in the active org |
+| `/api/admin/users*`, `/api/admin/roles` | staff only (`session.isStaff`) |
 | `/api/me`, `/api/org/switch`, `/api/activity`, `/api/logout` | any authenticated session |
 
 ### Org Switch
@@ -101,7 +99,9 @@ Admin mutations write to `audit_log`. Frontend: `AdminPage.tsx`, wrapped by `Adm
   - `POST /api/admin/members/:userId/role` — change membership role (`member.role_change`)
   - `DELETE /api/admin/members/:userId` — remove member (`member.remove`)
   - Granting, changing or removing an `owner` membership requires `owner` or staff
-- **Global** (`/api/admin/users`, `/api/admin/roles`, `/api/admin/users/:userId/roles[/:roleId]`) — legacy `user_roles` management (`role.assign`/`role.revoke`); staff only under org scoping, `dashboard.admin` when the flag is off
+  - `GET /api/admin/keys` — list the active org's API keys
+  - `POST /api/admin/keys/:keyId/rotate` — rotate one of them
+- **Global** (`/api/admin/users`, `/api/admin/roles`, `/api/admin/users/:userId/roles[/:roleId]`) — `user_roles` management (`role.assign`/`role.revoke`); staff only (`requireGlobalAdmin`, `worker/admin-routes.ts`), since `dashboard.admin` is an org-scoped grant
 
 Upstream Supabase failures return a generic message with 500 so schema details never reach the client.
 
@@ -114,11 +114,11 @@ All schemas in `src/lib/validation/auth-schemas.ts`.
 | Schema | Validates |
 |---|---|
 | `PublicUserSchema` | `public.users` rows — lookup by `auth0_id` |
-| `UserRoleRowSchema` | `user_roles` joined with `roles` (name + permissions[]) — legacy path |
+| `UserRoleRowSchema` | `user_roles` joined with `roles` — the role names `/api/me` lists |
 | `OrgMembershipRoleSchema`, `DashboardRoleSchema` | membership role and derived dashboard role enums |
 | `OrgMembershipRowSchema`, `OrgMembershipSummarySchema` | `organization_memberships` rows and their session summary |
 | `OrgSwitchRequestSchema` | `POST /api/org/switch` payload |
-| `MeResponseSchema` | `/api/me` response (email, roles, permissions, allowedViews; optional org fields) |
+| `MeResponseSchema` | `/api/me` response (email, roles, permissions, allowedViews; the org fields are still `.optional()` in the schema, though every session now sends them) |
 | `ActivityRequestSchema` | `POST /api/activity` payload |
 | `AdminMemberRowSchema`, `AdminMemberSchema`, `UpdateMemberRoleRequestSchema` | org-scoped admin payloads |
 | `AdminRoleSchema`, `AdminUserRoleRowSchema`, `AdminUserSchema`, `AssignRoleRequestSchema` | global admin payloads |

@@ -1,6 +1,6 @@
 # Quality Metrics Dashboard
 
-v3.0.9
+v3.0.14
 
 React 19 + Vite 8 dashboard with Hono API, backed by a Cloudflare Worker. Displays 7 quality metrics derived from Claude Code session telemetry. **Auth: Auth0 Universal Login with role-based access control backed by Supabase DB.**
 
@@ -78,17 +78,26 @@ Failures are reported to Sentry (`SENTRY_DSN` from Doppler) via `e2e/integration
 
 ## Populating Data
 
-`npm run populate` runs the full pipeline in one command:
+`npm run populate` runs four stages in one command. It writes no dashboard KV aggregate: the
+parent's `kv-sync` Workflow builds those hourly from the cloud.
 
 | Step | Script | Output |
 |------|--------|--------|
-| 1. Derive | `derive-evaluations.ts` | Rule-based: tool_correctness, evaluation_latency, task_completion, over spans the cloud holds for the last 7 days (`--days=7 --post-days=2`, cloud-read Phase 1) — the last 2 days POSTed straight to ingest (Phase 3). No file since Phase 6, and never a record before 2026-09-28, whose D1 copies carry no id |
-| 2. Judge | `judge-evaluations.ts` | LLM-based: relevance, coherence, faithfulness, hallucination, over turns the cloud lists for the last 7 days (`--days=7`; turn text is the redacted turns `ship-turn-content.ts` posted, read back from `GET /v1/turns`, never a local transcript) — POSTed straight to ingest (Phase 4); a failed post waits in `.judge-pending.jsonl` for the next run |
+| 0. Hook gap check | `hook-gap-check.ts` | Flags background sessions whose turns ran without hooks (local transcripts, read-only) |
+| 1. Derive | `derive-evaluations.ts` | Rule-based: tool_correctness, evaluation_latency, task_completion, handoff_correctness, plus the five agent heuristics from local transcripts, over spans the cloud holds for the last 7 days (`--days=7 --post-days=2`); the last 2 days are POSTed straight to ingest. Never posts a record dated before 2026-11-22T01:01Z (`DERIVE_NO_REPOST_BEFORE_MS`) |
+| 2. Ship turns | `ship-turn-content.ts` | Redacts each judge turn from this machine's transcripts and POSTs it to ingest `/v1/turns` under its own account |
+| 3. Judge | `judge-evaluations.ts` | LLM-based: relevance, coherence, faithfulness, hallucination, over turns the cloud lists for the last 7 days (`--days=7`; turn text is read back from `GET /v1/turns`, never a local transcript), POSTed straight to ingest; a failed post waits in `.judge-pending.jsonl` for the next run |
+
+The four rule metrics, calibration and the input-drift check also run in the parent's derive
+Workflow (`services/dashboard-pipeline-workflow`), so the scheduled wrapper passes
+`--skip-derive-rules`. A run without that flag overwrites the Workflow's `meta:calibration`.
 
 ```bash
 npm run populate                    # full (needs a judge API key, see below)
 npm run populate -- --dry-run      # preview only, no writes
 npm run populate -- --skip-judge    # rule-based only
+npm run populate -- --skip-judge-scoring  # ship turns but do not judge them (the judge Workflow does)
+npm run populate -- --skip-derive-rules   # derive posts the agent heuristics only
 npm run populate -- --limit 5      # judge at most 5 turns
 npm run populate -- --batch         # judge through the Message Batches API: 50% off, minutes not seconds
 npm run populate -- --per-criterion # one call per criterion (~10x cost)
@@ -103,7 +112,7 @@ Admin API rather than blended into a shared one. With neither set, populate fail
 value) alongside real `response.usage` totals, the USD they imply, and the pre-run estimate.
 
 **Judge cost modes.** `--batch` is the cheap default for unattended runs and is what
-`../scripts/run-dashboard-pipeline.sh` passes: every token is half price, results are
+`../scripts/run-dashboard-pipeline.sh` passes when it runs the judge: every token is half price, results are
 matched back by `custom_id`, and the judge's per-call retry is off because a retry would
 land in a later batch. Scoring is consolidated by default (JCP4): one prompt per turn
 carrying the turn content once plus every applicable criterion, which measured ~10x cheaper
@@ -114,7 +123,7 @@ than one call per criterion but does not agree closely with the per-criterion sc
 could not be delivered, are dropped before `--limit`, which then takes the oldest pending
 turns (`judge-selection.ts`).
 
-Requires parent `dist/` for the sync step — run `npm run build` in the parent observability-toolkit first.
+Requires parent `dist/` — run `npm run build` in the parent observability-toolkit first.
 
 ## Scripts
 
@@ -122,8 +131,7 @@ Requires parent `dist/` for the sync step — run `npm run build` in the parent 
 |---------|-------------|
 | `npm run dev` | Vite dev server + Hono API |
 | `npm run build` | Production Vite build |
-| `npm run populate` | Full data pipeline (derive + judge + sync) |
-| `npm run sync` | KV sync only (`--budget=450` default, `--budget=5000` for bulk) |
+| `npm run populate` | Full data pipeline (hook-gap-check + derive + ship-turn-content + judge) |
 | `npm test` | Vitest for `src/` + `worker/` (Vite context) |
 | `npm run test:scripts` | Vitest for `scripts/` (separate config; a bare `npx vitest run <path>` under `scripts/__tests__` finds no tests) |
 | `npm run lint` | ESLint (`src/`, `scripts/`, `worker/`) |
@@ -140,18 +148,14 @@ Requires parent `dist/` for the sync step — run `npm run build` in the parent 
 
 ## Scheduling
 
-The scheduled run is the launchd agent `ai.integritystudio.dashboard-pipeline`, which fires `../scripts/run-dashboard-pipeline.sh` at 06:00 and 18:00 local with `--limit 100 --batch` (wrapper tracked at `../scripts/launchd/`).
-
-The pipeline is also available as an AlephAuto job at `~/code/jobs` (`sidequest/pipeline-runners/dashboard-populate-pipeline.ts`):
-
-```bash
-cd ~/code/jobs
-npm run dashboard:populate             # run now
-npm run dashboard:populate:seed        # run now, synthetic judge scores
-npm run dashboard:populate:full        # run now, real LLM judge
-npm run dashboard:populate:dry         # dry run preview
-npm run dashboard:populate:schedule    # start the AlephAuto cron scheduler
-```
+**No agent schedules `populate` as of 2026-12-11.** The judge is the parent's `JudgeWorkflow`
+(cron `0 2,14 * * *`, Haiku alone since `JUDGE_GPT_OSS = "off"` went live on 2026-12-11, up to
+75 turns from the last seven days), and the rule metrics are its derive Workflow's. What still
+needs this machine is shipping turns and the agent heuristics. The launchd wrapper
+(`../scripts/launchd/`, agent `ai.integritystudio.dashboard-pipeline`, 06:00 and 18:00 local)
+is tracked with `SLIM_JOB=1`, so an installed copy runs hook-gap-check, derive and
+ship-turn-content with no judge; it is installed on no machine known. Never install it at
+`SLIM_JOB=0`, or Haiku judges the same turns twice. See `CLAUDE.md` § Data Pipeline.
 
 ## API Routes (Worker)
 
@@ -160,7 +164,7 @@ All routes except `/api/health` require `Authorization: Bearer <jwt>` header (Au
 | Route | Auth | Description |
 |-------|------|-------------|
 | `GET /api/me` | ✓ | Current user session (`email`, `roles`, `permissions`, `allowedViews`) |
-| `POST /api/org/switch` | ✓ | Switch the active org; returns the updated `me` payload (403 until org scoping is enabled) |
+| `POST /api/org/switch` | ✓ | Switch the active org; returns the updated `me` payload (403 unless the user is a member or staff) |
 | `POST /api/logout` | ✓ | Logout + activity logging |
 | `POST /api/activity` | ✓ | Log user activity event |
 | `GET /api/dashboard` | ✓ | Dashboard summary (`?period=7d&role=executive`) |
@@ -182,6 +186,7 @@ All routes except `/api/health` require `Authorization: Bearer <jwt>` header (Au
 | `GET /api/compliance/verifications` | ✓ | Human verifications (`?period=7d`) |
 | `GET /api/calibration` | ✓ | Score calibration metadata |
 | `GET /api/routing-telemetry` | ✓ | Agent routing telemetry (`?period=7d`) |
+| `GET /api/quality/live` | ✓ | Latest scores per metric over the last 24 h (`QUALITY_LIVE_PERIOD`) |
 | `GET /api/admin/users` | admin | List users with roles |
 | `GET /api/admin/roles` | admin | List available roles |
 | `POST /api/admin/users/:userId/roles` | admin | Assign role to user |
@@ -199,15 +204,17 @@ Per-file token counts: [`docs/repomix/token-tree.txt`](docs/repomix/token-tree.t
 
 ## Production Deployment
 
+Each deploy uploads whatever `dist/` holds, with the Auth0 tenant baked in at build time, so
+build under the matching Doppler config first (a production build on the dev Worker 401s every
+login):
+
 ```bash
-npm run build                          # Build frontend (served by the Worker via [assets])
-npx wrangler deploy                    # obs-toolkit-quality-metrics-api
-npx wrangler deploy --name quality-metrics-api   # production (integritystudio.dev)
+doppler run --project integrity-studio --config prd -- npm run build
+npx wrangler deploy                                # obs-toolkit-quality-metrics-api
+npx wrangler deploy --name quality-metrics-api     # production (integritystudio.dev)
+doppler run --project integrity-studio --config dev -- npm run build
 doppler run --project integrity-studio --config dev -- npx wrangler deploy --env dev
 ```
 
-**KV sync notes:**
-- Delta sync with content-hash state file (`scripts/.kv-sync-state.json`)
-- Priority: meta/dashboard/agent > metrics > trends > traces
-- Cloudflare free tier has daily write limits; multiple runs needed for full sync
-- Traces are lowest priority — may need `--budget=5000` and multiple passes
+The KV aggregates the Worker serves are written only by the parent's `kv-sync` Workflow
+(`services/kv-sync-workflow/`), hourly, from D1.

@@ -80,8 +80,7 @@ No open items.
 
 ### Consolidation
 
-Small duplications found by the 2026-11-21 review of `docs/repomix/repomix.xml`. Each saves a few
-hundred tokens at most; none is a defect. Savings are chars/4 estimates.
+No open items.
 
 Completed items are migrated to [docs/changelog/](changelog/) — most recently
 [v3.0.14](changelog/3.0.14/CHANGELOG.md) (2026-11-22).
