@@ -229,6 +229,29 @@ describe('extractTurns', () => {
     ]);
   });
 
+  it('records each tool call\'s own working directory, which the turn\'s may not be', async () => {
+    const call = (id: string, cwd: string): object => ({ ...transcriptMessage('assistant', [{ type: 'tool_use', id, name: 'Grep', input: { pattern: 'pw' } }]), cwd });
+    const closing = { ...transcriptMessage('assistant', [{ type: 'text', text: 'Done.' }, { type: 'tool_use', id: 'toolu_3', name: 'Read', input: {} }]), cwd: '/repo' };
+
+    const [first, second] = await extract(
+      user('Look for it'),
+      call('toolu_1', '/repo/secrets'),
+      user([{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'db.yaml:1:pw' }]),
+      call('toolu_2', '/repo'),
+      user([{ type: 'tool_result', tool_use_id: 'toolu_2', content: 'none' }]),
+      closing,
+      user([{ type: 'tool_result', tool_use_id: 'toolu_3', content: 'body' }]),
+      user('Next'),
+      { ...assistant('Ok'), cwd: '/elsewhere' },
+    );
+
+    expect(first?.cwd).toBe('/repo');
+    expect(first?.toolCallCwds).toEqual({ toolu_1: '/repo/secrets', toolu_2: '/repo' });
+    // A call in the closing message goes to the next turn, with the directory it ran in.
+    expect(second?.toolCallCwds).toEqual({ toolu_3: '/repo' });
+    expect((await extract(user('Hi'), assistant('Hello')))[0]).not.toHaveProperty('toolCallCwds');
+  });
+
   it('skips a system prompt', async () => {
     expect(await extract(user('<system-reminder>hook info</system-reminder>'), assistant('Response'))).toEqual([]);
   });

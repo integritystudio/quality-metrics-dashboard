@@ -52,9 +52,16 @@ export type Turn = {
   responseId?: string;
   /**
    * The session's working directory when the turn closed, against which the
-   * path denylist resolves a relative tool path. Never shipped.
+   * path denylist resolves a relative tool path of a call with no entry in
+   * `toolCallCwds`. Never shipped.
    */
   cwd?: string;
+  /**
+   * Each tool call's working directory, by call id: the `cwd` of the transcript
+   * entry holding the call, which differs from `cwd` when the session changed
+   * directory mid-turn. Never shipped.
+   */
+  toolCallCwds?: Record<string, string>;
 }
 
 /**
