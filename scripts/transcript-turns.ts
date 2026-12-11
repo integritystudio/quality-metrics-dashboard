@@ -32,10 +32,10 @@ export type TranscriptInfo = {
 export const TRANSCRIPT_DIRS: readonly string[] = [
   join(HOME, '.claude', 'projects'),
   join(HOME, 'claude-tool-use', 'projects'),
-  join(HOME, '.claude-history', 'projects'),
+  join(HOME, '.otel', 'projects'),
   // Root-level slug dirs (transcripts stored outside projects/ subdirectory)
   join(HOME, 'claude-tool-use'),
-  join(HOME, '.claude-history'),
+  join(HOME, '.otel'),
 ];
 
 /** Try to resolve a missing transcript path by checking alternate directories */

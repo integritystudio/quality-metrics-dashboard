@@ -9,7 +9,7 @@ import { getTelemetryDir } from '../../src/lib/core/constants-telemetry.js';
 
 export const HOME = process.env.HOME ?? '';
 // The parent's getTelemetryDir() is the one reader of `TELEMETRY_DIR` (default
-// ~/.claude-history/telemetry, where the hooks write), read at each call so a run
+// ~/.otel/telemetry, where the hooks write), read at each call so a run
 // can be pointed at a scratch directory.
 export { getTelemetryDir };
 /**
