@@ -86,7 +86,7 @@ parent's `kv-sync` Workflow builds those hourly from the cloud.
 | 0. Hook gap check | `hook-gap-check.ts` | Flags background sessions whose turns ran without hooks (local transcripts, read-only) |
 | 1. Derive | `derive-evaluations.ts` | Rule-based: tool_correctness, evaluation_latency, task_completion, handoff_correctness, plus the five agent heuristics from local transcripts, over spans the cloud holds for the last 7 days (`--days=7 --post-days=2`); the last 2 days are POSTed straight to ingest. Never posts a record dated before 2026-11-22T01:01Z (`DERIVE_NO_REPOST_BEFORE_MS`) |
 | 2. Ship turns | `ship-turn-content.ts` | Redacts each judge turn from this machine's transcripts and POSTs it to ingest `/v1/turns` under its own account. It applies the built-in rules, the client config the file `OBTOOL_REDACTION_CONFIG` names (custom rules, path denylist) and the categories the account's org turned off; `--preview=N` shows what changed |
-| 3. Judge | `judge-evaluations.ts` | LLM-based: relevance, coherence, faithfulness, hallucination, over turns the cloud lists for the last 7 days (`--days=7`; turn text is read back from `GET /v1/turns`, never a local transcript), POSTed straight to ingest; a failed post waits in `.judge-pending.jsonl` for the next run |
+| 3. Judge | `judge-evaluations.ts` | LLM-based: relevance and coherence on every turn; faithfulness, hallucination and the four tool metrics (`tool_correctness`, `tool_selection`, `tool_arguments`, `tool_integration`) on turns with tool results; then `explanation_quality` on a 10% sample of the scores. Over turns the cloud lists for the last 7 days (`--days=7`; turn text is read back from `GET /v1/turns`, never a local transcript), POSTed straight to ingest; a failed post waits in `.judge-pending.jsonl` for the next run |
 
 The four rule metrics, calibration and the input-drift check also run in the parent's derive
 Workflow (`services/dashboard-pipeline-workflow`), so the scheduled wrapper passes
@@ -118,6 +118,17 @@ land in a later batch. Scoring is consolidated by default (JCP4): one prompt per
 carrying the turn content once plus every applicable criterion, which measured ~10x cheaper
 than one call per criterion but does not agree closely with the per-criterion scores — see
 `docs/judge-agreement-2026-09-22.json`. `--per-criterion` on `judge-evaluations.ts` opts out.
+
+**Metric set and meta-eval.** The criteria and G-Eval prompts are the parent's
+`observability-toolkit-judge-provider` (`../packages/judge-provider`), shared with the
+judge Workflow and the hooks judge. `--direct-hallucination` fails as a removed flag:
+hallucination is scored on every turn with tool results. After the verdicts, while
+`META_EVAL_ENABLED` in `scripts/judge-criteria.ts` is on, the judge meta-evaluates the
+explanations of a deterministic 10% of the run's scores in one more round (batched under
+`--batch`) and posts them as `explanation_quality` records naming the score they explain.
+Earlier sampled scores whose `explanation_quality` record is missing (a failed round, or
+scores from before the meta-eval existed) join that round, oldest first, capped by
+`--limit` (unlimited without it); a score stored without its explanation is never picked.
 
 **Which turns a run judges.** Turns already judged in the cloud, and turns whose results
 could not be delivered, are dropped before `--limit`, which then takes the oldest pending
