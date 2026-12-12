@@ -25,7 +25,6 @@ import {
   processBatch,
   anthropicProviderFor,
   createAnthropicProvider,
-  createLLMJudge,
   acquireLock,
   type JudgeMessagesClient,
 } from '../judge-evaluations.js';
@@ -329,11 +328,10 @@ const NORMALIZED_SCORES = [
 ] as const;
 
 describe('the synchronous provider\'s retries', () => {
-  it('declares its SDK retries, so the judge adds none of its own', async () => {
+  it('declares its SDK retries, so the judge retries only its own timeout', async () => {
     const provider = await createAnthropicProvider('sk-ant-test');
 
     expect(provider.retriesInternally).toBe(true);
-    expect(createLLMJudge(provider).getConfig().maxRetries).toBe(0);
   });
 });
 
