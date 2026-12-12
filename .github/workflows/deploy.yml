@@ -27,17 +27,13 @@ jobs:
           cache: npm
       - name: Install Doppler CLI
         uses: dopplerhq/cli-action@v4
-      - run: npm ci
-      # Production deps only: the Worker ships the Vite bundle and its runtime
-      # imports, never devDependencies, and braces (GHSA-vfj7-8cjw-p6xm, via
-      # repomix) has no patched release. Same gate in ci.yml and deploy.yml.
-      - name: Audit production dependencies
-        run: npm audit --audit-level=high --omit=dev
       # Several src tests import the parent observability-toolkit through `@parent/*`
       # (tsconfig: `../dist/*`), which a standalone checkout does not have. Without it
       # 72 of the src tests fail and deploy-worker never runs: every push from
-      # 2026-09-28 to 09-30 failed here. The same step as ci.yml; keep the two in step.
-      - name: Build parent observability-toolkit into ../dist
+      # 2026-09-28 to 09-30 failed here. It runs before `npm ci`, which takes
+      # observability-toolkit-judge-provider from file:../packages/judge-provider.
+      # The same step as ci.yml; keep the two in step.
+      - name: Build parent observability-toolkit into ../dist and ../packages
         run: |
           GH_TOKEN=$(doppler secrets get GITHUB_TOKEN --project integrity-studio --config prd --plain)
           echo "::add-mask::$GH_TOKEN"
@@ -54,8 +50,17 @@ jobs:
           # resolves back into the parent checkout, exactly as on a dev machine
           # where ../dist sits inside the parent repo.
           ln -s "${RUNNER_TEMP}/parent/dist" "${GITHUB_WORKSPACE}/../dist"
+          # Without ../packages, `npm ci` leaves node_modules/observability-toolkit-judge-provider
+          # a dangling link.
+          ln -s "${RUNNER_TEMP}/parent/packages" "${GITHUB_WORKSPACE}/../packages"
         env:
           DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
+      - run: npm ci
+      # Production deps only: the Worker ships the Vite bundle and its runtime
+      # imports, never devDependencies, and braces (GHSA-vfj7-8cjw-p6xm, via
+      # repomix) has no patched release. Same gate in ci.yml and deploy.yml.
+      - name: Audit production dependencies
+        run: npm audit --audit-level=high --omit=dev
       - name: Run src and worker tests
         run: npm test src/ worker/
 
@@ -70,12 +75,11 @@ jobs:
           cache: npm
       - name: Install Doppler CLI
         uses: dopplerhq/cli-action@v4
-      - run: npm ci
       # The SPA bundles the parent's score bands (src/lib/score-bands.ts re-exports
       # @parent/lib/quality/score-bands.js), so vite build needs ../dist here too;
       # without it the build fails with UNLOADABLE_DEPENDENCY and nothing deploys.
-      # The same step as the check job above; keep the two in step.
-      - name: Build parent observability-toolkit into ../dist
+      # The same step as the check job above, before `npm ci`; keep the two in step.
+      - name: Build parent observability-toolkit into ../dist and ../packages
         run: |
           GH_TOKEN=$(doppler secrets get GITHUB_TOKEN --project integrity-studio --config prd --plain)
           echo "::add-mask::$GH_TOKEN"
@@ -85,8 +89,10 @@ jobs:
           npm ci --prefix "${RUNNER_TEMP}/parent"
           npm run build --prefix "${RUNNER_TEMP}/parent"
           ln -s "${RUNNER_TEMP}/parent/dist" "${GITHUB_WORKSPACE}/../dist"
+          ln -s "${RUNNER_TEMP}/parent/packages" "${GITHUB_WORKSPACE}/../packages"
         env:
           DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
+      - run: npm ci
       - name: Build with env vars from Doppler (same-origin API)
         run: |
           export VITE_AUTH0_DOMAIN=$(doppler secrets get VITE_AUTH0_DOMAIN --project integrity-studio --config prd --plain)

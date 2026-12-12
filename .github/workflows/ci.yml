@@ -19,14 +19,6 @@ jobs:
       # (same pattern as deploy.yml).
       - name: Install Doppler CLI
         uses: dopplerhq/cli-action@v4
-      - run: npm ci
-      # Production deps only: the Worker ships the Vite bundle and its runtime
-      # imports, never devDependencies, and braces (GHSA-vfj7-8cjw-p6xm, via
-      # repomix) has no patched release. Same gate in ci.yml and deploy.yml.
-      - name: Audit production dependencies
-        run: npm audit --audit-level=high --omit=dev
-      - name: Install Playwright browsers
-        run: npx playwright install chromium --with-deps
       # The src tests and the e2e API server import the parent observability-toolkit
       # through `@parent/*`, which tsconfig maps to `../dist/*` — the parent's build
       # output, absent from a standalone dashboard checkout. Without it 72 of the src
@@ -34,7 +26,10 @@ jobs:
       # ERR_MODULE_NOT_FOUND so no spec runs. deploy.yml's check job builds it the same
       # way; keep the two in step. Clone shallow and WITHOUT submodules: the parent
       # tracks this repo as one, and recursing would check the dashboard out inside itself.
-      - name: Build parent observability-toolkit into ../dist
+      # It runs before `npm ci`: package.json takes observability-toolkit-judge-provider
+      # from file:../packages/judge-provider, which only the parent provides, and the
+      # parent build compiles that package's dist/.
+      - name: Build parent observability-toolkit into ../dist and ../packages
         run: |
           GH_TOKEN=$(doppler secrets get GITHUB_TOKEN --project integrity-studio --config prd --plain)
           echo "::add-mask::$GH_TOKEN"
@@ -51,6 +46,9 @@ jobs:
           # resolves back into the parent checkout, exactly as on a dev machine
           # where ../dist sits inside the parent repo.
           ln -s "${RUNNER_TEMP}/parent/dist" "${GITHUB_WORKSPACE}/../dist"
+          # Without ../packages, `npm ci` leaves node_modules/observability-toolkit-judge-provider
+          # a dangling link.
+          ln -s "${RUNNER_TEMP}/parent/packages" "${GITHUB_WORKSPACE}/../packages"
           # tsconfig also maps @obtool-api/types to ../services/obtool-api/src/types.ts,
           # and that file imports the parent's ../src. Both are type-only, so the test
           # run never noticed them missing — but the lint step below is type-aware, and
@@ -67,6 +65,14 @@ jobs:
           ln -s "${RUNNER_TEMP}/parent/node_modules" "${GITHUB_WORKSPACE}/../node_modules"
         env:
           DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
+      - run: npm ci
+      # Production deps only: the Worker ships the Vite bundle and its runtime
+      # imports, never devDependencies, and braces (GHSA-vfj7-8cjw-p6xm, via
+      # repomix) has no patched release. Same gate in ci.yml and deploy.yml.
+      - name: Audit production dependencies
+        run: npm audit --audit-level=high --omit=dev
+      - name: Install Playwright browsers
+        run: npx playwright install chromium --with-deps
       # Type-aware, so it runs after the parent build above, and gated at
       # --max-warnings 0 (see docs/BACKLOG.md DASH-LINT-PARENT-PARITY).
       - name: Lint
