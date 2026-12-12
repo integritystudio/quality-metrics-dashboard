@@ -45,6 +45,16 @@ describe('resolveJudgeSpec', () => {
     expect(() => resolveJudgeSpec({ cli: { model: FAMILY_TYPO_MODEL }, env: {}, batch: false })).toThrow(/no pricing row of its own/);
   });
 
+  it('accepts a dated snapshot whose undated family row prices it, as the catalog folded those rows', () => {
+    expect(resolveJudgeSpec({ cli: { model: LEGACY_HAIKU_MODEL }, env: {}, batch: false }).model).toBe(LEGACY_HAIKU_MODEL);
+  });
+
+  it('refuses a tagged or padded id, which the lookup would match but the API would refuse', () => {
+    for (const model of [`${HAIKU_MODEL}[1m]`, ` ${HAIKU_MODEL} `]) {
+      expect(() => resolveJudgeSpec({ cli: { model }, env: {}, batch: false })).toThrow(/no pricing row of its own/);
+    }
+  });
+
   it('refuses a model another provider prices, which every call to this provider would fail', () => {
     expect(() => resolveJudgeSpec({ cli: { model: OTHER_PROVIDER_MODEL }, env: {}, batch: false })).toThrow(/priced for openai, not anthropic/);
   });

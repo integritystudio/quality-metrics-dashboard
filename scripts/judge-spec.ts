@@ -82,12 +82,14 @@ function isCliJudgeProvider(value: string): value is JudgeProvider {
  * of its own (the family-prefix fallback would price a typo at its family's rate),
  * or one whose row names another provider, which that provider's API would refuse
  * on every call. A dated snapshot counts as its row's own id: the model catalog folded
- * those rows into their family (claude-haiku-4-5-20251001 is priced by claude-haiku-4-5),
- * and the lookup strips the date the same way.
+ * those rows into their family (claude-haiku-4-5-20251001 is priced by claude-haiku-4-5).
+ * Only a `-` suffix is admitted that way: normalizeModelId also trims spaces and strips
+ * a `[…]` tag, and an id carrying either is sent to the API as given, which refuses it.
  */
 function assertPricedForProvider(model: string, provider: JudgeProvider): void {
   const normalized = normalizeModelId(model);
-  const row = listEffectiveModels().find(entry => entry.model === model || entry.model === normalized);
+  const ownRowId = model === normalized || model.startsWith(`${normalized}-`) ? normalized : model;
+  const row = listEffectiveModels().find(entry => entry.model === model || entry.model === ownRowId);
   if (!row) throw new CliArgError(`judge model "${model}" has no pricing row of its own`);
   if (row.provider !== provider) {
     throw new CliArgError(`judge model "${model}" is priced for ${row.provider}, not ${provider}`);
