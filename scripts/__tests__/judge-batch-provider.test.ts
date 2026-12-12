@@ -1,3 +1,4 @@
+import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
 import { Readable } from 'node:stream';
 import type Anthropic from '@anthropic-ai/sdk';
@@ -20,7 +21,7 @@ import {
 } from '../judge-failures.js';
 import { createUsageTotals } from '../judge-usage.js';
 import { evaluateTurnsBatched, BATCH_MODE_JUDGE_TIMEOUT_MS, BATCH_MODE_MAX_RETRIES } from '../judge-evaluations.js';
-import { COHERENCE_EVAL_NAME, JUDGE_EFFORT, JUDGE_THINKING, RELEVANCE_EVAL_NAME } from '../judge-criteria.js';
+import { JUDGE_EFFORT, JUDGE_THINKING } from '../judge-criteria.js';
 import { type Turn } from '../judge-turns.js';
 import { evaluateTurnsConsolidatedBatched } from '../judge-consolidated.js';
 import { LLMJudge } from '../../../src/lib/judge/llm-judge-config.js';
@@ -577,7 +578,7 @@ describe('a consolidated --batch run cut short by the wall clock', () => {
 
     expect(submitted).toHaveLength(2);
     expect(client.cancel).toHaveBeenCalledTimes(1);
-    expect(perTurn.map(records => records.map(r => r.evaluationName))).toEqual([[RELEVANCE_EVAL_NAME, COHERENCE_EVAL_NAME], []]);
+    expect(perTurn.map(records => records.map(r => r.evaluationName))).toEqual([[JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE], []]);
     expect(failureClasses).toMatchObject({ 'wall-clock': 2, other: 0 });
 
     const summary = summarizeJudgeRun(
@@ -624,9 +625,9 @@ describe('a per-criterion --batch run cut short by the wall clock', () => {
 
     expect(submitted).toHaveLength(2);
     expect(client.cancel).toHaveBeenCalledTimes(1);
-    expect(perTurn.map(records => records.map(r => r.evaluationName).toSorted())).toEqual([[COHERENCE_EVAL_NAME, RELEVANCE_EVAL_NAME], []]);
+    expect(perTurn.map(records => records.map(r => r.evaluationName).toSorted())).toEqual([[JUDGE_METRIC_NAMES.COHERENCE, JUDGE_METRIC_NAMES.RELEVANCE], []]);
     expect(failureClasses).toMatchObject({ 'wall-clock': 2, other: 0 });
-    expect(evalFailures).toEqual({ [RELEVANCE_EVAL_NAME]: 1, [COHERENCE_EVAL_NAME]: 1 });
+    expect(evalFailures).toEqual({ [JUDGE_METRIC_NAMES.RELEVANCE]: 1, [JUDGE_METRIC_NAMES.COHERENCE]: 1 });
     expect(batch.failure).toBeUndefined();
   });
 });

@@ -1,3 +1,4 @@
+import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,7 +19,6 @@ import {
   type QualityTurn,
 } from '../judge-quality-eval.js';
 import { YES_FLAG } from '../one-shot-eval.js';
-import { RELEVANCE_EVAL_NAME, COHERENCE_EVAL_NAME, FAITHFULNESS_EVAL_NAME } from '../judge-criteria.js';
 import { RELEVANCE_CRITERIA, FAITHFULNESS_CRITERIA } from '../../../src/lib/judge/llm-judge-config.js';
 import { TOKENS_PER_CHAR } from '../../../src/lib/core/constants-models.js';
 import { COST_CLOSE_TO_DIGITS, makeSizedTurn, SIZED_TURN_CHARS } from './support/fixtures.js';
@@ -41,7 +41,7 @@ function makeQualityTurn(overrides: Partial<QualityTurn>): QualityTurn {
     sessionId: 's1',
     timestamp: '2026-02-09T01:11:15.525Z',
     hasTools: false,
-    expected: [RELEVANCE_EVAL_NAME],
+    expected: [JUDGE_METRIC_NAMES.RELEVANCE],
     perCriterion: {},
     consolidated: {},
     reference: {},
@@ -122,39 +122,39 @@ describe('estimateReferenceSpend', () => {
 describe('compareToReference', () => {
   const turns: QualityTurn[] = [
     makeQualityTurn({
-      perCriterion: { [RELEVANCE_EVAL_NAME]: SCORE_5, [COHERENCE_EVAL_NAME]: SCORE_3 },
-      consolidated: { [RELEVANCE_EVAL_NAME]: SCORE_4, [COHERENCE_EVAL_NAME]: SCORE_5 },
-      reference: { [RELEVANCE_EVAL_NAME]: SCORE_4, [COHERENCE_EVAL_NAME]: SCORE_3 },
+      perCriterion: { [JUDGE_METRIC_NAMES.RELEVANCE]: SCORE_5, [JUDGE_METRIC_NAMES.COHERENCE]: SCORE_3 },
+      consolidated: { [JUDGE_METRIC_NAMES.RELEVANCE]: SCORE_4, [JUDGE_METRIC_NAMES.COHERENCE]: SCORE_5 },
+      reference: { [JUDGE_METRIC_NAMES.RELEVANCE]: SCORE_4, [JUDGE_METRIC_NAMES.COHERENCE]: SCORE_3 },
     }),
   ];
 
   it('scores exact match and MAE against the reference', () => {
     const pc = compareToReference(turns, 'perCriterion');
-    expect(pc.byCriterion[RELEVANCE_EVAL_NAME]).toMatchObject({ paired: 1, exactMatchRate: 0, meanAbsDiff: 1 });
-    expect(pc.byCriterion[COHERENCE_EVAL_NAME]).toMatchObject({ paired: 1, exactMatchRate: 1, meanAbsDiff: 0 });
+    expect(pc.byCriterion[JUDGE_METRIC_NAMES.RELEVANCE]).toMatchObject({ paired: 1, exactMatchRate: 0, meanAbsDiff: 1 });
+    expect(pc.byCriterion[JUDGE_METRIC_NAMES.COHERENCE]).toMatchObject({ paired: 1, exactMatchRate: 1, meanAbsDiff: 0 });
     expect(pc.overall).toMatchObject({ paired: 2, exactMatchRate: 0.5, meanAbsDiff: 0.5 });
   });
 
   it('signs the bias: positive when the configuration is more lenient', () => {
     const cons = compareToReference(turns, 'consolidated');
-    expect(defined(cons.byCriterion[COHERENCE_EVAL_NAME]).meanSignedDiff).toBe(2);
+    expect(defined(cons.byCriterion[JUDGE_METRIC_NAMES.COHERENCE]).meanSignedDiff).toBe(2);
     const harsh = compareToReference(
-      [makeQualityTurn({ perCriterion: { [RELEVANCE_EVAL_NAME]: SCORE_1 }, reference: { [RELEVANCE_EVAL_NAME]: SCORE_5 } })],
+      [makeQualityTurn({ perCriterion: { [JUDGE_METRIC_NAMES.RELEVANCE]: SCORE_1 }, reference: { [JUDGE_METRIC_NAMES.RELEVANCE]: SCORE_5 } })],
       'perCriterion',
     );
-    expect(defined(harsh.byCriterion[RELEVANCE_EVAL_NAME]).meanSignedDiff).toBe(GRID_LOWEST - GRID_HIGHEST);
+    expect(defined(harsh.byCriterion[JUDGE_METRIC_NAMES.RELEVANCE]).meanSignedDiff).toBe(GRID_LOWEST - GRID_HIGHEST);
   });
 
   it('counts scores present on only one side instead of pairing them', () => {
     const summary = compareToReference(
       [makeQualityTurn({
-        perCriterion: { [FAITHFULNESS_EVAL_NAME]: SCORE_3 },
-        reference: { [RELEVANCE_EVAL_NAME]: SCORE_4 },
+        perCriterion: { [JUDGE_METRIC_NAMES.FAITHFULNESS]: SCORE_3 },
+        reference: { [JUDGE_METRIC_NAMES.RELEVANCE]: SCORE_4 },
       })],
       'perCriterion',
     );
-    expect(summary.byCriterion[FAITHFULNESS_EVAL_NAME]).toMatchObject({ paired: 0, configOnly: 1, meanSignedDiff: null });
-    expect(summary.byCriterion[RELEVANCE_EVAL_NAME]).toMatchObject({ paired: 0, referenceOnly: 1 });
+    expect(summary.byCriterion[JUDGE_METRIC_NAMES.FAITHFULNESS]).toMatchObject({ paired: 0, configOnly: 1, meanSignedDiff: null });
+    expect(summary.byCriterion[JUDGE_METRIC_NAMES.RELEVANCE]).toMatchObject({ paired: 0, referenceOnly: 1 });
   });
 });
 
@@ -162,24 +162,24 @@ describe('closerConfiguration', () => {
   it('names the configuration with the lower MAE per criterion', () => {
     const turns: QualityTurn[] = [
       makeQualityTurn({
-        perCriterion: { [RELEVANCE_EVAL_NAME]: SCORE_5, [COHERENCE_EVAL_NAME]: SCORE_3 },
-        consolidated: { [RELEVANCE_EVAL_NAME]: SCORE_4, [COHERENCE_EVAL_NAME]: SCORE_5 },
-        reference: { [RELEVANCE_EVAL_NAME]: SCORE_4, [COHERENCE_EVAL_NAME]: SCORE_3 },
+        perCriterion: { [JUDGE_METRIC_NAMES.RELEVANCE]: SCORE_5, [JUDGE_METRIC_NAMES.COHERENCE]: SCORE_3 },
+        consolidated: { [JUDGE_METRIC_NAMES.RELEVANCE]: SCORE_4, [JUDGE_METRIC_NAMES.COHERENCE]: SCORE_5 },
+        reference: { [JUDGE_METRIC_NAMES.RELEVANCE]: SCORE_4, [JUDGE_METRIC_NAMES.COHERENCE]: SCORE_3 },
       }),
     ];
     const verdict = closerConfiguration(compareToReference(turns, 'perCriterion'), compareToReference(turns, 'consolidated'));
-    expect(verdict).toEqual({ [COHERENCE_EVAL_NAME]: 'perCriterion', [RELEVANCE_EVAL_NAME]: 'consolidated' });
+    expect(verdict).toEqual({ [JUDGE_METRIC_NAMES.COHERENCE]: 'perCriterion', [JUDGE_METRIC_NAMES.RELEVANCE]: 'consolidated' });
   });
 
   it('calls a tie when either side is unpaired or both are equal', () => {
     const turns: QualityTurn[] = [
       makeQualityTurn({
-        perCriterion: { [RELEVANCE_EVAL_NAME]: SCORE_4 },
-        consolidated: { [RELEVANCE_EVAL_NAME]: SCORE_4, [COHERENCE_EVAL_NAME]: SCORE_4 },
-        reference: { [RELEVANCE_EVAL_NAME]: SCORE_4, [COHERENCE_EVAL_NAME]: SCORE_4 },
+        perCriterion: { [JUDGE_METRIC_NAMES.RELEVANCE]: SCORE_4 },
+        consolidated: { [JUDGE_METRIC_NAMES.RELEVANCE]: SCORE_4, [JUDGE_METRIC_NAMES.COHERENCE]: SCORE_4 },
+        reference: { [JUDGE_METRIC_NAMES.RELEVANCE]: SCORE_4, [JUDGE_METRIC_NAMES.COHERENCE]: SCORE_4 },
       }),
     ];
     const verdict = closerConfiguration(compareToReference(turns, 'perCriterion'), compareToReference(turns, 'consolidated'));
-    expect(verdict).toEqual({ [COHERENCE_EVAL_NAME]: 'tie', [RELEVANCE_EVAL_NAME]: 'tie' });
+    expect(verdict).toEqual({ [JUDGE_METRIC_NAMES.COHERENCE]: 'tie', [JUDGE_METRIC_NAMES.RELEVANCE]: 'tie' });
   });
 });

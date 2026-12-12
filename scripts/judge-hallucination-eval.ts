@@ -9,8 +9,8 @@
  * derives hallucination as 1 - faithfulness too. This script fixes both:
  *
  * - The judge (JUDGE_MODEL, else Haiku) is scored LIVE, three ways, on the same turns: the per-criterion path
- *   (QAG faithfulness + fabrication), the consolidated default (inverted), and
- *   the consolidated candidate with `directHallucination` (its own criterion).
+ *   (QAG faithfulness + fabrication), and the consolidated call twice, each
+ *   judging hallucination as its own criterion (`consolidated`, `consolidatedDirect`).
  * - The reference judges hallucination DIRECTLY: one REFERENCE_MODEL call per
  *   tool turn on HALLUCINATION_CRITERIA. Every other reference score is reused
  *   from the JCP4 results file: same model, same turns, same method, so paying
@@ -30,22 +30,20 @@
  *   JUDGE_MODEL=<id> … # judge with <id> instead of Haiku (judge-spec.ts)
  */
 
+import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { sum } from 'd3-array';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HALLUCINATION_CRITERIA } from '../../src/lib/judge/llm-judge-config.js';
 import type { RequestPricing } from '../../src/lib/core/constants-models.js';
-import { HALLUCINATION_EVAL_NAME } from '../../src/lib/validation/dashboard-schemas.js';
 import { createLLMJudge, evaluateTurn, processBatch } from './judge-evaluations.js';
 import type { Turn } from './judge-turns.js';
 import { resetFailureTracking } from './judge-failures.js';
-import { FAITHFULNESS_EVAL_NAME } from './judge-criteria.js';
 import { resolveJudgeSpec, type JudgeSpec } from './judge-spec.js';
 import {
   createConsolidatedProvider,
   evaluateTurnConsolidated,
   scoreCriterion,
-  type ConsolidatedCriteriaOptions,
   type ConsolidatedProvider,
   type EvaluationStepsCache,
 } from './judge-consolidated.js';
@@ -115,7 +113,6 @@ export const RESULTS_PREFIX = 'judge-hallucination-';
 const LOG_PREFIX = '[hallucination]';
 /** A turn whose faithfulness and hallucination sum to 1 within this is inferring, not measuring. */
 const COMPLEMENT_EPSILON = 1e-9;
-const DIRECT_OPTIONS: ConsolidatedCriteriaOptions = { directHallucination: true };
 
 export const CONFIGURATIONS = ['perCriterion', 'consolidated', 'consolidatedDirect'] as const;
 export type Configuration = typeof CONFIGURATIONS[number];
@@ -186,8 +183,8 @@ export function estimateRunSpend(
 
 /** The prior reference with its inverted hallucination replaced by a direct verdict, or dropped when there is none. */
 export function mergeReference(prior: Record<string, number>, hallucination: number | undefined): Record<string, number> {
-  const { [HALLUCINATION_EVAL_NAME]: _inverted, ...rest } = prior;
-  return hallucination === undefined ? rest : { ...rest, [HALLUCINATION_EVAL_NAME]: hallucination };
+  const { [JUDGE_METRIC_NAMES.HALLUCINATION]: _inverted, ...rest } = prior;
+  return hallucination === undefined ? rest : { ...rest, [JUDGE_METRIC_NAMES.HALLUCINATION]: hallucination };
 }
 
 /** Acceptance (c): a configuration that measures hallucination does not produce faithfulness + hallucination = 1. */
@@ -195,8 +192,8 @@ export function countComplements(scores: ReadonlyArray<Record<string, number>>):
   let paired = 0;
   let sumToOne = 0;
   for (const s of scores) {
-    const faith = s[FAITHFULNESS_EVAL_NAME];
-    const hal = s[HALLUCINATION_EVAL_NAME];
+    const faith = s[JUDGE_METRIC_NAMES.FAITHFULNESS];
+    const hal = s[JUDGE_METRIC_NAMES.HALLUCINATION];
     if (faith === undefined || hal === undefined) continue;
     paired++;
     if (Math.abs(faith + hal - 1) < COMPLEMENT_EPSILON) sumToOne++;
@@ -324,7 +321,7 @@ async function main(): Promise<void> {
           await evaluateTurnConsolidated(consolidated, turn, new Set(), { stepsCache: caches.consolidated, criteria: { judge: judgeSpec } }),
         );
         outcome.consolidatedDirect = scoresByName(
-          await evaluateTurnConsolidated(direct, turn, new Set(), { stepsCache: caches.consolidatedDirect, criteria: { ...DIRECT_OPTIONS, judge: judgeSpec } }),
+          await evaluateTurnConsolidated(direct, turn, new Set(), { stepsCache: caches.consolidatedDirect, criteria: { judge: judgeSpec } }),
         );
         if (turn.toolResults.length > 0 && canSpend()) {
           const hallucination = await scoreReferenceHallucination(reference, turn, caches.reference);

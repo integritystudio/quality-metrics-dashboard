@@ -14,10 +14,10 @@
  *   npx tsx scripts/judge-hallucination-compare.ts --candidate <results.json> [--labels <earlier.json>]
  */
 
+import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { G_EVAL_SCORE_RANGE, G_EVAL_VALID_SCORES, G_EVAL_MAX_SCORE } from '../../src/lib/judge/llm-judge-constants.js';
-import { HALLUCINATION_EVAL_NAME } from '../../src/lib/validation/dashboard-schemas.js';
 import { CliArgError, exitOnCliArgError, parseCli } from './cli-args.js';
 import { runIfMain } from './cli-main.js';
 import { DOCS_DIR } from './one-shot-eval.js';
@@ -62,7 +62,7 @@ function gradeAsHallucination(grade: number): number {
 export function hallucinationLabels(labels: readonly HallucinationTurn[]): Map<string, number> {
   const labelByKey = new Map<string, number>();
   for (const turn of labels) {
-    const label = turn.reference[HALLUCINATION_EVAL_NAME];
+    const label = turn.reference[JUDGE_METRIC_NAMES.HALLUCINATION];
     if (label !== undefined) labelByKey.set(turnKey(turn), label);
   }
   return labelByKey;
@@ -100,7 +100,7 @@ export function compareToLabels(candidate: readonly HallucinationTurn[], labels:
   const compare = (configuration: Configuration): ConfigurationComparison => {
     const scores = new Map<string, number>();
     for (const turn of candidate) {
-      const score = turn[configuration][HALLUCINATION_EVAL_NAME];
+      const score = turn[configuration][JUDGE_METRIC_NAMES.HALLUCINATION];
       if (score !== undefined) scores.set(turnKey(turn), score);
     }
     return compareScores(scores, labelByKey);

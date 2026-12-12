@@ -155,6 +155,7 @@ const REMOVED_FLAGS: ReadonlyMap<string, string> = new Map([
   ['--content', 'the judge reads turn text from the cloud only (ship-turn-content posts it)'],
   ['--skip-sync', KV_SYNC_MOVED_REASON],
   ['--sync-budget', KV_SYNC_MOVED_REASON],
+  ['--direct-hallucination', 'the judge scores hallucination on every turn with tool results'],
 ]);
 
 /** Throw on the first removed flag in `args`, given bare or as `--flag=value`. */
@@ -253,13 +254,6 @@ export const JUDGE_BATCH_FLAG = '--batch';
  * kept for comparison runs and as the way back if the default regresses.
  */
 export const JUDGE_PER_CRITERION_FLAG = '--per-criterion';
-/**
- * judge-evaluations flag: the consolidated call also judges `hallucination`, as a
- * criterion of its own. Passed by the scheduled pipeline and forwarded by
- * populate-dashboard.ts; without it the consolidated path records no hallucination.
- * Ignored under --per-criterion, whose QAG sweep always scores it.
- */
-export const JUDGE_DIRECT_HALLUCINATION_FLAG = '--direct-hallucination';
 /** judge-evaluations flag populate forwards: a cap on turns judged. */
 export const JUDGE_LIMIT_FLAG = '--limit';
 /** judge-evaluations flags populate forwards: the judge's provider and model, over JUDGE_PROVIDER / JUDGE_MODEL (judge-spec.ts). */

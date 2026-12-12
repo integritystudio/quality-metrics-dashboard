@@ -1,7 +1,7 @@
+import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { describe, it, expect } from 'vitest';
 
 import { selectTurns, turnSkip, WEBHOOK_SECRET_ENV } from '../judge-selection.js';
-import { COHERENCE_EVAL_NAME, RELEVANCE_EVAL_NAME } from '../judge-criteria.js';
 import { turnKeyOf } from '../judge-dedup.js';
 import { type Turn } from '../judge-turns.js';
 import { DEFAULT_JUDGE_SPEC } from '../judge-spec.js';
@@ -10,7 +10,7 @@ import { judgedKeys, makeTurn } from './support/fixtures.js';
 const KEY_REF = 'OBTOOL_API_KEY_TEST';
 const ENV = { [KEY_REF]: 'k', [WEBHOOK_SECRET_ENV]: 's' };
 /** What a turn without tool results needs judged. */
-const PLAIN_CRITERIA = [RELEVANCE_EVAL_NAME, COHERENCE_EVAL_NAME];
+const PLAIN_CRITERIA = [JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE];
 
 function turn(second: string, extra: Partial<Turn> = {}): Turn {
   return makeTurn({ sessionId: 'sess-1', timestamp: `2026-09-20T10:00:0${second}.000Z`, identityKeyRef: KEY_REF, ...extra });
@@ -50,7 +50,7 @@ describe('selectTurns', () => {
   it('selects a turn with any criterion still missing', () => {
     const t = turn('1');
 
-    expect(selectTurns([t], judgedKeys(t, [RELEVANCE_EVAL_NAME]), opts).selected).toEqual([t]);
+    expect(selectTurns([t], judgedKeys(t, [JUDGE_METRIC_NAMES.RELEVANCE]), opts).selected).toEqual([t]);
   });
 
   it('takes the oldest pending turns, whatever order they were discovered in', () => {

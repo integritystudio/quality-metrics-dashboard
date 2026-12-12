@@ -1,9 +1,10 @@
+import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 
 import type { EvalRecord } from '../eval-record.js';
-import { HAIKU_MODEL, RELEVANCE_EVAL_NAME } from '../judge-criteria.js';
+import { HAIKU_MODEL } from '../judge-criteria.js';
 import { turnJudgedKey } from '../judge-dedup.js';
 import { addPendingKeys, readPendingEvaluations, writePendingEvaluations } from '../judge-pending.js';
 import { makeTurn } from './support/fixtures.js';
@@ -14,7 +15,7 @@ const turn = makeTurn();
 function pendingRecord(overrides: Partial<EvalRecord> = {}): EvalRecord {
   return {
     timestamp: turn.timestamp,
-    evaluationName: RELEVANCE_EVAL_NAME,
+    evaluationName: JUDGE_METRIC_NAMES.RELEVANCE,
     scoreValue: 0.75,
     explanation: 'on topic',
     evaluator: 'dashboard:judge-consolidated',
@@ -23,7 +24,7 @@ function pendingRecord(overrides: Partial<EvalRecord> = {}): EvalRecord {
     judgeModel: HAIKU_MODEL,
     traceId: turn.traceId,
     sessionId: turn.sessionId,
-    stableEvaluationKey: turnJudgedKey(turn, RELEVANCE_EVAL_NAME, HAIKU_MODEL),
+    stableEvaluationKey: turnJudgedKey(turn, JUDGE_METRIC_NAMES.RELEVANCE, HAIKU_MODEL),
     ...overrides,
   };
 }
@@ -68,6 +69,6 @@ describe('judge pending file', () => {
 
     addPendingKeys(keys, [pendingRecord()]);
 
-    expect(keys.has(turnJudgedKey(turn, RELEVANCE_EVAL_NAME, HAIKU_MODEL))).toBe(true);
+    expect(keys.has(turnJudgedKey(turn, JUDGE_METRIC_NAMES.RELEVANCE, HAIKU_MODEL))).toBe(true);
   });
 });

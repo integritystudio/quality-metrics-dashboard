@@ -230,6 +230,11 @@ export const JUDGE_METADATA_ATTRS = {
   judgeMode: EVALUATION_ATTRS.JUDGE_MODE,
 } as const;
 
+/** The evaluation a meta-evaluation explains, under the metadata key it is sent as. */
+const META_EVAL_METADATA_ATTRS = {
+  metaOriginalEvaluation: EVALUATION_ATTRS.META_ORIGINAL_EVALUATION,
+} as const;
+
 /**
  * Fields the webhook has no slot for ride in `metadata`, which the flush keeps
  * in the row's `attributes`. evaluatedAt keeps the ISO string form for auditability.
@@ -240,7 +245,7 @@ function recordMetadata(r: Record<string, unknown>, attrs: Record<string, unknow
   if (timestamp) metadata.evaluatedAt = timestamp;
   const schemaUrl = asString(r[SCHEMA_URL_FIELD]);
   if (schemaUrl) metadata.schemaUrl = schemaUrl;
-  for (const [field, attr] of Object.entries(JUDGE_METADATA_ATTRS)) {
+  for (const [field, attr] of Object.entries({ ...JUDGE_METADATA_ATTRS, ...META_EVAL_METADATA_ATTRS })) {
     const value = asString(attrs[attr]);
     if (value) metadata[field] = truncate(value, WEBHOOK_MAX_NAME_LENGTH);
   }

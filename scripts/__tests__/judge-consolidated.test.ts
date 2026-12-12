@@ -1,3 +1,4 @@
+import { JUDGE_METRIC_NAMES, TOOL_CORRECTNESS_CRITERIA } from 'observability-toolkit-judge-provider';
 import { describe, it, expect, beforeEach, beforeAll, afterAll, vi } from 'vitest';
 import {
   createConsolidatedProvider,
@@ -20,18 +21,11 @@ import {
   type EvaluationStepsCache,
 } from '../judge-consolidated.js';
 import { evalFailures, failureClasses, PARSE_FAILURE_PATTERN, resetFailureTracking } from '../judge-failures.js';
-import {
-  RELEVANCE_EVAL_NAME,
-  COHERENCE_EVAL_NAME,
-  FAITHFULNESS_EVAL_NAME,
-  TOOL_CORRECTNESS_CRITERIA,
-  HAIKU_MODEL,
-} from '../judge-criteria.js';
+import { HAIKU_MODEL } from '../judge-criteria.js';
 import { DEFAULT_JUDGE_SPEC } from '../judge-spec.js';
 import { PRODUCER, toOTelRecord, type EvalRecord } from '../eval-record.js';
 import { evaluationId } from '../evaluation-delivery.js';
 import { type Turn } from '../judge-turns.js';
-import { HALLUCINATION_EVAL_NAME } from '../../src/lib/validation/dashboard-schemas.js';
 import { MAX_TOKENS_STOP_REASON } from '../judge-anthropic-client.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../src/lib/http-constants.js';
 import { startRecordingServer, type RecordingServer } from './support/recording-server.js';
@@ -54,10 +48,7 @@ const FIVE_POINT_SCALE = [1, 2, 3, 4, 5];
 const OUT_OF_RANGE_SCORE = G_EVAL_MAX_SCORE + 1;
 const OTHER_JUDGE_MODEL = 'claude-opus-5';
 
-/** A tool turn's criteria and records on the default consolidated path: every per-criterion record but hallucination. */
-const TOOL_TURN_CRITERIA = TOOL_TURN_RECORDS.filter(n => n !== HALLUCINATION_EVAL_NAME);
-const PLAIN_CRITERIA = [RELEVANCE_EVAL_NAME, COHERENCE_EVAL_NAME];
-const DIRECT = { directHallucination: true } as const;
+const PLAIN_CRITERIA = [JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE];
 
 const makeTurn = (overrides: Partial<Turn> = {}): Turn =>
   makeBaseTurn({ userText: USER_TEXT, assistantText: ASSISTANT_TEXT, ...overrides });
@@ -112,38 +103,31 @@ describe('selectCriteria', () => {
     expect(selection.recordNames).toEqual(PLAIN_CRITERIA);
   });
 
-  it('selects every criterion but hallucination for a turn with tool results', () => {
-    const selection = selectCriteria(toolTurn(), new Set());
-    expect(names(selection)).toEqual(TOOL_TURN_CRITERIA);
-    expect(selection.recordNames).toEqual(TOOL_TURN_CRITERIA);
-  });
-
   it('drops a criterion whose dedup key already exists', () => {
     const turn = makeTurn();
-    const selection = selectCriteria(turn, judgedKeys(turn, [RELEVANCE_EVAL_NAME]));
-    expect(names(selection)).toEqual([COHERENCE_EVAL_NAME]);
-    expect(selection.recordNames).toEqual([COHERENCE_EVAL_NAME]);
+    const selection = selectCriteria(turn, judgedKeys(turn, [JUDGE_METRIC_NAMES.RELEVANCE]));
+    expect(names(selection)).toEqual([JUDGE_METRIC_NAMES.COHERENCE]);
+    expect(selection.recordNames).toEqual([JUDGE_METRIC_NAMES.COHERENCE]);
   });
 
   it('does not skip a criterion another model judged, since the dedup key is per judge model', () => {
     const turn = makeTurn();
-    const otherModel = judgedKeys(turn, [RELEVANCE_EVAL_NAME], OTHER_JUDGE_MODEL);
+    const otherModel = judgedKeys(turn, [JUDGE_METRIC_NAMES.RELEVANCE], OTHER_JUDGE_MODEL);
 
-    expect(selectCriteria(turn, otherModel).recordNames).toContain(RELEVANCE_EVAL_NAME);
-    expect(selectCriteria(turn, otherModel, { judge: { ...DEFAULT_JUDGE_SPEC, model: OTHER_JUDGE_MODEL } }).recordNames).not.toContain(RELEVANCE_EVAL_NAME);
+    expect(selectCriteria(turn, otherModel).recordNames).toContain(JUDGE_METRIC_NAMES.RELEVANCE);
+    expect(selectCriteria(turn, otherModel, { judge: { ...DEFAULT_JUDGE_SPEC, model: OTHER_JUDGE_MODEL } }).recordNames).not.toContain(JUDGE_METRIC_NAMES.RELEVANCE);
   });
 
-  it('treats a tool turn as judged when only hallucination is missing, so it is not re-selected every run', () => {
+  it('selects a tool turn again for hallucination alone when it is the only criterion missing', () => {
     const turn = toolTurn();
-    const selection = selectCriteria(turn, judgedKeys(turn, TOOL_TURN_CRITERIA));
-    expect(selection.criteria).toEqual([]);
-    expect(selection.recordNames).toEqual([]);
+    const selection = selectCriteria(turn, judgedKeys(turn, TOOL_TURN_RECORDS.filter(n => n !== JUDGE_METRIC_NAMES.HALLUCINATION)));
+    expect(selection.recordNames).toEqual([JUDGE_METRIC_NAMES.HALLUCINATION]);
   });
 
   it('skips the tool sub-criteria when tool_correctness already exists, as evaluateTurn does', () => {
     const turn = toolTurn();
     const selection = selectCriteria(turn, judgedKeys(turn, [TOOL_CORRECTNESS_CRITERIA.name]));
-    expect(names(selection)).toEqual([RELEVANCE_EVAL_NAME, COHERENCE_EVAL_NAME, FAITHFULNESS_EVAL_NAME]);
+    expect(names(selection)).toEqual([JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE, JUDGE_METRIC_NAMES.FAITHFULNESS, JUDGE_METRIC_NAMES.HALLUCINATION]);
   });
 
   it('selects nothing when every key exists', () => {
@@ -153,16 +137,16 @@ describe('selectCriteria', () => {
     expect(selection.recordNames).toEqual([]);
   });
 
-  it('under directHallucination, puts hallucination in the schema as its own criterion', () => {
-    const selection = selectCriteria(toolTurn(), new Set(), DIRECT);
+  it('puts hallucination in the schema as its own criterion on a tool turn', () => {
+    const selection = selectCriteria(toolTurn(), new Set());
     expect(names(selection)).toEqual(TOOL_TURN_RECORDS);
     expect(selection.recordNames).toEqual(TOOL_TURN_RECORDS);
   });
 
-  it('under directHallucination, leaves an already-judged faithfulness out of the schema and keeps hallucination', () => {
+  it('leaves an already-judged faithfulness out of the schema and keeps hallucination', () => {
     const turn = toolTurn();
-    const selection = selectCriteria(turn, judgedKeys(turn, [FAITHFULNESS_EVAL_NAME]), DIRECT);
-    expect(names(selection)).toEqual(TOOL_TURN_RECORDS.filter(n => n !== FAITHFULNESS_EVAL_NAME));
+    const selection = selectCriteria(turn, judgedKeys(turn, [JUDGE_METRIC_NAMES.FAITHFULNESS]));
+    expect(names(selection)).toEqual(TOOL_TURN_RECORDS.filter(n => n !== JUDGE_METRIC_NAMES.FAITHFULNESS));
   });
 });
 
@@ -175,8 +159,8 @@ describe('buildConsolidatedSchema', () => {
   });
 
   it('asks for reasoning before an integer score limited to 1-5', () => {
-    const schema = buildConsolidatedSchema([RELEVANCE_EVAL_NAME]);
-    const verdict = defined((schema.properties as Record<string, { properties: Record<string, unknown>; required: string[]; additionalProperties: boolean }>)[RELEVANCE_EVAL_NAME]);
+    const schema = buildConsolidatedSchema([JUDGE_METRIC_NAMES.RELEVANCE]);
+    const verdict = defined((schema.properties as Record<string, { properties: Record<string, unknown>; required: string[]; additionalProperties: boolean }>)[JUDGE_METRIC_NAMES.RELEVANCE]);
     expect(Object.keys(verdict.properties)).toEqual([REASONING_KEY, SCORE_KEY]);
     expect(verdict.required).toEqual([REASONING_KEY, SCORE_KEY]);
     expect(verdict.additionalProperties).toBe(false);
@@ -194,8 +178,8 @@ describe('buildConsolidatedPrompt', () => {
     const prompt = buildConsolidatedPrompt(makeTurn(), [], prepared);
     expect(occurrences(prompt, USER_TEXT)).toBe(1);
     expect(occurrences(prompt, ASSISTANT_TEXT)).toBe(1);
-    expect(prompt).toContain(`Criterion: ${RELEVANCE_EVAL_NAME}`);
-    expect(prompt).toContain(`Criterion: ${COHERENCE_EVAL_NAME}`);
+    expect(prompt).toContain(`Criterion: ${JUDGE_METRIC_NAMES.RELEVANCE}`);
+    expect(prompt).toContain(`Criterion: ${JUDGE_METRIC_NAMES.COHERENCE}`);
     expect(prompt).toContain(`Criteria: ${RELEVANCE_CRITERIA.criteria}`);
     expect(prompt).toContain(`Criteria: ${COHERENCE_CRITERIA.criteria}`);
     expect(occurrences(prompt, FAKE_STEPS)).toBe(prepared.length);
@@ -205,8 +189,8 @@ describe('buildConsolidatedPrompt', () => {
 
   it('says which parts each criterion applies to, under that criterion', () => {
     const prompt = buildConsolidatedPrompt(makeTurn(), [], prepared);
-    expect(prompt).toContain(`Criterion: ${RELEVANCE_EVAL_NAME}\nApplies to: Input, Output, Context\n`);
-    expect(prompt).toContain(`Criterion: ${COHERENCE_EVAL_NAME}\nApplies to: Output\n`);
+    expect(prompt).toContain(`Criterion: ${JUDGE_METRIC_NAMES.RELEVANCE}\nApplies to: Input, Output, Context\n`);
+    expect(prompt).toContain(`Criterion: ${JUDGE_METRIC_NAMES.COHERENCE}\nApplies to: Output\n`);
   });
 
   it('omits the context block when there are no tool results and includes it otherwise', () => {
@@ -250,13 +234,13 @@ describe('buildConsolidatedPrompt', () => {
 
   it('names the exact JSON keys expected', () => {
     const prompt = buildConsolidatedPrompt(makeTurn(), [], prepared);
-    expect(prompt).toContain(`keys are exactly: ${RELEVANCE_EVAL_NAME}, ${COHERENCE_EVAL_NAME}.`);
+    expect(prompt).toContain(`keys are exactly: ${JUDGE_METRIC_NAMES.RELEVANCE}, ${JUDGE_METRIC_NAMES.COHERENCE}.`);
   });
 
   it('says what each key\'s value must be, for a judge that is sent no schema, and ends on the key list', () => {
     const prompt = buildConsolidatedPrompt(makeTurn(), [], prepared);
     expect(prompt).toContain(`{"${REASONING_KEY}": "<your ${REASONING_KEY}>", "${SCORE_KEY}": <integer>}, never a bare number or a string`);
-    expect(prompt.endsWith(`keys are exactly: ${RELEVANCE_EVAL_NAME}, ${COHERENCE_EVAL_NAME}.`)).toBe(true);
+    expect(prompt.endsWith(`keys are exactly: ${JUDGE_METRIC_NAMES.RELEVANCE}, ${JUDGE_METRIC_NAMES.COHERENCE}.`)).toBe(true);
   });
 });
 
@@ -271,24 +255,24 @@ describe('buildStepsPrompt', () => {
 describe('parseConsolidatedResponse', () => {
   it('parses one verdict per criterion', () => {
     const text = JSON.stringify({
-      [RELEVANCE_EVAL_NAME]: { [REASONING_KEY]: 'on topic', [SCORE_KEY]: 5 },
-      [COHERENCE_EVAL_NAME]: { [REASONING_KEY]: 'flows', [SCORE_KEY]: 3 },
+      [JUDGE_METRIC_NAMES.RELEVANCE]: { [REASONING_KEY]: 'on topic', [SCORE_KEY]: 5 },
+      [JUDGE_METRIC_NAMES.COHERENCE]: { [REASONING_KEY]: 'flows', [SCORE_KEY]: 3 },
     });
     const parsed = parseConsolidatedResponse(text, PLAIN_CRITERIA);
-    expect(parsed.verdicts.get(RELEVANCE_EVAL_NAME)).toEqual({ reasoning: 'on topic', score: 5 });
-    expect(parsed.verdicts.get(COHERENCE_EVAL_NAME)).toEqual({ reasoning: 'flows', score: 3 });
+    expect(parsed.verdicts.get(JUDGE_METRIC_NAMES.RELEVANCE)).toEqual({ reasoning: 'on topic', score: 5 });
+    expect(parsed.verdicts.get(JUDGE_METRIC_NAMES.COHERENCE)).toEqual({ reasoning: 'flows', score: 3 });
     expect(parsed.failures.size).toBe(0);
   });
 
   it('rejects a score out of range and keeps the other criteria', () => {
     const text = JSON.stringify({
-      [RELEVANCE_EVAL_NAME]: { [REASONING_KEY]: 'x', [SCORE_KEY]: OUT_OF_RANGE_SCORE },
-      [COHERENCE_EVAL_NAME]: { [REASONING_KEY]: 'y', [SCORE_KEY]: 2 },
+      [JUDGE_METRIC_NAMES.RELEVANCE]: { [REASONING_KEY]: 'x', [SCORE_KEY]: OUT_OF_RANGE_SCORE },
+      [JUDGE_METRIC_NAMES.COHERENCE]: { [REASONING_KEY]: 'y', [SCORE_KEY]: 2 },
     });
     const parsed = parseConsolidatedResponse(text, PLAIN_CRITERIA);
-    expect(parsed.verdicts.has(RELEVANCE_EVAL_NAME)).toBe(false);
-    expect(parsed.failures.get(RELEVANCE_EVAL_NAME)?.message).toMatch(/Invalid normalized score/);
-    expect(parsed.verdicts.get(COHERENCE_EVAL_NAME)?.score).toBe(2);
+    expect(parsed.verdicts.has(JUDGE_METRIC_NAMES.RELEVANCE)).toBe(false);
+    expect(parsed.failures.get(JUDGE_METRIC_NAMES.RELEVANCE)?.message).toMatch(/Invalid normalized score/);
+    expect(parsed.verdicts.get(JUDGE_METRIC_NAMES.COHERENCE)?.score).toBe(2);
   });
 
   it.each([
@@ -297,19 +281,19 @@ describe('parseConsolidatedResponse', () => {
     ['a string', '4'],
     ['missing', undefined],
   ])('records %s as a score as an invalid-score failure', (_label, score) => {
-    const text = JSON.stringify({ [RELEVANCE_EVAL_NAME]: { [REASONING_KEY]: 'r', [SCORE_KEY]: score } });
+    const text = JSON.stringify({ [JUDGE_METRIC_NAMES.RELEVANCE]: { [REASONING_KEY]: 'r', [SCORE_KEY]: score } });
 
-    const parsed = parseConsolidatedResponse(text, [RELEVANCE_EVAL_NAME]);
+    const parsed = parseConsolidatedResponse(text, [JUDGE_METRIC_NAMES.RELEVANCE]);
 
-    expect(parsed.verdicts.has(RELEVANCE_EVAL_NAME)).toBe(false);
-    expect(parsed.failures.get(RELEVANCE_EVAL_NAME)?.message).toMatch(/Invalid normalized score/);
+    expect(parsed.verdicts.has(JUDGE_METRIC_NAMES.RELEVANCE)).toBe(false);
+    expect(parsed.failures.get(JUDGE_METRIC_NAMES.RELEVANCE)?.message).toMatch(/Invalid normalized score/);
   });
 
   it('takes a bare integer on the scale as the score, with no reasoning', () => {
-    const parsed = parseConsolidatedResponse(JSON.stringify({ [RELEVANCE_EVAL_NAME]: 4, [COHERENCE_EVAL_NAME]: { [REASONING_KEY]: 'flows', [SCORE_KEY]: 3 } }), PLAIN_CRITERIA);
+    const parsed = parseConsolidatedResponse(JSON.stringify({ [JUDGE_METRIC_NAMES.RELEVANCE]: 4, [JUDGE_METRIC_NAMES.COHERENCE]: { [REASONING_KEY]: 'flows', [SCORE_KEY]: 3 } }), PLAIN_CRITERIA);
 
-    expect(parsed.verdicts.get(RELEVANCE_EVAL_NAME)).toEqual({ reasoning: '', score: 4 });
-    expect(parsed.verdicts.get(COHERENCE_EVAL_NAME)).toEqual({ reasoning: 'flows', score: 3 });
+    expect(parsed.verdicts.get(JUDGE_METRIC_NAMES.RELEVANCE)).toEqual({ reasoning: '', score: 4 });
+    expect(parsed.verdicts.get(JUDGE_METRIC_NAMES.COHERENCE)).toEqual({ reasoning: 'flows', score: 3 });
     expect(parsed.failures.size).toBe(0);
   });
 
@@ -320,37 +304,37 @@ describe('parseConsolidatedResponse', () => {
     ['an array', [OUT_OF_RANGE_SCORE]],
     ['null', null],
   ])('refuses %s as a criterion\'s value', (_label, value) => {
-    const parsed = parseConsolidatedResponse(JSON.stringify({ [RELEVANCE_EVAL_NAME]: value, [COHERENCE_EVAL_NAME]: { [REASONING_KEY]: 'flows', [SCORE_KEY]: 3 } }), PLAIN_CRITERIA);
+    const parsed = parseConsolidatedResponse(JSON.stringify({ [JUDGE_METRIC_NAMES.RELEVANCE]: value, [JUDGE_METRIC_NAMES.COHERENCE]: { [REASONING_KEY]: 'flows', [SCORE_KEY]: 3 } }), PLAIN_CRITERIA);
 
-    expect(parsed.verdicts.has(RELEVANCE_EVAL_NAME)).toBe(false);
-    expect(parsed.failures.get(RELEVANCE_EVAL_NAME)?.message).toMatch(/missing or not an object/);
+    expect(parsed.verdicts.has(JUDGE_METRIC_NAMES.RELEVANCE)).toBe(false);
+    expect(parsed.failures.get(JUDGE_METRIC_NAMES.RELEVANCE)?.message).toMatch(/missing or not an object/);
   });
 
   it('records a missing criterion as a failure', () => {
-    const text = JSON.stringify({ [COHERENCE_EVAL_NAME]: { [REASONING_KEY]: 'flows', [SCORE_KEY]: 3 } });
+    const text = JSON.stringify({ [JUDGE_METRIC_NAMES.COHERENCE]: { [REASONING_KEY]: 'flows', [SCORE_KEY]: 3 } });
 
     const parsed = parseConsolidatedResponse(text, PLAIN_CRITERIA);
 
-    expect(parsed.failures.get(RELEVANCE_EVAL_NAME)?.message).toMatch(/Could not parse verdict/);
+    expect(parsed.failures.get(JUDGE_METRIC_NAMES.RELEVANCE)?.message).toMatch(/Could not parse verdict/);
   });
 
   it('throws a VerdictParseError for an object that holds no criterion key', () => {
-    expect(() => parseConsolidatedResponse(JSON.stringify({}), [RELEVANCE_EVAL_NAME])).toThrow(/an object with no criterion key/);
+    expect(() => parseConsolidatedResponse(JSON.stringify({}), [JUDGE_METRIC_NAMES.RELEVANCE])).toThrow(/an object with no criterion key/);
   });
 
   it('throws when the document is a JSON array rather than an object', () => {
-    expect(() => parseConsolidatedResponse('[1,2]', [RELEVANCE_EVAL_NAME])).toThrow(/expected a JSON object, got array/);
+    expect(() => parseConsolidatedResponse('[1,2]', [JUDGE_METRIC_NAMES.RELEVANCE])).toThrow(/expected a JSON object, got array/);
   });
 
   it('throws a VerdictParseError when the reply is not JSON and names no score', () => {
-    expect(() => parseConsolidatedResponse('not json', [RELEVANCE_EVAL_NAME])).toThrow(VerdictParseError);
+    expect(() => parseConsolidatedResponse('not json', [JUDGE_METRIC_NAMES.RELEVANCE])).toThrow(VerdictParseError);
   });
 
   it('classifies an unparseable reply as a parse failure', () => {
-    expect(() => parseConsolidatedResponse('not json', [RELEVANCE_EVAL_NAME])).toThrow(PARSE_FAILURE_PATTERN);
+    expect(() => parseConsolidatedResponse('not json', [JUDGE_METRIC_NAMES.RELEVANCE])).toThrow(PARSE_FAILURE_PATTERN);
   });
 
-  const plainVerdicts = { [RELEVANCE_EVAL_NAME]: { [REASONING_KEY]: 'on topic', [SCORE_KEY]: 5 }, [COHERENCE_EVAL_NAME]: { [REASONING_KEY]: 'flows', [SCORE_KEY]: 3 } };
+  const plainVerdicts = { [JUDGE_METRIC_NAMES.RELEVANCE]: { [REASONING_KEY]: 'on topic', [SCORE_KEY]: 5 }, [JUDGE_METRIC_NAMES.COHERENCE]: { [REASONING_KEY]: 'flows', [SCORE_KEY]: 3 } };
 
   it.each([
     ['a code fence', `\`\`\`json\n${JSON.stringify(plainVerdicts)}\n\`\`\``],
@@ -358,8 +342,8 @@ describe('parseConsolidatedResponse', () => {
   ])('reads the JSON object through %s', (_label, text) => {
     const parsed = parseConsolidatedResponse(text, PLAIN_CRITERIA);
 
-    expect(parsed.verdicts.get(RELEVANCE_EVAL_NAME)).toEqual({ reasoning: 'on topic', score: 5 });
-    expect(parsed.verdicts.get(COHERENCE_EVAL_NAME)).toEqual({ reasoning: 'flows', score: 3 });
+    expect(parsed.verdicts.get(JUDGE_METRIC_NAMES.RELEVANCE)).toEqual({ reasoning: 'on topic', score: 5 });
+    expect(parsed.verdicts.get(JUDGE_METRIC_NAMES.COHERENCE)).toEqual({ reasoning: 'flows', score: 3 });
     expect(parsed.failures.size).toBe(0);
   });
 
@@ -369,102 +353,102 @@ describe('parseConsolidatedResponse', () => {
 
     const parsed = parseConsolidatedResponse(cut, PLAIN_CRITERIA);
 
-    expect(parsed.verdicts.get(RELEVANCE_EVAL_NAME)).toEqual({ reasoning: 'on topic', score: 5 });
-    expect(parsed.verdicts.has(COHERENCE_EVAL_NAME)).toBe(false);
-    expect(parsed.failures.get(COHERENCE_EVAL_NAME)?.message).toMatch(/Could not parse verdict for coherence/);
+    expect(parsed.verdicts.get(JUDGE_METRIC_NAMES.RELEVANCE)).toEqual({ reasoning: 'on topic', score: 5 });
+    expect(parsed.verdicts.has(JUDGE_METRIC_NAMES.COHERENCE)).toBe(false);
+    expect(parsed.failures.get(JUDGE_METRIC_NAMES.COHERENCE)?.message).toMatch(/Could not parse verdict for coherence/);
   });
 
   it('reads a prose reply by criterion from each section\'s labelled score', () => {
     const text = [
-      `**${RELEVANCE_EVAL_NAME}**: The reply answers the question directly. Score: 4`,
-      `${COHERENCE_EVAL_NAME}: Clear and ordered. Rating ${MID_SCORE}/${G_EVAL_MAX_SCORE}.`,
+      `**${JUDGE_METRIC_NAMES.RELEVANCE}**: The reply answers the question directly. Score: 4`,
+      `${JUDGE_METRIC_NAMES.COHERENCE}: Clear and ordered. Rating ${MID_SCORE}/${G_EVAL_MAX_SCORE}.`,
     ].join('\n');
 
     const parsed = parseConsolidatedResponse(text, PLAIN_CRITERIA);
 
-    expect(parsed.verdicts.get(RELEVANCE_EVAL_NAME)?.score).toBe(DEFAULT_RAW_SCORE);
-    expect(parsed.verdicts.get(COHERENCE_EVAL_NAME)?.score).toBe(MID_SCORE);
+    expect(parsed.verdicts.get(JUDGE_METRIC_NAMES.RELEVANCE)?.score).toBe(DEFAULT_RAW_SCORE);
+    expect(parsed.verdicts.get(JUDGE_METRIC_NAMES.COHERENCE)?.score).toBe(MID_SCORE);
   });
 
   it('fails a prose section that states two different scores rather than pick one', () => {
-    const text = `${RELEVANCE_EVAL_NAME}: It would earn score: 2 if it ignored the question, but it answers it. Score: 4`;
+    const text = `${JUDGE_METRIC_NAMES.RELEVANCE}: It would earn score: 2 if it ignored the question, but it answers it. Score: 4`;
 
-    expect(() => parseConsolidatedResponse(text, [RELEVANCE_EVAL_NAME])).toThrow(VerdictParseError);
+    expect(() => parseConsolidatedResponse(text, [JUDGE_METRIC_NAMES.RELEVANCE])).toThrow(VerdictParseError);
   });
 
   it('does not read a bare N/5 comparison as a section\'s score', () => {
-    const text = `${RELEVANCE_EVAL_NAME}: Score: 4. Unlike a 2/${G_EVAL_MAX_SCORE} reply, this one is direct.`;
+    const text = `${JUDGE_METRIC_NAMES.RELEVANCE}: Score: 4. Unlike a 2/${G_EVAL_MAX_SCORE} reply, this one is direct.`;
 
-    const parsed = parseConsolidatedResponse(text, [RELEVANCE_EVAL_NAME]);
+    const parsed = parseConsolidatedResponse(text, [JUDGE_METRIC_NAMES.RELEVANCE]);
 
-    expect(parsed.verdicts.get(RELEVANCE_EVAL_NAME)?.score).toBe(DEFAULT_RAW_SCORE);
+    expect(parsed.verdicts.get(JUDGE_METRIC_NAMES.RELEVANCE)?.score).toBe(DEFAULT_RAW_SCORE);
   });
 
   it('ends the last prose section at a blank line, so a closing summary is not its score', () => {
-    const text = `${RELEVANCE_EVAL_NAME}: Score: 5\n${COHERENCE_EVAL_NAME}: Clear. Score: 4\n\nOverall rating: 3`;
+    const text = `${JUDGE_METRIC_NAMES.RELEVANCE}: Score: 5\n${JUDGE_METRIC_NAMES.COHERENCE}: Clear. Score: 4\n\nOverall rating: 3`;
 
     const parsed = parseConsolidatedResponse(text, PLAIN_CRITERIA);
 
-    expect(parsed.verdicts.get(COHERENCE_EVAL_NAME)?.score).toBe(DEFAULT_RAW_SCORE);
+    expect(parsed.verdicts.get(JUDGE_METRIC_NAMES.COHERENCE)?.score).toBe(DEFAULT_RAW_SCORE);
   });
 
   it('opens no section at a criterion named with a colon inside another criterion\'s reasoning', () => {
-    const text = `**${RELEVANCE_EVAL_NAME}**: Answers directly; ${COHERENCE_EVAL_NAME}: fine. Score: 4\n**${COHERENCE_EVAL_NAME}**: Clear and ordered.`;
+    const text = `**${JUDGE_METRIC_NAMES.RELEVANCE}**: Answers directly; ${JUDGE_METRIC_NAMES.COHERENCE}: fine. Score: 4\n**${JUDGE_METRIC_NAMES.COHERENCE}**: Clear and ordered.`;
 
     const parsed = parseConsolidatedResponse(text, PLAIN_CRITERIA);
 
-    expect(parsed.verdicts.get(RELEVANCE_EVAL_NAME)?.score).toBe(DEFAULT_RAW_SCORE);
-    expect(parsed.verdicts.has(COHERENCE_EVAL_NAME)).toBe(false);
+    expect(parsed.verdicts.get(JUDGE_METRIC_NAMES.RELEVANCE)?.score).toBe(DEFAULT_RAW_SCORE);
+    expect(parsed.verdicts.has(JUDGE_METRIC_NAMES.COHERENCE)).toBe(false);
   });
 
   it('takes no score from inside the reasoning string of a cut-off criterion', () => {
-    const text = `{"${RELEVANCE_EVAL_NAME}":{"${REASONING_KEY}":"ok","${SCORE_KEY}":5},"${COHERENCE_EVAL_NAME}":{"${REASONING_KEY}":"Score: 2 would be too low, \\"${SCORE_KEY}\\": 2 too, but the flow`;
+    const text = `{"${JUDGE_METRIC_NAMES.RELEVANCE}":{"${REASONING_KEY}":"ok","${SCORE_KEY}":5},"${JUDGE_METRIC_NAMES.COHERENCE}":{"${REASONING_KEY}":"Score: 2 would be too low, \\"${SCORE_KEY}\\": 2 too, but the flow`;
 
     const parsed = parseConsolidatedResponse(text, PLAIN_CRITERIA);
 
-    expect(parsed.verdicts.get(RELEVANCE_EVAL_NAME)?.score).toBe(G_EVAL_MAX_SCORE);
-    expect(parsed.verdicts.has(COHERENCE_EVAL_NAME)).toBe(false);
+    expect(parsed.verdicts.get(JUDGE_METRIC_NAMES.RELEVANCE)?.score).toBe(G_EVAL_MAX_SCORE);
+    expect(parsed.verdicts.has(JUDGE_METRIC_NAMES.COHERENCE)).toBe(false);
   });
 
   it('decodes JSON escapes in a recovered reasoning string', () => {
-    const text = `{"${RELEVANCE_EVAL_NAME}":{"${REASONING_KEY}":"says \\"done\\"\\nthen stops","${SCORE_KEY}":4},"${COHERENCE_EVAL_NAME}":{"${REASONING_KEY}":"cut`;
+    const text = `{"${JUDGE_METRIC_NAMES.RELEVANCE}":{"${REASONING_KEY}":"says \\"done\\"\\nthen stops","${SCORE_KEY}":4},"${JUDGE_METRIC_NAMES.COHERENCE}":{"${REASONING_KEY}":"cut`;
 
     const parsed = parseConsolidatedResponse(text, PLAIN_CRITERIA);
 
-    expect(parsed.verdicts.get(RELEVANCE_EVAL_NAME)?.reasoning).toBe('says "done"\nthen stops');
+    expect(parsed.verdicts.get(JUDGE_METRIC_NAMES.RELEVANCE)?.reasoning).toBe('says "done"\nthen stops');
   });
 
   it('reads prose verdicts past a JSON object that holds no criterion key', () => {
-    const text = `{"note":"see below"}\n${RELEVANCE_EVAL_NAME}: Score: 4`;
+    const text = `{"note":"see below"}\n${JUDGE_METRIC_NAMES.RELEVANCE}: Score: 4`;
 
-    const parsed = parseConsolidatedResponse(text, [RELEVANCE_EVAL_NAME]);
+    const parsed = parseConsolidatedResponse(text, [JUDGE_METRIC_NAMES.RELEVANCE]);
 
-    expect(parsed.verdicts.get(RELEVANCE_EVAL_NAME)?.score).toBe(DEFAULT_RAW_SCORE);
+    expect(parsed.verdicts.get(JUDGE_METRIC_NAMES.RELEVANCE)?.score).toBe(DEFAULT_RAW_SCORE);
   });
 
   it('classifies a criterion the fallback could not score as a parse failure', () => {
-    const text = `${RELEVANCE_EVAL_NAME}: Score: 4\n${COHERENCE_EVAL_NAME}: no verdict given`;
+    const text = `${JUDGE_METRIC_NAMES.RELEVANCE}: Score: 4\n${JUDGE_METRIC_NAMES.COHERENCE}: no verdict given`;
 
     const parsed = parseConsolidatedResponse(text, PLAIN_CRITERIA);
 
-    expect(parsed.failures.get(COHERENCE_EVAL_NAME)?.message).toMatch(PARSE_FAILURE_PATTERN);
+    expect(parsed.failures.get(JUDGE_METRIC_NAMES.COHERENCE)?.message).toMatch(PARSE_FAILURE_PATTERN);
   });
 
   it.each([
-    ['a fraction', `${RELEVANCE_EVAL_NAME}: score: ${FRACTIONAL_SCORE}`],
-    ['a score above the scale', `${RELEVANCE_EVAL_NAME}: score: ${OUT_OF_RANGE_SCORE}`],
-    ['a two-digit score', `${RELEVANCE_EVAL_NAME}: score: 10`],
+    ['a fraction', `${JUDGE_METRIC_NAMES.RELEVANCE}: score: ${FRACTIONAL_SCORE}`],
+    ['a score above the scale', `${JUDGE_METRIC_NAMES.RELEVANCE}: score: ${OUT_OF_RANGE_SCORE}`],
+    ['a two-digit score', `${JUDGE_METRIC_NAMES.RELEVANCE}: score: 10`],
   ])('takes no score from %s in a prose reply', (_label, text) => {
-    expect(() => parseConsolidatedResponse(text, [RELEVANCE_EVAL_NAME])).toThrow(VerdictParseError);
+    expect(() => parseConsolidatedResponse(text, [JUDGE_METRIC_NAMES.RELEVANCE])).toThrow(VerdictParseError);
   });
 
   it('does not open a section at a criterion named as a word in another criterion\'s reasoning', () => {
-    const text = `${RELEVANCE_EVAL_NAME}: weighs coherence and scope together. score: 4\n${COHERENCE_EVAL_NAME}: score: 2`;
+    const text = `${JUDGE_METRIC_NAMES.RELEVANCE}: weighs coherence and scope together. score: 4\n${JUDGE_METRIC_NAMES.COHERENCE}: score: 2`;
 
     const parsed = parseConsolidatedResponse(text, PLAIN_CRITERIA);
 
-    expect(parsed.verdicts.get(RELEVANCE_EVAL_NAME)?.score).toBe(DEFAULT_RAW_SCORE);
-    expect(parsed.verdicts.get(COHERENCE_EVAL_NAME)?.score).toBe(LOW_SCORE);
+    expect(parsed.verdicts.get(JUDGE_METRIC_NAMES.RELEVANCE)?.score).toBe(DEFAULT_RAW_SCORE);
+    expect(parsed.verdicts.get(JUDGE_METRIC_NAMES.COHERENCE)?.score).toBe(LOW_SCORE);
   });
 });
 
@@ -490,7 +474,7 @@ describe('evaluateTurnConsolidated', () => {
 
     await evaluateTurnConsolidated(createFakeProvider({}, calls), toolTurn(), new Set());
 
-    expect(schemaCallKeys(calls)).toEqual([TOOL_TURN_CRITERIA]);
+    expect(schemaCallKeys(calls)).toEqual([TOOL_TURN_RECORDS]);
     expect(occurrences(defined(calls.find(c => c.options?.schema)).prompt, TOOL_RESULT)).toBe(1);
   });
 
@@ -509,7 +493,7 @@ describe('evaluateTurnConsolidated', () => {
 
     const records = await evaluateTurnConsolidated(createFakeProvider({}), turn, new Set());
 
-    expect(records).toMatchObject(TOOL_TURN_CRITERIA.map(evaluationName => ({
+    expect(records).toMatchObject(TOOL_TURN_RECORDS.map(evaluationName => ({
       evaluationName,
       evaluator: CONSOLIDATED_PRODUCER,
       // The mirrored legacy field must keep matching evaluatorKind.
@@ -539,43 +523,42 @@ describe('evaluateTurnConsolidated', () => {
     const postedIds = (records: EvalRecord[]): string[] =>
       records.map(r => evaluationId(toOTelRecord(r) as Record<string, unknown>));
     const relevanceOf = (records: EvalRecord[]): number | undefined =>
-      records.find(r => r.evaluationName === RELEVANCE_EVAL_NAME)?.scoreValue;
+      records.find(r => r.evaluationName === JUDGE_METRIC_NAMES.RELEVANCE)?.scoreValue;
 
     const first = await evaluateTurnConsolidated(createFakeProvider({}), turn, new Set());
-    const again = await evaluateTurnConsolidated(createFakeProvider({ [RELEVANCE_EVAL_NAME]: LOW_SCORE }), turn, new Set());
+    const again = await evaluateTurnConsolidated(createFakeProvider({ [JUDGE_METRIC_NAMES.RELEVANCE]: LOW_SCORE }), turn, new Set());
 
     expect(relevanceOf(again)).not.toBe(relevanceOf(first));
     expect(postedIds(again)).toEqual(postedIds(first));
   });
 
-  it('normalizes scores like G-Eval and writes no hallucination record', async () => {
-    const provider = createFakeProvider({ [RELEVANCE_EVAL_NAME]: DEFAULT_RAW_SCORE, [FAITHFULNESS_EVAL_NAME]: LOW_SCORE });
+  it('normalizes scores like G-Eval', async () => {
+    const provider = createFakeProvider({ [JUDGE_METRIC_NAMES.RELEVANCE]: DEFAULT_RAW_SCORE, [JUDGE_METRIC_NAMES.FAITHFULNESS]: LOW_SCORE });
     const records = await evaluateTurnConsolidated(provider, toolTurn(), new Set());
     const byName = Object.fromEntries(records.map(r => [r.evaluationName, r]));
 
-    expect(byName[RELEVANCE_EVAL_NAME]).toMatchObject({ scoreValue: DEFAULT_SCORE_NORMALIZED, explanation: `${RELEVANCE_EVAL_NAME} reasoning` });
-    expect(byName[FAITHFULNESS_EVAL_NAME]).toMatchObject({ scoreValue: LOW_SCORE_NORMALIZED });
-    expect(byName[HALLUCINATION_EVAL_NAME]).toBeUndefined();
+    expect(byName[JUDGE_METRIC_NAMES.RELEVANCE]).toMatchObject({ scoreValue: DEFAULT_SCORE_NORMALIZED, explanation: `${JUDGE_METRIC_NAMES.RELEVANCE} reasoning` });
+    expect(byName[JUDGE_METRIC_NAMES.FAITHFULNESS]).toMatchObject({ scoreValue: LOW_SCORE_NORMALIZED });
   });
 
-  it('under directHallucination, scores hallucination from its own verdict, so the two no longer sum to 1', async () => {
+  it('scores hallucination from its own verdict, so it and faithfulness do not sum to 1', async () => {
     const calls: RecordedCall[] = [];
-    const provider = createFakeProvider({ [FAITHFULNESS_EVAL_NAME]: LOW_SCORE, [HALLUCINATION_EVAL_NAME]: G_EVAL_MAX_SCORE }, calls);
-    const records = await evaluateTurnConsolidated(provider, toolTurn(), new Set(), { criteria: DIRECT });
+    const provider = createFakeProvider({ [JUDGE_METRIC_NAMES.FAITHFULNESS]: LOW_SCORE, [JUDGE_METRIC_NAMES.HALLUCINATION]: G_EVAL_MAX_SCORE }, calls);
+    const records = await evaluateTurnConsolidated(provider, toolTurn(), new Set());
     const byName = Object.fromEntries(records.map(r => [r.evaluationName, r]));
 
     expect(schemaCallKeys(calls)).toEqual([TOOL_TURN_RECORDS]);
-    expect(byName[FAITHFULNESS_EVAL_NAME]).toMatchObject({ scoreValue: LOW_SCORE_NORMALIZED });
+    expect(byName[JUDGE_METRIC_NAMES.FAITHFULNESS]).toMatchObject({ scoreValue: LOW_SCORE_NORMALIZED });
     // 5 = no fabrication on HALLUCINATION_CRITERIA, stored higher-is-worse.
-    expect(byName[HALLUCINATION_EVAL_NAME]).toMatchObject({ scoreValue: 0, explanation: `${HALLUCINATION_EVAL_NAME} reasoning` });
+    expect(byName[JUDGE_METRIC_NAMES.HALLUCINATION]).toMatchObject({ scoreValue: 0, explanation: `${JUDGE_METRIC_NAMES.HALLUCINATION} reasoning` });
   });
 
   it('skips criteria already covered by existingKeys', async () => {
     const turn = makeTurn();
 
-    const partial = await evaluateTurnConsolidated(createFakeProvider(), turn, judgedKeys(turn, [RELEVANCE_EVAL_NAME]));
+    const partial = await evaluateTurnConsolidated(createFakeProvider(), turn, judgedKeys(turn, [JUDGE_METRIC_NAMES.RELEVANCE]));
 
-    expect(partial.map(r => r.evaluationName)).toEqual([COHERENCE_EVAL_NAME]);
+    expect(partial.map(r => r.evaluationName)).toEqual([JUDGE_METRIC_NAMES.COHERENCE]);
   });
 
   it('emits nothing and calls no model when every criterion is already covered', async () => {
@@ -589,11 +572,11 @@ describe('evaluateTurnConsolidated', () => {
   });
 
   it('rejects a score out of range for that metric only and tracks the failure', async () => {
-    const provider = createFakeProvider({ [RELEVANCE_EVAL_NAME]: OUT_OF_RANGE_SCORE });
+    const provider = createFakeProvider({ [JUDGE_METRIC_NAMES.RELEVANCE]: OUT_OF_RANGE_SCORE });
     const records = await evaluateTurnConsolidated(provider, makeTurn(), new Set());
 
-    expect(records.map(r => r.evaluationName)).toEqual([COHERENCE_EVAL_NAME]);
-    expect(evalFailures).toEqual({ [RELEVANCE_EVAL_NAME]: 1 });
+    expect(records.map(r => r.evaluationName)).toEqual([JUDGE_METRIC_NAMES.COHERENCE]);
+    expect(evalFailures).toEqual({ [JUDGE_METRIC_NAMES.RELEVANCE]: 1 });
     expect(failureClasses.parse).toBe(1);
   });
 
@@ -604,7 +587,7 @@ describe('evaluateTurnConsolidated', () => {
 
     expect(records).toEqual([]);
     expect(schemaCallKeys(calls)).toEqual([PLAIN_CRITERIA, PLAIN_CRITERIA]);
-    expect(evalFailures).toEqual({ [RELEVANCE_EVAL_NAME]: 1, [COHERENCE_EVAL_NAME]: 1 });
+    expect(evalFailures).toEqual({ [JUDGE_METRIC_NAMES.RELEVANCE]: 1, [JUDGE_METRIC_NAMES.COHERENCE]: 1 });
     expect(failureClasses.parse).toBe(PLAIN_CRITERIA.length);
   });
 
@@ -630,7 +613,7 @@ describe('evaluateTurnConsolidated', () => {
 
   it('does not retry a reply whose document parsed with one criterion invalid', async () => {
     const calls: RecordedCall[] = [];
-    const provider = createFakeProvider({ [RELEVANCE_EVAL_NAME]: OUT_OF_RANGE_SCORE }, calls);
+    const provider = createFakeProvider({ [JUDGE_METRIC_NAMES.RELEVANCE]: OUT_OF_RANGE_SCORE }, calls);
 
     await evaluateTurnConsolidated(provider, makeTurn(), new Set());
 
@@ -639,7 +622,7 @@ describe('evaluateTurnConsolidated', () => {
 
   it('keeps the verdicts a reply cut off at max_tokens completed, without asking again', async () => {
     let verdictCalls = 0;
-    const cut = `{"${RELEVANCE_EVAL_NAME}":{"${REASONING_KEY}":"on topic","${SCORE_KEY}":4},"${COHERENCE_EVAL_NAME}":{"${REASONING_KEY}":"fl`;
+    const cut = `{"${JUDGE_METRIC_NAMES.RELEVANCE}":{"${REASONING_KEY}":"on topic","${SCORE_KEY}":4},"${JUDGE_METRIC_NAMES.COHERENCE}":{"${REASONING_KEY}":"fl`;
     const provider: ConsolidatedProvider = {
       generate(_prompt, options) {
         if (!options?.schema) return Promise.resolve({ text: FAKE_STEPS });
@@ -650,9 +633,9 @@ describe('evaluateTurnConsolidated', () => {
 
     const records = await evaluateTurnConsolidated(provider, makeTurn(), new Set());
 
-    expect(records.map(r => r.evaluationName)).toEqual([RELEVANCE_EVAL_NAME]);
+    expect(records.map(r => r.evaluationName)).toEqual([JUDGE_METRIC_NAMES.RELEVANCE]);
     expect(verdictCalls).toBe(1);
-    expect(evalFailures).toEqual({ [COHERENCE_EVAL_NAME]: 1 });
+    expect(evalFailures).toEqual({ [JUDGE_METRIC_NAMES.COHERENCE]: 1 });
   });
 
   it('does not ask again when a reply cut off at max_tokens completed no verdict', async () => {
@@ -661,7 +644,7 @@ describe('evaluateTurnConsolidated', () => {
       generate(_prompt, options) {
         if (!options?.schema) return Promise.resolve({ text: FAKE_STEPS });
         verdictCalls++;
-        return Promise.reject(new TruncatedReplyError('Could not parse consolidated verdict: response truncated at max_tokens', `{"${RELEVANCE_EVAL_NAME}":{"${REASONING_KEY}":"cut`));
+        return Promise.reject(new TruncatedReplyError('Could not parse consolidated verdict: response truncated at max_tokens', `{"${JUDGE_METRIC_NAMES.RELEVANCE}":{"${REASONING_KEY}":"cut`));
       },
     };
 

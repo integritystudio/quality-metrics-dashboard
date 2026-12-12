@@ -5,13 +5,13 @@
  * record in `logs-<today>.jsonl`, which the span shipper carries.
  */
 
+import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES } from '../../src/lib/core/shared-schemas.js';
 import { SESSION_ATTRIBUTES, severityCodec, type OtelLogSeverity } from '../../src/lib/otel/constants-otel.js';
 import { GENAI_EVALUATION_ATTRIBUTES } from '../../src/lib/otel/genai-attributes.js';
-import { HALLUCINATION_EVAL_NAME } from '../../src/lib/validation/dashboard-schemas.js';
 import { toDateOnly } from '../src/api/api-constants.js';
 import { IDENTITY_KEY_REF_FIELD } from './account-index.js';
 import { EVALUATION_SERVICE_NAME } from './evaluation-delivery.js';
@@ -50,11 +50,11 @@ export function toHallucinationGapLine(turn: Turn, judgeModel: string, observedM
     severityNumber: severityCodec.encode(HALLUCINATION_GAP_SEVERITY),
     severityText: HALLUCINATION_GAP_SEVERITY,
     eventName: HALLUCINATION_GAP_EVENT,
-    body: `no ${HALLUCINATION_EVAL_NAME} verdict for a turn whose other criteria were recorded; it will not be retried`,
+    body: `no ${JUDGE_METRIC_NAMES.HALLUCINATION} verdict for a turn whose other criteria were recorded; it will not be retried`,
     attributes: {
       [SESSION_ATTRIBUTES.ID]: turn.sessionId,
       [TURN_TIMESTAMP_ATTRIBUTE]: turn.timestamp,
-      [GENAI_EVALUATION_ATTRIBUTES.NAME]: HALLUCINATION_EVAL_NAME,
+      [GENAI_EVALUATION_ATTRIBUTES.NAME]: JUDGE_METRIC_NAMES.HALLUCINATION,
       [GENAI_EVALUATION_ATTRIBUTES.EVALUATOR]: CONSOLIDATED_PRODUCER,
       [INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES.JUDGE_MODEL]: judgeModel,
     },
@@ -81,7 +81,7 @@ export function reportHallucinationGaps(
 ): HallucinationGapReport {
   const lines = turns.map(turn => toHallucinationGapLine(turn, judgeModel, now.getTime())).filter(line => line !== undefined);
   for (const turn of turns) {
-    console.error(`${LOG_PREFIX} ${HALLUCINATION_GAP_SEVERITY} ${HALLUCINATION_EVAL_NAME} left blank for session ${turn.sessionId} turn ${turn.timestamp}`);
+    console.error(`${LOG_PREFIX} ${HALLUCINATION_GAP_SEVERITY} ${JUDGE_METRIC_NAMES.HALLUCINATION} left blank for session ${turn.sessionId} turn ${turn.timestamp}`);
   }
   if (lines.length > 0) {
     const file = join(dir, datedJsonlName(LOGS_FILE_PREFIX, toDateOnly(now)));

@@ -31,12 +31,12 @@
  *   … --reference-model <id>   # score against another reference (default REFERENCE_MODEL)
  */
 
+import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { GEvalConfig } from '../../src/lib/judge/llm-as-judge.js';
 import type { RequestPricing } from '../../src/lib/core/constants-models.js';
-import { HALLUCINATION_EVAL_NAME } from '../../src/lib/validation/dashboard-schemas.js';
 import {
   fitContextForJudge,
   turnKey,
@@ -47,7 +47,6 @@ import { transcriptsForSessions } from './judge-cloud-source.js';
 
 export { turnKey };
 import { processBatch } from './judge-evaluations.js';
-import { FAITHFULNESS_EVAL_NAME } from './judge-criteria.js';
 import {
   scoreCriterion,
   selectCriteria,
@@ -411,7 +410,7 @@ async function scoreTurnWithReference(
       // eslint-disable-next-line no-await-in-loop -- canSpend() above gates each call on what the calls before it booked
       const normalized = await scoreCriterion(provider, turn, config, stepsCache);
       scores[config.name] = normalized;
-      if (config.name === FAITHFULNESS_EVAL_NAME) scores[HALLUCINATION_EVAL_NAME] = 1 - normalized;
+      if (config.name === JUDGE_METRIC_NAMES.FAITHFULNESS) scores[JUDGE_METRIC_NAMES.HALLUCINATION] = 1 - normalized;
     } catch (err) {
       errors.push(`${config.name}: ${describeUnknown(err)}`);
     }

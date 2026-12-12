@@ -5,6 +5,7 @@
  * `derive-evaluations.ts`.
  */
 
+import { TOOL_CORRECTNESS_CRITERIA } from 'observability-toolkit-judge-provider';
 import { ascending, mean } from 'd3-array';
 import type { LocalTraceSpan } from '../../src/lib/validation/dashboard-schemas.js';
 import {
@@ -17,7 +18,6 @@ import {
   legacyEvaluatorTypeField,
   type EvalRecord,
 } from './eval-record.js';
-import { TOOL_CORRECTNESS_CRITERIA } from './judge-criteria.js';
 import { toDateOnly, OTEL_STATUS_ERROR_CODE, HOOK_NAME, HOOK_SPAN_PREFIX } from '../src/api/api-constants.js';
 import { DERIVE_POST_WINDOW_DAYS } from './pipeline-stages.js';
 import { TIME_MS } from '../../src/lib/core/units.js';

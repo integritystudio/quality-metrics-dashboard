@@ -3,6 +3,7 @@
  * LLM-as-Judge Evaluation Generator
  *
  * Reads the redacted turns ship-turn-content posted and evaluates them using the LLM-as-Judge library (relevance, coherence, faithfulness, hallucination and the tool-correctness family)
+ * and meta-evaluates a sample of the scores' explanations (judge-meta-eval.ts)
  * via the Anthropic API (Claude Haiku).
  *
  * Discovery takes the sessions, each turn's account and the already-judged set
@@ -31,19 +32,28 @@
  * judge spend is attributable to its own key (see judge-credentials.ts).
  */
 
+import {
+  JUDGE_METRIC_NAMES,
+  TOOL_ARGUMENTS_CRITERIA,
+  TOOL_CORRECTNESS_CRITERIA,
+  TOOL_INTEGRATION_CRITERIA,
+  TOOL_SELECTION_CRITERIA,
+  type GenerateOptions,
+  type GenerateResult,
+  type LLMProvider,
+} from 'observability-toolkit-judge-provider';
 import { readFileSync, writeFileSync, unlinkSync, linkSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import type AnthropicSdk from '@anthropic-ai/sdk';
 import pLimit from 'p-limit';
-import type { GenerateOptions, GenerateResult, LLMProvider } from 'observability-toolkit-judge-provider';
 import type { QagVerificationMode } from '../../src/lib/judge/llm-as-judge.js';
 import { LLMJudge, COHERENCE_CRITERIA } from '../../src/lib/judge/llm-judge-config.js';
-import { HALLUCINATION_EVAL_NAME, LLM_EVALUATOR_TYPE } from '../../src/lib/validation/dashboard-schemas.js';
+import { LLM_EVALUATOR_TYPE } from '../../src/lib/validation/dashboard-schemas.js';
 import { TIME_MS } from '../../src/lib/core/units.js';
 import { getTelemetryDir } from './evaluation-constants.js';
 import {
   JUDGE_EXIT_POST_FAILED, JUDGE_EXIT_DISCOVERY_FAILED, JUDGE_BATCH_FLAG, JUDGE_DEFAULT_DAYS, JUDGE_LIMIT_FLAG,
-  JUDGE_PER_CRITERION_FLAG, JUDGE_DIRECT_HALLUCINATION_FLAG, JUDGE_PROVIDER_FLAG, JUDGE_MODEL_FLAG, DRY_RUN_FLAG, rejectRemovedFlags,
+  JUDGE_PER_CRITERION_FLAG, JUDGE_PROVIDER_FLAG, JUDGE_MODEL_FLAG, DRY_RUN_FLAG, rejectRemovedFlags,
 } from './pipeline-stages.js';
 import { exitOnCliArgError, parseCli, positiveIntArg, type CliSpec } from './cli-args.js';
 import { runIfMain } from './cli-main.js';
@@ -62,7 +72,8 @@ import { createJudgeAnthropicClient, judgeRequestSettings, responseText } from '
 import { sleep } from './sleep.js';
 import { incrementIn } from './collections.js';
 import { discoverFromCloud, turnsFromCloud } from './judge-cloud-source.js';
-import { createConsolidatedTurnEvaluator, evaluateTurnsConsolidatedBatched, type ConsolidatedCriteriaOptions } from './judge-consolidated.js';
+import { createConsolidatedProvider, createConsolidatedTurnEvaluator, evaluateTurnsConsolidatedBatched, type ConsolidatedCriteriaOptions } from './judge-consolidated.js';
+import { metaEvaluateRecords, metaEvaluateRecordsBatched } from './judge-meta-eval.js';
 import { readScope, resolveDateScope } from './derive-evaluations.js';
 import { selectTurns, formatTurnSelection, type TurnSelection } from './judge-selection.js';
 import { reportHallucinationGaps } from './judge-hallucination-gaps.js';
@@ -76,17 +87,7 @@ import {
   toOTelRecord,
   type EvalRecord,
 } from './eval-record.js';
-import {
-  COHERENCE_EVAL_NAME,
-  FAITHFULNESS_EVAL_NAME,
-  JUDGE_MAX_TOKENS,
-  QAG_MODE_RECORDS,
-  RELEVANCE_EVAL_NAME,
-  TOOL_ARGUMENTS_CRITERIA,
-  TOOL_CORRECTNESS_CRITERIA,
-  TOOL_INTEGRATION_CRITERIA,
-  TOOL_SELECTION_CRITERIA,
-} from './judge-criteria.js';
+import { JUDGE_MAX_TOKENS, QAG_MODE_RECORDS } from './judge-criteria.js';
 import { turnJudgedKey } from './judge-dedup.js';
 import { DEFAULT_JUDGE_SPEC, resolveJudgeSpec, type JudgeSpec } from './judge-spec.js';
 import {
@@ -98,7 +99,7 @@ import {
 import {
   addUsage,
   createUsageTotals,
-  estimateJudgeRun,
+  estimateJudgeRunWithMetaEval,
   toJudgeTokenUsage,
   type JudgeTokenUsage,
   type ProviderUsage,
@@ -253,9 +254,9 @@ export async function evaluateTurn(
     });
   };
 
-  await scoreCriterion(RELEVANCE_EVAL_NAME, 'Relevance',
+  await scoreCriterion(JUDGE_METRIC_NAMES.RELEVANCE, 'Relevance',
     async () => judge.evaluateRelevance(turn.userText, turn.assistantText, toolContext));
-  await scoreCriterion(COHERENCE_EVAL_NAME, 'Coherence',
+  await scoreCriterion(JUDGE_METRIC_NAMES.COHERENCE, 'Coherence',
     async () => judge.gEval(COHERENCE_CRITERIA, { input: turn.userText, output: turn.assistantText }));
 
   if (turn.toolResults.length > 0) {
@@ -264,8 +265,8 @@ export async function evaluateTurn(
     // do not sum to 1, because a statement the context cannot settle belongs to
     // neither, so hallucination is not `1 - faithfulness`.
     const qagModes: QagVerificationMode[] = [
-      ...(isJudged(FAITHFULNESS_EVAL_NAME) ? [] : (['faithfulness'] as const)),
-      ...(isJudged(HALLUCINATION_EVAL_NAME) ? [] : (['fabrication'] as const)),
+      ...(isJudged(JUDGE_METRIC_NAMES.FAITHFULNESS) ? [] : (['faithfulness'] as const)),
+      ...(isJudged(JUDGE_METRIC_NAMES.HALLUCINATION) ? [] : (['fabrication'] as const)),
     ];
     if (qagModes.length > 0) await score(async () => {
       try {
@@ -501,11 +502,11 @@ export async function processBatch<T, R>(
 }
 
 /** --dry-run: what a run over `allTurns` would cost, and where its turns come from. */
-function printDryRun(allTurns: Turn[], judgeSpec: JudgeSpec, consolidated: boolean, directHallucination: boolean): void {
+function printDryRun(allTurns: Turn[], judgeSpec: JudgeSpec, consolidated: boolean): void {
   const batch = judgeSpec.mode === 'batch';
-  const est = estimateJudgeRun(allTurns, batch, consolidated, judgeSpec.model, directHallucination);
+  const est = estimateJudgeRunWithMetaEval(allTurns, batch, consolidated, judgeSpec.model);
 
-  console.log(`[dry-run] ${allTurns.length} turns → ${est.evals} ${consolidated ? 'consolidated calls' : 'evals'}`);
+  console.log(`[dry-run] ${allTurns.length} turns → ${est.evals} ${consolidated ? 'consolidated calls' : 'evals'}, meta-evaluation included`);
   console.log(`[dry-run] ~${est.inputTokens.toLocaleString()} input tokens, ~${est.outputTokens.toLocaleString()} output tokens`);
   console.log(`[dry-run] estimated cost: $${est.costUsd.toFixed(EVAL_SCORE_PRECISION)}${batch ? ' (batch rate, 50% off list)' : ''}`);
 
@@ -530,13 +531,13 @@ async function judgeTurns(
   allTurns: Turn[],
   existingKeys: Set<string>,
   judgeKey: JudgeApiKey,
-  { judgeSpec, consolidated, criteria }: { judgeSpec: JudgeSpec; consolidated: boolean; criteria: ConsolidatedCriteriaOptions },
+  { judgeSpec, consolidated }: { judgeSpec: JudgeSpec; consolidated: boolean },
 ): Promise<EvalRecord[]> {
   const batch = judgeSpec.mode === 'batch';
-  const estimatedUsd = estimateJudgeRun(allTurns, batch, consolidated, judgeSpec.model, criteria.directHallucination).costUsd;
+  const estimatedUsd = estimateJudgeRunWithMetaEval(allTurns, batch, consolidated, judgeSpec.model).costUsd;
   const usage = createUsageTotals();
   const hallucinationGaps: Turn[] = [];
-  const judged: ConsolidatedCriteriaOptions = { ...criteria, judge: judgeSpec, onHallucinationGap: (turn) => { hallucinationGaps.push(turn); } };
+  const judged: ConsolidatedCriteriaOptions = { judge: judgeSpec, onHallucinationGap: (turn) => { hallucinationGaps.push(turn); } };
   const batchProvider = batch
     ? await createBatchProvider({
       model: judgeSpec.model,
@@ -566,8 +567,18 @@ async function judgeTurns(
     allEvals = await processBatch(allTurns, CONCURRENCY, BATCH_DELAY_MS, evaluate);
   }
 
-  const flatEvals = allEvals.flat();
+  const verdicts = allEvals.flat();
   reportHallucinationGaps(hallucinationGaps, judgeSpec.model);
+  // After every verdict is in, so the sample is drawn from the run's whole set of scores.
+  const metaEvals = batchProvider
+    ? await metaEvaluateRecordsBatched(batchProvider, verdicts, allTurns, { judge: judgeSpec })
+    : await metaEvaluateRecords(
+      await createConsolidatedProvider({ apiKey: judgeKey.apiKey, model: judgeSpec.model, onUsage: (u) => addUsage(usage, u) }),
+      verdicts,
+      allTurns,
+      { judge: judgeSpec, concurrency: CONCURRENCY },
+    );
+  const flatEvals = [...verdicts, ...metaEvals];
 
   const prevState = readRunState();
   const summary = summarizeJudgeRun(
@@ -591,7 +602,7 @@ async function judgeTurns(
 /** Flags judge-evaluations reads itself; --days=/--date= are read by derive's resolvers. */
 const JUDGE_CLI: CliSpec = {
   values: [JUDGE_LIMIT_FLAG, JUDGE_PROVIDER_FLAG, JUDGE_MODEL_FLAG],
-  switches: [DRY_RUN_FLAG, JUDGE_BATCH_FLAG, JUDGE_PER_CRITERION_FLAG, JUDGE_DIRECT_HALLUCINATION_FLAG],
+  switches: [DRY_RUN_FLAG, JUDGE_BATCH_FLAG, JUDGE_PER_CRITERION_FLAG],
 };
 
 async function main(): Promise<void> {
@@ -612,9 +623,6 @@ async function main(): Promise<void> {
   const dryRun = cli.has(DRY_RUN_FLAG);
   // Consolidated is the default (JCP4); --per-criterion opts out.
   const consolidated = !cli.has(JUDGE_PER_CRITERION_FLAG);
-  // Turn selection deliberately ignores this: a tool turn already judged without
-  // hallucination stays judged, so switching the flag on re-selects nothing.
-  const criteria: ConsolidatedCriteriaOptions = { directHallucination: cli.has(JUDGE_DIRECT_HALLUCINATION_FLAG) };
   const limit = requestedLimit === undefined ? Infinity : Math.min(requestedLimit, MAX_TURN_LIMIT);
 
   const dateScope = readScope(resolveDateScope(args), JUDGE_DEFAULT_DAYS);
@@ -637,7 +645,7 @@ async function main(): Promise<void> {
   if (dryRun) {
     const selection = select(existingKeys);
     console.log(`[dry-run] turns: ${formatTurnSelection(selection)}`);
-    printDryRun(selection.selected, judgeSpec, consolidated, criteria.directHallucination === true);
+    printDryRun(selection.selected, judgeSpec, consolidated);
     return;
   }
 
@@ -658,7 +666,7 @@ async function main(): Promise<void> {
 
     resetFailureTracking();
 
-    const flatEvals = await judgeTurns(allTurns, existingKeys, judgeKey, { judgeSpec, consolidated, criteria });
+    const flatEvals = await judgeTurns(allTurns, existingKeys, judgeKey, { judgeSpec, consolidated });
     if (flatEvals.length > 0 || pending.length > 0) await deliverEvaluations(flatEvals, pending, accounts);
   } finally {
     releaseLock(lockFile);

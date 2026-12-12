@@ -18,7 +18,6 @@ const normalizedScoreSchema = z.number().min(0).max(1);
 
 export {
   HALLUCINATION_EVAL_NAME_SCHEMA,
-  HALLUCINATION_EVAL_NAME,
   LLM_EVALUATOR_TYPE_SCHEMA,
   LLM_EVALUATOR_TYPE,
   hrtSchema,

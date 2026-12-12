@@ -1,3 +1,4 @@
+import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,18 +11,15 @@ import {
   toHallucinationGapLine,
   type HallucinationGapLine,
 } from '../judge-hallucination-gaps.js';
-import { estimateConsolidatedRun, EST_OUTPUT_TOKENS_PER_EVAL, CONSOLIDATED_HALLUCINATION_CRITERIA } from '../judge-usage.js';
-import { HAIKU_MODEL, FAITHFULNESS_EVAL_NAME } from '../judge-criteria.js';
+import { HAIKU_MODEL } from '../judge-criteria.js';
 import { resetFailureTracking } from '../judge-failures.js';
 import type { Turn } from '../judge-turns.js';
-import { HALLUCINATION_EVAL_NAME } from '../../../src/lib/validation/dashboard-schemas.js';
 import { severityCodec } from '../../../src/lib/otel/constants-otel.js';
 import { makeTurn } from './support/fixtures.js';
 
 const ACCOUNT_REF = 'OBTOOL_API_KEY_TEST';
 const NOW = new Date('2026-11-22T06:30:00.000Z');
 const VERDICT_SCORE = 4;
-const DIRECT = { directHallucination: true };
 const STEPS_TEXT = '1. Read the input.\n2. Read the output.\n3. Compare them.';
 const MS_PER_SECOND = 1000;
 
@@ -40,10 +38,10 @@ function providerOmitting(omit: readonly string[]): ConsolidatedProvider {
   };
 }
 
-async function gapsFor(omit: readonly string[], criteria: { directHallucination?: boolean }): Promise<Turn[]> {
+async function gapsFor(omit: readonly string[], turn: Turn = toolTurn()): Promise<Turn[]> {
   const gaps: Turn[] = [];
-  await evaluateTurnConsolidated(providerOmitting(omit), toolTurn(), new Set(), {
-    criteria: { ...criteria, onHallucinationGap: turn => gaps.push(turn) },
+  await evaluateTurnConsolidated(providerOmitting(omit), turn, new Set(), {
+    criteria: { onHallucinationGap: gapTurn => gaps.push(gapTurn) },
   });
   return gaps;
 }
@@ -60,19 +58,19 @@ afterEach(() => {
 
 describe('evaluateTurnConsolidated hallucination gap', () => {
   it('reports a turn whose only missing verdict is hallucination', async () => {
-    expect(await gapsFor([HALLUCINATION_EVAL_NAME], DIRECT)).toHaveLength(1);
+    expect(await gapsFor([JUDGE_METRIC_NAMES.HALLUCINATION])).toHaveLength(1);
   });
 
   it('reports nothing when every verdict arrives', async () => {
-    expect(await gapsFor([], DIRECT)).toEqual([]);
+    expect(await gapsFor([])).toEqual([]);
   });
 
   it('reports nothing when another verdict is missing too, since the turn is judged again', async () => {
-    expect(await gapsFor([HALLUCINATION_EVAL_NAME, FAITHFULNESS_EVAL_NAME], DIRECT)).toEqual([]);
+    expect(await gapsFor([JUDGE_METRIC_NAMES.HALLUCINATION, JUDGE_METRIC_NAMES.FAITHFULNESS])).toEqual([]);
   });
 
-  it('reports nothing when hallucination was not asked for', async () => {
-    expect(await gapsFor([], {})).toEqual([]);
+  it('reports nothing for a turn without tool results, which is not asked for hallucination', async () => {
+    expect(await gapsFor([JUDGE_METRIC_NAMES.HALLUCINATION], makeTurn({ identityKeyRef: ACCOUNT_REF }))).toEqual([]);
   });
 });
 
@@ -88,7 +86,7 @@ describe('toHallucinationGapLine', () => {
       identityKeyRef: ACCOUNT_REF,
     });
     expect(line?.timestamp).toEqual([NOW.getTime() / MS_PER_SECOND, 0]);
-    expect(Object.values(line?.attributes ?? {})).toEqual(expect.arrayContaining([turn.sessionId, turn.timestamp, HALLUCINATION_EVAL_NAME, HAIKU_MODEL]));
+    expect(Object.values(line?.attributes ?? {})).toEqual(expect.arrayContaining([turn.sessionId, turn.timestamp, JUDGE_METRIC_NAMES.HALLUCINATION, HAIKU_MODEL]));
   });
 
   it('builds none for a turn with no account', () => {
@@ -113,15 +111,5 @@ describe('reportHallucinationGaps', () => {
   it('writes no file when there is no gap', () => {
     expect(reportHallucinationGaps([], HAIKU_MODEL, NOW, dir)).toEqual({ written: 0, unshipped: 0 });
     expect(readdirSync(dir)).toEqual([]);
-  });
-});
-
-describe('estimateConsolidatedRun with directHallucination', () => {
-  it('adds the hallucination criterion to tool turns only', () => {
-    const turns = [makeTurn(), toolTurn()];
-    const base = estimateConsolidatedRun(turns, false, HAIKU_MODEL);
-    const direct = estimateConsolidatedRun(turns, false, HAIKU_MODEL, true);
-    expect(direct.outputTokens - base.outputTokens).toBe(CONSOLIDATED_HALLUCINATION_CRITERIA * EST_OUTPUT_TOKENS_PER_EVAL);
-    expect(direct.inputTokens).toBe(base.inputTokens);
   });
 });

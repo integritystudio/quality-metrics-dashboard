@@ -5,7 +5,7 @@
  *
  * - `isolated`: HALLUCINATION_CRITERIA through scoreCriterion, the path the eval's
  *   reference uses, so only the model differs from the reference.
- * - `consolidated`: the production call with `directHallucination`, every criterion
+ * - `consolidated`: the production call, every criterion
  *   in one call, so the scheduled run's own hallucination score is what is compared.
  * - `claims`: two calls per turn. One lists the claims the output presents as
  *   observed; one labels each against the tool output as supported, contradicted
@@ -22,15 +22,14 @@
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { ResponseJsonSchema } from 'observability-toolkit-judge-provider';
+import { JUDGE_METRIC_NAMES, type ResponseJsonSchema } from 'observability-toolkit-judge-provider';
 import { HALLUCINATION_CRITERIA } from '../../src/lib/judge/llm-judge-config.js';
 import { sanitizeContextArray, sanitizeForPrompt, safeJSONParse } from '../../src/lib/judge/llm-as-judge.js';
-import { HALLUCINATION_EVAL_NAME } from '../../src/lib/validation/dashboard-schemas.js';
 import { CliArgError, exitOnCliArgError, parseCli } from './cli-args.js';
 import { runIfMain } from './cli-main.js';
 import {
   createConsolidatedProvider, evaluateTurnConsolidated, scoreCriterion,
-  type ConsolidatedCriteriaOptions, type ConsolidatedProvider,
+  type ConsolidatedProvider,
 } from './judge-consolidated.js';
 import { JUDGE_EFFORT_LEVELS, JUDGE_THINKING_MODES, type JudgeReasoningSettings } from './judge-anthropic-client.js';
 import { resolveJudgeApiKey } from './judge-credentials.js';
@@ -53,7 +52,6 @@ export type ProbeMethod = typeof PROBE_METHODS[number];
 export const CLAIM_LABELS = ['supported', 'contradicted', 'absent'] as const;
 export type ClaimLabel = typeof CLAIM_LABELS[number];
 const FABRICATED_LABELS: ReadonlySet<ClaimLabel> = new Set(['contradicted', 'absent']);
-const DIRECT_OPTIONS: ConsolidatedCriteriaOptions = { directHallucination: true };
 /** Methods whose score is a 1-5 grade, so MAE against the labels means something. */
 const GRADED_METHODS: ReadonlySet<ProbeMethod> = new Set(['isolated', 'consolidated']);
 
@@ -211,8 +209,8 @@ async function main(): Promise<void> {
       if (method === 'isolated') {
         scores.set(key, 1 - await scoreCriterion(provider, turn, HALLUCINATION_CRITERIA, stepsCache));
       } else if (method === 'consolidated') {
-        const records = await evaluateTurnConsolidated(provider, turn, new Set(), { stepsCache, criteria: { ...DIRECT_OPTIONS, judge } });
-        const record = records.find(r => r.evaluationName === HALLUCINATION_EVAL_NAME);
+        const records = await evaluateTurnConsolidated(provider, turn, new Set(), { stepsCache, criteria: { judge } });
+        const record = records.find(r => r.evaluationName === JUDGE_METRIC_NAMES.HALLUCINATION);
         if (!record) throw new Error('the consolidated call returned no hallucination verdict');
         scores.set(key, record.scoreValue);
       } else {
@@ -231,7 +229,7 @@ async function main(): Promise<void> {
   const outPath = join(RESULTS_DIR, `${method}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
   await writeFile(outPath, `${JSON.stringify({
     method, judgeModel: judge.model, reasoning, tokens: totals, labelsPath, usd, comparison, failures,
-    scores: Object.fromEntries(scores), details, criterion: HALLUCINATION_EVAL_NAME,
+    scores: Object.fromEntries(scores), details, criterion: JUDGE_METRIC_NAMES.HALLUCINATION,
   }, null, JSON_INDENT)}\n`);
 
   console.log(`${LOG_PREFIX} ${formatComparison(comparison, GRADED_METHODS.has(method))}`);

@@ -23,6 +23,7 @@
  *   … --judge-model <id>   # compare the two configurations of another model (default: JUDGE_MODEL, else Haiku)
  */
 
+import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { ascending } from 'd3-array';
 import type { RequestPricing } from '../../src/lib/core/constants-models.js';
 import { MAX_STATEMENTS } from '../../src/lib/judge/llm-judge-constants.js';
@@ -33,7 +34,6 @@ import { readScope } from './derive-evaluations.js';
 import { JUDGE_DEFAULT_DAYS, JUDGE_MODEL_FLAG } from './pipeline-stages.js';
 import { createLLMJudge, evaluateTurn, processBatch } from './judge-evaluations.js';
 import { resetFailureTracking } from './judge-failures.js';
-import { FAITHFULNESS_EVAL_NAME } from './judge-criteria.js';
 import { resolveJudgeSpec, type JudgeSpec } from './judge-spec.js';
 import {
   createConsolidatedProvider,
@@ -218,8 +218,8 @@ export function estimateSpend(turns: readonly Turn[], pricing: RequestPricing): 
   for (const turn of turns) {
     const contentTokens = estimateTurnTokens(turn);
     const { criteria, recordNames } = selectCriteria(turn, new Set());
-    const gevalCriteria = recordNames.filter(name => name !== FAITHFULNESS_EVAL_NAME).length;
-    const hasQag = recordNames.includes(FAITHFULNESS_EVAL_NAME);
+    const gevalCriteria = recordNames.filter(name => name !== JUDGE_METRIC_NAMES.FAITHFULNESS).length;
+    const hasQag = recordNames.includes(JUDGE_METRIC_NAMES.FAITHFULNESS);
 
     perCriterionInputTokens += gevalCriteria * contentTokens;
     perCriterionCalls += gevalCriteria * GEVAL_CALLS_PER_CRITERION;

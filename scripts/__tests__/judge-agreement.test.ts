@@ -1,3 +1,4 @@
+import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { describe, it, expect } from 'vitest';
 import {
   parseArgs,
@@ -10,7 +11,7 @@ import {
   type TurnScores,
   type TurnOutcome,
 } from '../judge-agreement.js';
-import { RELEVANCE_EVAL_NAME, COHERENCE_EVAL_NAME, FAITHFULNESS_EVAL_NAME, LEGACY_HAIKU_MODEL } from '../judge-criteria.js';
+import { LEGACY_HAIKU_MODEL } from '../judge-criteria.js';
 import { JUDGE_MODEL_FLAG } from '../pipeline-stages.js';
 import { YES_FLAG } from '../one-shot-eval.js';
 import { estimateTurnTokens } from '../judge-usage.js';
@@ -40,15 +41,15 @@ describe('parseArgs', () => {
 describe('agreement math', () => {
   it('computes exact-match rate and mean absolute difference per criterion', () => {
     const turns: TurnScores[] = [
-      { perCriterion: { [RELEVANCE_EVAL_NAME]: 0.75, [COHERENCE_EVAL_NAME]: 1 }, consolidated: { [RELEVANCE_EVAL_NAME]: 0.75, [COHERENCE_EVAL_NAME]: 0.5 } },
-      { perCriterion: { [RELEVANCE_EVAL_NAME]: 0.5 }, consolidated: { [RELEVANCE_EVAL_NAME]: 1 } },
+      { perCriterion: { [JUDGE_METRIC_NAMES.RELEVANCE]: 0.75, [JUDGE_METRIC_NAMES.COHERENCE]: 1 }, consolidated: { [JUDGE_METRIC_NAMES.RELEVANCE]: 0.75, [JUDGE_METRIC_NAMES.COHERENCE]: 0.5 } },
+      { perCriterion: { [JUDGE_METRIC_NAMES.RELEVANCE]: 0.5 }, consolidated: { [JUDGE_METRIC_NAMES.RELEVANCE]: 1 } },
     ];
     const PAIRED_TOTAL = 3;
     const ABS_DIFF_TOTAL = 4;
     const { byCriterion, overall } = computeAgreement(turns);
 
-    expect(byCriterion[RELEVANCE_EVAL_NAME]).toMatchObject({ paired: 2, exactMatches: 1, exactMatchRate: 0.5, meanAbsDiff: 1 });
-    expect(byCriterion[COHERENCE_EVAL_NAME]).toMatchObject({ paired: 1, exactMatches: 0, exactMatchRate: 0, meanAbsDiff: 2 });
+    expect(byCriterion[JUDGE_METRIC_NAMES.RELEVANCE]).toMatchObject({ paired: 2, exactMatches: 1, exactMatchRate: 0.5, meanAbsDiff: 1 });
+    expect(byCriterion[JUDGE_METRIC_NAMES.COHERENCE]).toMatchObject({ paired: 1, exactMatches: 0, exactMatchRate: 0, meanAbsDiff: 2 });
     expect(overall).toMatchObject({ paired: PAIRED_TOTAL, exactMatches: 1 });
     expect(overall.exactMatchRate).toBeCloseTo(1 / PAIRED_TOTAL);
     expect(overall.meanAbsDiff).toBeCloseTo(ABS_DIFF_TOTAL / PAIRED_TOTAL);
@@ -56,24 +57,24 @@ describe('agreement math', () => {
 
   it('rounds for exact match so a QAG fraction can still agree, and counts one-sided scores', () => {
     const turns: TurnScores[] = [
-      { perCriterion: { [FAITHFULNESS_EVAL_NAME]: 0.8, [RELEVANCE_EVAL_NAME]: 0.5 }, consolidated: { [FAITHFULNESS_EVAL_NAME]: 0.75, [COHERENCE_EVAL_NAME]: 1 } },
+      { perCriterion: { [JUDGE_METRIC_NAMES.FAITHFULNESS]: 0.8, [JUDGE_METRIC_NAMES.RELEVANCE]: 0.5 }, consolidated: { [JUDGE_METRIC_NAMES.FAITHFULNESS]: 0.75, [JUDGE_METRIC_NAMES.COHERENCE]: 1 } },
     ];
     const FAITHFULNESS_SCALE_POINT_DIFF = 0.2;
     const { byCriterion } = computeAgreement(turns);
-    expect(byCriterion[FAITHFULNESS_EVAL_NAME]).toMatchObject({ paired: 1, exactMatches: 1 });
-    expect(defined(byCriterion[FAITHFULNESS_EVAL_NAME]).meanAbsDiff).toBeCloseTo(FAITHFULNESS_SCALE_POINT_DIFF);
-    expect(byCriterion[RELEVANCE_EVAL_NAME]).toMatchObject({ paired: 0, exactMatchRate: null, meanAbsDiff: null, perCriterionOnly: 1 });
-    expect(byCriterion[COHERENCE_EVAL_NAME]).toMatchObject({ paired: 0, consolidatedOnly: 1 });
+    expect(byCriterion[JUDGE_METRIC_NAMES.FAITHFULNESS]).toMatchObject({ paired: 1, exactMatches: 1 });
+    expect(defined(byCriterion[JUDGE_METRIC_NAMES.FAITHFULNESS]).meanAbsDiff).toBeCloseTo(FAITHFULNESS_SCALE_POINT_DIFF);
+    expect(byCriterion[JUDGE_METRIC_NAMES.RELEVANCE]).toMatchObject({ paired: 0, exactMatchRate: null, meanAbsDiff: null, perCriterionOnly: 1 });
+    expect(byCriterion[JUDGE_METRIC_NAMES.COHERENCE]).toMatchObject({ paired: 0, consolidatedOnly: 1 });
   });
 
   it('counts the records each side failed to produce', () => {
     const outcomes: TurnOutcome[] = [{
       sessionId: 's', timestamp: 't', hasTools: false,
-      expected: [RELEVANCE_EVAL_NAME, COHERENCE_EVAL_NAME],
-      perCriterion: { [RELEVANCE_EVAL_NAME]: 1 },
-      consolidated: { [RELEVANCE_EVAL_NAME]: 1, [COHERENCE_EVAL_NAME]: 1 },
+      expected: [JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE],
+      perCriterion: { [JUDGE_METRIC_NAMES.RELEVANCE]: 1 },
+      consolidated: { [JUDGE_METRIC_NAMES.RELEVANCE]: 1, [JUDGE_METRIC_NAMES.COHERENCE]: 1 },
     }];
-    expect(countMissing(outcomes, 'perCriterion')).toEqual({ [COHERENCE_EVAL_NAME]: 1 });
+    expect(countMissing(outcomes, 'perCriterion')).toEqual({ [JUDGE_METRIC_NAMES.COHERENCE]: 1 });
     expect(countMissing(outcomes, 'consolidated')).toEqual({});
   });
 });

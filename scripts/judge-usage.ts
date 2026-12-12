@@ -3,7 +3,8 @@
 import { sum } from 'd3-array';
 import { TOKENS_PER_CHAR, TOKENS_PER_MILLION, type RequestPricing } from '../../src/lib/core/constants-models.js';
 import { getEffectivePricing } from '../../src/lib/cost/pricing-cache.js';
-import { HAIKU_MODEL } from './judge-criteria.js';
+import { META_EVAL_SAMPLE_RATE, turnCriteria } from 'observability-toolkit-judge-provider';
+import { HAIKU_MODEL, META_EVAL_ENABLED } from './judge-criteria.js';
 import { fitContextForJudge, type Turn } from './judge-turns.js';
 
 /** Cache reads bill at a tenth of the input rate. */
@@ -126,14 +127,10 @@ function estimateCostUsd(inputTokens: number, outputTokens: number, batch: boole
  */
 export const EST_OUTPUT_TOKENS_PER_EVAL = 240;
 
-/** Criteria in one consolidated prompt: relevance and coherence, always. */
-export const CONSOLIDATED_BASE_CRITERIA = 2;
-
-/** Added with tool results: faithfulness, tool_correctness and its three sub-criteria. */
-export const CONSOLIDATED_TOOL_CRITERIA = 5;
-
-/** Added to a tool turn under `directHallucination`. */
-export const CONSOLIDATED_HALLUCINATION_CRITERIA = 1;
+/** Criteria a turn is scored on, and so records it gets: the package's every-turn criteria, plus its tool-turn ones with tool results. */
+function criteriaPerTurn(turn: Turn): number {
+  return turnCriteria(turn.toolResults.length > 0).length;
+}
 
 /** Per-criterion calls every turn costs: relevance and coherence. */
 const PER_CRITERION_BASE_CALLS = 2;
@@ -151,23 +148,22 @@ export type JudgeRunEstimate = {
 }
 
 /**
- * What the run should cost before it spends anything, priced from content
- * length (TOKENS_PER_CHAR). The dry-run prints it; a real run prints it beside
- * the usage the API reported, which can run well above it. Pass `batch: true` when `--batch` is set — Message Batches
- * bill at BATCH_PRICE_RATIO (half list rates). Pass `consolidated: true` for
- * the default mode, which sends each turn's content once and answers every
- * criterion in that one call, and `directHallucination` when that call also
- * judges hallucination.
+ * What the run's verdicts should cost before it spends anything, priced from
+ * content length (TOKENS_PER_CHAR). The dry-run prints it; a real run prints it
+ * beside the usage the API reported, which can run well above it. Pass
+ * `batch: true` when `--batch` is set — Message Batches bill at
+ * BATCH_PRICE_RATIO (half list rates). Pass `consolidated: true` for the
+ * default mode, which sends each turn's content once and answers every
+ * criterion in that one call. {@link estimateJudgeRunWithMetaEval} adds the
+ * meta-evaluation round.
  */
-// eslint-disable-next-line max-params -- positional to match its callers; the fifth only applies to the consolidated mode
 export function estimateJudgeRun(
   turns: readonly Turn[],
   batch = false,
   consolidated = false,
   model: string = HAIKU_MODEL,
-  directHallucination = false,
 ): JudgeRunEstimate {
-  if (consolidated) return estimateConsolidatedRun(turns, batch, model, directHallucination);
+  if (consolidated) return estimateConsolidatedRun(turns, batch, model);
   let evals = 0;
   let inputTokens = 0;
   for (const t of turns) {
@@ -191,16 +187,48 @@ export function estimateConsolidatedRun(
   turns: readonly Turn[],
   batch: boolean,
   model: string = HAIKU_MODEL,
-  directHallucination = false,
 ): JudgeRunEstimate {
-  const toolCriteria = CONSOLIDATED_TOOL_CRITERIA + (directHallucination ? CONSOLIDATED_HALLUCINATION_CRITERIA : 0);
   let inputTokens = 0;
   let outputTokens = 0;
   for (const t of turns) {
     inputTokens += estimateTurnTokens(t);
-    const criteria = CONSOLIDATED_BASE_CRITERIA + (t.toolResults.length > 0 ? toolCriteria : 0);
-    outputTokens += criteria * EST_OUTPUT_TOKENS_PER_EVAL;
+    outputTokens += criteriaPerTurn(t) * EST_OUTPUT_TOKENS_PER_EVAL;
   }
   const costUsd = estimateCostUsd(inputTokens, outputTokens, batch, model);
   return { evals: turns.length, inputTokens, outputTokens, costUsd };
+}
+
+/**
+ * The meta-evaluation round: `rate` of the run's records, rounded up, each a
+ * call that sends the turn's input and one explanation (priced at one verdict's
+ * tokens) and answers with one verdict. Nothing while META_EVAL_ENABLED is off.
+ */
+export function estimateMetaEvalRun(
+  turns: readonly Turn[],
+  batch: boolean,
+  model: string = HAIKU_MODEL,
+  rate: number = META_EVAL_SAMPLE_RATE,
+): JudgeRunEstimate {
+  if (!META_EVAL_ENABLED) return { evals: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+  const evals = Math.ceil(sum(turns, criteriaPerTurn) * rate);
+  const inputTokens = Math.ceil(sum(turns, t => criteriaPerTurn(t) * (charsToTokens(t.userText.length) + EST_OUTPUT_TOKENS_PER_EVAL)) * rate);
+  const outputTokens = evals * EST_OUTPUT_TOKENS_PER_EVAL;
+  return { evals, inputTokens, outputTokens, costUsd: estimateCostUsd(inputTokens, outputTokens, batch, model) };
+}
+
+/** {@link estimateJudgeRun} and {@link estimateMetaEvalRun} together: what the whole run should cost. */
+export function estimateJudgeRunWithMetaEval(
+  turns: readonly Turn[],
+  batch: boolean,
+  consolidated: boolean,
+  model: string = HAIKU_MODEL,
+): JudgeRunEstimate {
+  const verdicts = estimateJudgeRun(turns, batch, consolidated, model);
+  const meta = estimateMetaEvalRun(turns, batch, model);
+  return {
+    evals: verdicts.evals + meta.evals,
+    inputTokens: verdicts.inputTokens + meta.inputTokens,
+    outputTokens: verdicts.outputTokens + meta.outputTokens,
+    costUsd: verdicts.costUsd + meta.costUsd,
+  };
 }

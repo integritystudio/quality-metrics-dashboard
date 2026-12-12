@@ -1,3 +1,4 @@
+import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -36,15 +37,7 @@ import {
   legacyEvaluatorTypeField,
   type EvalRecord,
 } from '../eval-record.js';
-import {
-  COHERENCE_EVAL_NAME,
-  FAITHFULNESS_EVAL_NAME,
-  HAIKU_MODEL,
-  JUDGE_EFFORT,
-  JUDGE_THINKING,
-  JUDGE_MAX_TOKENS,
-  RELEVANCE_EVAL_NAME,
-} from '../judge-criteria.js';
+import { HAIKU_MODEL, JUDGE_EFFORT, JUDGE_THINKING, JUDGE_MAX_TOKENS } from '../judge-criteria.js';
 import {
   evalFailures,
   classifyJudgeFailure,
@@ -69,7 +62,6 @@ import { MAX_TEXT_LENGTH } from '../../../src/lib/judge/llm-judge-constants.js';
 import { JUDGE_EXIT_BILLING, JUDGE_EXIT_NO_SCORES, JUDGE_EXIT_HIGH_FAILURE_RATE, JUDGE_EXIT_BATCH_WALL_CLOCK } from '../pipeline-stages.js';
 import { JUDGE_API_KEY_ENV, DEFAULT_API_KEY_ENV } from '../judge-credentials.js';
 import { TIME_MS } from '../../../src/lib/core/units.js';
-import { HALLUCINATION_EVAL_NAME } from '../../src/lib/validation/dashboard-schemas.js';
 import { GENAI_EVALUATION_ATTRIBUTES } from '../../../src/lib/otel/genai-attributes.js';
 import { SESSION_ATTRIBUTES } from '../../../src/lib/otel/constants-otel.js';
 import { defined } from '../../src/__tests__/support/defined.js';
@@ -79,13 +71,13 @@ import { useTempDir } from './support/temp-dir.js';
 import { transcriptMessage, writeJsonl } from './support/transcripts.js';
 
 const DEFAULT_SCORE = 0.85;
-const PLAIN_CRITERIA = [RELEVANCE_EVAL_NAME, COHERENCE_EVAL_NAME];
+const PLAIN_CRITERIA = [JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE];
 const OTHER_JUDGE_MODEL = 'claude-opus-5';
 
 function makeEvalRecord(overrides: Partial<EvalRecord> = {}): EvalRecord {
   return {
     timestamp: '2026-02-09T01:11:15.525Z',
-    evaluationName: RELEVANCE_EVAL_NAME,
+    evaluationName: JUDGE_METRIC_NAMES.RELEVANCE,
     scoreValue: DEFAULT_SCORE,
     explanation: 'Test explanation',
     evaluator: PRODUCER,
@@ -349,7 +341,7 @@ describe('toOTelRecord', () => {
 
     expect(record).toMatchObject({ timestamp: '2026-02-09T01:11:15.525Z', traceId: 'trace-001' });
     expect(attributesOf(makeEvalRecord())).toMatchObject({
-      [GENAI_EVALUATION_ATTRIBUTES.NAME]: RELEVANCE_EVAL_NAME,
+      [GENAI_EVALUATION_ATTRIBUTES.NAME]: JUDGE_METRIC_NAMES.RELEVANCE,
       [GENAI_EVALUATION_ATTRIBUTES.SCORE_VALUE]: DEFAULT_SCORE,
       [GENAI_EVALUATION_ATTRIBUTES.EXPLANATION]: 'Test explanation',
       [EVALUATION_ATTRS.PRODUCER]: PRODUCER,
@@ -485,8 +477,8 @@ describe('evaluateTurn', () => {
   it('counts a failed criterion and still records the others', async () => {
     // "evaluating: relevance" matches only relevance prompts — "relevant" also
     // appears in the shared score anchoring text ("irrelevant").
-    expect(await judgedNames(createFailingLLM('evaluating: relevance'), makeTurn())).toEqual([COHERENCE_EVAL_NAME]);
-    expect(evalFailures).toEqual({ [RELEVANCE_EVAL_NAME]: 1 });
+    expect(await judgedNames(createFailingLLM('evaluating: relevance'), makeTurn())).toEqual([JUDGE_METRIC_NAMES.COHERENCE]);
+    expect(evalFailures).toEqual({ [JUDGE_METRIC_NAMES.RELEVANCE]: 1 });
   });
 
   it('judges every criterion of a turn whose tool result is over the judge\'s length cap', async () => {
@@ -547,8 +539,8 @@ describe('evaluateTurn faithfulness and hallucination', () => {
     const evals = await evaluateTurn(judgeOver(llm), makeToolTurn(), new Set());
 
     // 2 of 4 supported, 1 of 4 contradicted, 1 inconclusive and counted by neither.
-    expect(scoreOf(evals, FAITHFULNESS_EVAL_NAME)).toBe(QAG_FAITHFULNESS);
-    expect(scoreOf(evals, HALLUCINATION_EVAL_NAME)).toBe(QAG_HALLUCINATION);
+    expect(scoreOf(evals, JUDGE_METRIC_NAMES.FAITHFULNESS)).toBe(QAG_FAITHFULNESS);
+    expect(scoreOf(evals, JUDGE_METRIC_NAMES.HALLUCINATION)).toBe(QAG_HALLUCINATION);
     expect(sweepCalls()).toBe(SINGLE_SWEEP_CALLS);
   });
 
@@ -556,11 +548,11 @@ describe('evaluateTurn faithfulness and hallucination', () => {
     const { llm, sweepCalls } = createQagLLM();
     const turn = makeToolTurn();
 
-    const evals = await evaluateTurn(judgeOver(llm), turn, judgedKeys(turn, [FAITHFULNESS_EVAL_NAME]));
+    const evals = await evaluateTurn(judgeOver(llm), turn, judgedKeys(turn, [JUDGE_METRIC_NAMES.FAITHFULNESS]));
 
-    expect(evals.map(e => e.evaluationName)).not.toContain(FAITHFULNESS_EVAL_NAME);
+    expect(evals.map(e => e.evaluationName)).not.toContain(JUDGE_METRIC_NAMES.FAITHFULNESS);
     // The score is the fabrication tally, not the faithfulness one it sits beside.
-    expect(scoreOf(evals, HALLUCINATION_EVAL_NAME)).toBe(QAG_HALLUCINATION);
+    expect(scoreOf(evals, JUDGE_METRIC_NAMES.HALLUCINATION)).toBe(QAG_HALLUCINATION);
     expect(sweepCalls()).toBe(SINGLE_SWEEP_CALLS);
   });
 
@@ -569,8 +561,8 @@ describe('evaluateTurn faithfulness and hallucination', () => {
 
     // One shared failure, two metrics missing — recording it once would leave the
     // hallucination series looking merely absent rather than failed.
-    expect(evalFailures).toEqual({ [FAITHFULNESS_EVAL_NAME]: 1, [HALLUCINATION_EVAL_NAME]: 1 });
-    expect(names).not.toContain(HALLUCINATION_EVAL_NAME);
+    expect(evalFailures).toEqual({ [JUDGE_METRIC_NAMES.FAITHFULNESS]: 1, [JUDGE_METRIC_NAMES.HALLUCINATION]: 1 });
+    expect(names).not.toContain(JUDGE_METRIC_NAMES.HALLUCINATION);
   });
 });
 
@@ -641,7 +633,7 @@ describe('summarizeJudgeRun', () => {
   };
 
   function summarize({ succeeded, failed = 0, byClass = {}, previous }: Run, spend: JudgeSpend = noSpend): ReturnType<typeof summarizeJudgeRun> {
-    const byMetric = failed > 0 ? { [COHERENCE_EVAL_NAME]: failed } : {};
+    const byMetric = failed > 0 ? { [JUDGE_METRIC_NAMES.COHERENCE]: failed } : {};
     return summarizeJudgeRun(succeeded, { byMetric, byClass: { ...noFailures, ...byClass } }, spend, previous);
   }
 

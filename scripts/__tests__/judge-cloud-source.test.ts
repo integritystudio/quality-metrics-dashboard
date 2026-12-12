@@ -1,3 +1,4 @@
+import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,7 +13,7 @@ import {
   transcriptsForSessions,
 } from '../judge-cloud-source.js';
 import { anchorTurns, type Turn } from '../judge-turns.js';
-import { RELEVANCE_EVAL_NAME, COHERENCE_EVAL_NAME, HAIKU_MODEL, LEGACY_HAIKU_MODEL } from '../judge-criteria.js';
+import { HAIKU_MODEL, LEGACY_HAIKU_MODEL } from '../judge-criteria.js';
 import { selectCriteria } from '../judge-consolidated.js';
 import { SESSION_ATTRIBUTES } from '../../../src/lib/otel/constants-otel.js';
 import { TIME_MS } from '../../../src/lib/core/units.js';
@@ -101,13 +102,13 @@ describe('judgedKeys', () => {
     row(name, { evaluatorKind: 'llm', judgeModel: HAIKU_MODEL, ...extra });
 
   it('marks a turn judged when the cloud holds a row per criterion at its event time', () => {
-    const keys = judgedKeys([judged(RELEVANCE_EVAL_NAME), judged(COHERENCE_EVAL_NAME)]);
+    const keys = judgedKeys([judged(JUDGE_METRIC_NAMES.RELEVANCE), judged(JUDGE_METRIC_NAMES.COHERENCE)]);
 
     expect(isJudged(keys)).toBe(true);
   });
 
   it('counts a row with no judge model as the legacy Haiku\'s, so the current judge scores the turn again', () => {
-    const keys = judgedKeys([row(RELEVANCE_EVAL_NAME), row(COHERENCE_EVAL_NAME)]);
+    const keys = judgedKeys([row(JUDGE_METRIC_NAMES.RELEVANCE), row(JUDGE_METRIC_NAMES.COHERENCE)]);
 
     expect(isJudged(keys)).toBe(false);
     expect(keys.size).toBe(2);
@@ -118,23 +119,23 @@ describe('judgedKeys', () => {
     const receivedNs = BigInt(TURN_MS + RECEIPT_LAG_HOURS * TIME_MS.HOUR) * NS_PER_MS;
     const legacy = (name: string) => judged(name, { timestamp: receivedNs, attributes: { evaluatedAtMs: TURN_MS } });
 
-    expect(isJudged(judgedKeys([legacy(RELEVANCE_EVAL_NAME), legacy(COHERENCE_EVAL_NAME)]))).toBe(true);
+    expect(isJudged(judgedKeys([legacy(JUDGE_METRIC_NAMES.RELEVANCE), legacy(JUDGE_METRIC_NAMES.COHERENCE)]))).toBe(true);
   });
 
   it('skips a row with no session, which scores no transcript turn', () => {
-    expect(judgedKeys([row(RELEVANCE_EVAL_NAME, { sessionId: undefined })]).size).toBe(0);
+    expect(judgedKeys([row(JUDGE_METRIC_NAMES.RELEVANCE, { sessionId: undefined })]).size).toBe(0);
   });
 
   it('does not mark a turn judged for Haiku when only another model judged it', () => {
     const opus = (name: string) => row(name, { evaluatorKind: 'llm', judgeModel: 'claude-opus-5' });
 
-    expect(isJudged(judgedKeys([opus(RELEVANCE_EVAL_NAME), opus(COHERENCE_EVAL_NAME)]))).toBe(false);
+    expect(isJudged(judgedKeys([opus(JUDGE_METRIC_NAMES.RELEVANCE), opus(JUDGE_METRIC_NAMES.COHERENCE)]))).toBe(false);
   });
 
   it('does not mark a turn judged on seeded rows, which name no judge', () => {
     const seeded = (name: string) => row(name, { evaluatorKind: 'rule', cohort: 'seed' });
 
-    expect(isJudged(judgedKeys([seeded(RELEVANCE_EVAL_NAME), seeded(COHERENCE_EVAL_NAME)]))).toBe(false);
+    expect(isJudged(judgedKeys([seeded(JUDGE_METRIC_NAMES.RELEVANCE), seeded(JUDGE_METRIC_NAMES.COHERENCE)]))).toBe(false);
   });
 });
 

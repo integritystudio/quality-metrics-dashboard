@@ -4,6 +4,7 @@
  * writes records does not load the judge.
  */
 
+import { META_EVAL_ORIGINAL_EVALUATION_ATTR } from 'observability-toolkit-judge-provider';
 import type { EvaluatorType, EvaluatorKind, EvaluationCohort } from '../../src/lib/core/shared-schemas.js';
 import { GENAI_EVALUATION_ATTRIBUTES, GENAI_RESPONSE_ATTRIBUTES } from '../../src/lib/otel/genai-attributes.js';
 import { SESSION_ATTRIBUTES } from '../../src/lib/otel/constants-otel.js';
@@ -77,6 +78,8 @@ export const EVALUATION_ATTRS = {
   JUDGE_TIER: 'integritystudio.evaluation.judge.tier',
   JUDGE_PROMPT_VERSION: 'integritystudio.evaluation.judge.prompt_version',
   JUDGE_MODE: 'integritystudio.evaluation.judge.mode',
+  /** On an `explanation_quality` record: the evaluation whose explanation it scores. */
+  META_ORIGINAL_EVALUATION: META_EVAL_ORIGINAL_EVALUATION_ATTR,
   SESSION_ID: SESSION_ATTRIBUTES.ID,
   /** Semconv fallback link to the scored response when no span id is known (TKR8 Phase 2). */
   RESPONSE_ID: GENAI_RESPONSE_ATTRIBUTES.ID,
@@ -131,6 +134,8 @@ export type EvalRecord = {
   judgeTier?: string;
   judgePromptVersion?: string;
   judgeMode?: string;
+  /** Set on a meta-evaluation: the name of the evaluation whose explanation it scores. */
+  metaOriginalEvaluation?: string;
   traceId: string;
   sessionId: string;
   /**
@@ -157,6 +162,11 @@ export type EvalRecord = {
   stableEvaluationKey?: string;
 }
 
+/** A meta-evaluation's link to the evaluation it explains; nothing on any other record. */
+function metaEvalAttributes(ev: EvalRecord): Record<string, string> {
+  return ev.metaOriginalEvaluation ? { [EVALUATION_ATTRS.META_ORIGINAL_EVALUATION]: ev.metaOriginalEvaluation } : {};
+}
+
 export function toOTelRecord(ev: EvalRecord): object {
   const attrs: Record<string, unknown> = {
     [EVALUATION_ATTRS.NAME]: ev.evaluationName,
@@ -170,6 +180,7 @@ export function toOTelRecord(ev: EvalRecord): object {
     ...(ev.judgeTier && { [EVALUATION_ATTRS.JUDGE_TIER]: ev.judgeTier }),
     ...(ev.judgePromptVersion && { [EVALUATION_ATTRS.JUDGE_PROMPT_VERSION]: ev.judgePromptVersion }),
     ...(ev.judgeMode && { [EVALUATION_ATTRS.JUDGE_MODE]: ev.judgeMode }),
+    ...metaEvalAttributes(ev),
   };
   if (ev.scoreUnit) attrs[EVALUATION_ATTRS.SCORE_UNIT] = ev.scoreUnit;
   if (ev.scoreLabel) attrs[EVALUATION_ATTRS.SCORE_LABEL] = knownLabelSchema.parse(ev.scoreLabel);

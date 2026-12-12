@@ -1,15 +1,6 @@
+import { JUDGE_METRIC_NAMES, TOOL_ARGUMENTS_CRITERIA, TOOL_CORRECTNESS_CRITERIA, TOOL_INTEGRATION_CRITERIA, TOOL_SELECTION_CRITERIA } from 'observability-toolkit-judge-provider';
 import type { ModelPricingEntry } from '../../../../src/lib/core/constants-models.js';
-import { HALLUCINATION_EVAL_NAME } from '../../../src/lib/validation/dashboard-schemas.js';
-import {
-  COHERENCE_EVAL_NAME,
-  FAITHFULNESS_EVAL_NAME,
-  HAIKU_MODEL,
-  RELEVANCE_EVAL_NAME,
-  TOOL_ARGUMENTS_CRITERIA,
-  TOOL_CORRECTNESS_CRITERIA,
-  TOOL_INTEGRATION_CRITERIA,
-  TOOL_SELECTION_CRITERIA,
-} from '../../judge-criteria.js';
+import { HAIKU_MODEL } from '../../judge-criteria.js';
 import { judgedByKey, turnKeyOf } from '../../judge-dedup.js';
 import type { Turn } from '../../judge-turns.js';
 
@@ -21,10 +12,10 @@ export const COST_CLOSE_TO_DIGITS = 10;
 
 /** What either LLM judge path writes for a turn with tool results, in emit order. */
 export const TOOL_TURN_RECORDS = [
-  RELEVANCE_EVAL_NAME,
-  COHERENCE_EVAL_NAME,
-  FAITHFULNESS_EVAL_NAME,
-  HALLUCINATION_EVAL_NAME,
+  JUDGE_METRIC_NAMES.RELEVANCE,
+  JUDGE_METRIC_NAMES.COHERENCE,
+  JUDGE_METRIC_NAMES.FAITHFULNESS,
+  JUDGE_METRIC_NAMES.HALLUCINATION,
   TOOL_CORRECTNESS_CRITERIA.name,
   TOOL_SELECTION_CRITERIA.name,
   TOOL_ARGUMENTS_CRITERIA.name,

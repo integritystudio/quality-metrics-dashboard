@@ -1,3 +1,4 @@
+import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Readable } from 'node:stream';
 import type Anthropic from '@anthropic-ai/sdk';
@@ -10,15 +11,8 @@ import {
 import { estimateJudgeRun, BATCH_PRICE_RATIO } from '../judge-usage.js';
 import { resetFailureTracking } from '../judge-failures.js';
 import { judgedByKey, TIMESTAMP_TURN_KEY_LEN } from '../judge-dedup.js';
-import {
-  HAIKU_MODEL,
-  JUDGE_EFFORT,
-  RELEVANCE_EVAL_NAME,
-  COHERENCE_EVAL_NAME,
-  FAITHFULNESS_EVAL_NAME,
-} from '../judge-criteria.js';
+import { HAIKU_MODEL, JUDGE_EFFORT } from '../judge-criteria.js';
 import { type Turn } from '../judge-turns.js';
-import { HALLUCINATION_EVAL_NAME } from '../../../src/lib/validation/dashboard-schemas.js';
 import { G_EVAL_MIN_SCORE, G_EVAL_SCORE_RANGE } from '../../../src/lib/judge/llm-judge-constants.js';
 import { COST_CLOSE_TO_DIGITS, makeTurn as makeBaseTurn } from './support/fixtures.js';
 import { assertDefined, defined } from '../../src/__tests__/support/defined.js';
@@ -94,26 +88,6 @@ beforeEach(() => {
   resetFailureTracking();
 });
 
-describe('evaluateTurnsConsolidatedBatched criteria options', () => {
-  const toolTurn = (): Turn => makeTurn({ toolResults: ['config.ts: export const PORT = 3001'] });
-  const recordedNames = async (criteria?: { directHallucination: boolean }): Promise<string[]> => {
-    const { client } = fakeClient();
-    const batch = await createBatchProvider({ ...BASE, client });
-    const [records] = await evaluateTurnsConsolidatedBatched(batch, [toolTurn()], new Set(), criteria);
-    return defined(records).map(record => record.evaluationName);
-  };
-
-  it('records hallucination for a tool turn under directHallucination', async () => {
-    expect(await recordedNames({ directHallucination: true })).toContain(HALLUCINATION_EVAL_NAME);
-  });
-
-  it('records none without it', async () => {
-    const names = await recordedNames();
-    expect(names).toContain(FAITHFULNESS_EVAL_NAME);
-    expect(names).not.toContain(HALLUCINATION_EVAL_NAME);
-  });
-});
-
 describe('adaptBatchProvider', () => {
   it('gives a schema call the consolidated budget and the schema as output_config', async () => {
     const { client, submitted } = fakeClient();
@@ -152,32 +126,32 @@ describe('evaluateTurnsConsolidatedBatched', () => {
     // One verdict call per turn, not one per criterion.
     expect(submitted[1]).toHaveLength(turns.length);
     expect(records.map(perTurn => perTurn.map(r => r.evaluationName))).toEqual([
-      [RELEVANCE_EVAL_NAME, COHERENCE_EVAL_NAME],
-      [RELEVANCE_EVAL_NAME, COHERENCE_EVAL_NAME],
+      [JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE],
+      [JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE],
     ]);
   });
 
-  it('records faithfulness and no hallucination on a turn with tool results', async () => {
+  it('records faithfulness and hallucination on a turn with tool results', async () => {
     const { client } = fakeClient();
     const batch = await createBatchProvider({ ...BASE, client });
 
     const [records] = await evaluateTurnsConsolidatedBatched(batch, [makeTurn({ toolResults: ['config.yaml: port 8080'] })], new Set());
 
     const byName = Object.fromEntries(defined(records).map(r => [r.evaluationName, r.scoreValue]));
-    expect(byName[FAITHFULNESS_EVAL_NAME]).toBe(VERDICT_FAITHFULNESS);
-    expect(byName).not.toHaveProperty(HALLUCINATION_EVAL_NAME);
+    expect(byName[JUDGE_METRIC_NAMES.FAITHFULNESS]).toBe(VERDICT_FAITHFULNESS);
+    expect(byName).toHaveProperty(JUDGE_METRIC_NAMES.HALLUCINATION);
   });
 
   it('skips criteria that already have a record', async () => {
     const { client, submitted } = fakeClient();
     const batch = await createBatchProvider({ ...BASE, client });
     const turn = makeTurn();
-    const existing = new Set([judgedByKey(turn.sessionId, RELEVANCE_EVAL_NAME, turn.timestamp.slice(0, TIMESTAMP_TURN_KEY_LEN), HAIKU_MODEL)]);
+    const existing = new Set([judgedByKey(turn.sessionId, JUDGE_METRIC_NAMES.RELEVANCE, turn.timestamp.slice(0, TIMESTAMP_TURN_KEY_LEN), HAIKU_MODEL)]);
 
     const [records] = await evaluateTurnsConsolidatedBatched(batch, [turn], existing);
 
-    expect(defined(records).map(r => r.evaluationName)).toEqual([COHERENCE_EVAL_NAME]);
-    expect(schemaKeys(defined(defined(submitted[1])[0]))).toEqual([COHERENCE_EVAL_NAME]);
+    expect(defined(records).map(r => r.evaluationName)).toEqual([JUDGE_METRIC_NAMES.COHERENCE]);
+    expect(schemaKeys(defined(defined(submitted[1])[0]))).toEqual([JUDGE_METRIC_NAMES.COHERENCE]);
   });
 });
 
