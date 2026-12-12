@@ -120,7 +120,7 @@ const BATCH_DELAY_MS = 500;
 export const BATCH_MODE_JUDGE_TIMEOUT_MS = BATCH_WALL_CLOCK_MS + BATCH_CANCEL_GRACE_MS + BATCH_POLL_INTERVAL_MS;
 /** --batch: a retry would land in a later batch and double the wait; a failed item is counted, not retried. */
 export const BATCH_MODE_MAX_RETRIES = 0;
-/** Synchronous path: retries per judge call before the item counts as failed. */
+/** Synchronous path: retries per judge call before the item counts as failed, for a provider that does not retry on its own (`retriesInternally`). */
 const SYNC_MODE_MAX_RETRIES = 2;
 /** Sessions listed in a --dry-run's turn-count breakdown. */
 const DRY_RUN_TOP_SESSIONS = 10;
@@ -143,14 +143,17 @@ export type JudgeMessagesClient = {
 };
 
 
-/** The judge's synchronous provider; `onUsage` also sees each response's usage, which the one-shot evals total. */
+/**
+ * The judge's synchronous provider; `onUsage` also sees each response's usage, which the one-shot evals total.
+ * The SDK client retries with its default count, so the provider says so and `LLMJudge` adds no retries.
+ */
 export async function createAnthropicProvider(
   apiKey: string,
   usage: JudgeTokenUsage = createUsageTotals(),
   onUsage?: (usage: JudgeTokenUsage) => void,
   model: string = DEFAULT_JUDGE_SPEC.model,
 ): Promise<LLMProvider> {
-  return anthropicProviderFor(await createJudgeAnthropicClient({ apiKey }), usage, onUsage, model);
+  return { ...anthropicProviderFor(await createJudgeAnthropicClient({ apiKey }), usage, onUsage, model), retriesInternally: true };
 }
 
 /** The judge's provider over an SDK client, or a fake one in tests. */
