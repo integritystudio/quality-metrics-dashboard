@@ -1,5 +1,6 @@
 /** Keys for the already-judged set. */
 
+import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { NORMAL_COHORT, BACKFILL_COHORT } from './eval-record.js';
 import { LEGACY_HAIKU_MODEL } from './judge-criteria.js';
 
@@ -19,6 +20,16 @@ export function turnKeyOf(at: string | number): string {
  */
 export function judgedByKey(sessionId: string, evaluationName: string, turnKey: string, judgeModel: string): string {
   return `${sessionId}:${evaluationName}:${turnKey}@${judgeModel}`;
+}
+
+/** One scored turn of a session, at `turnKey`'s second: what a stored score and the turn it scored share. */
+export function sessionTurnKey(sessionId: string, turnKey: string): string {
+  return `${sessionId}:${turnKey}`;
+}
+
+/** The name an `explanation_quality` record is keyed under: one key per score it explains. */
+export function metaEvaluationKeyName(originalEvaluation: string): string {
+  return `${JUDGE_METRIC_NAMES.EXPLANATION_QUALITY}:${originalEvaluation}`;
 }
 
 /**

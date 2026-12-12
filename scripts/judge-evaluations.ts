@@ -71,9 +71,9 @@ import type { AccountIndex } from './account-index.js';
 import { createJudgeAnthropicClient, judgeRequestSettings, responseText } from './judge-anthropic-client.js';
 import { sleep } from './sleep.js';
 import { incrementIn } from './collections.js';
-import { discoverFromCloud, turnsFromCloud } from './judge-cloud-source.js';
+import { discoverFromCloud, missingMetaEvals, turnsFromCloud, type MetaEvalCandidate } from './judge-cloud-source.js';
 import { createConsolidatedProvider, createConsolidatedTurnEvaluator, evaluateTurnsConsolidatedBatched, type ConsolidatedCriteriaOptions } from './judge-consolidated.js';
-import { metaEvaluateRecords, metaEvaluateRecordsBatched } from './judge-meta-eval.js';
+import { metaEvalBacklog, metaEvaluateRecords, metaEvaluateRecordsBatched, type MetaEvalOriginal } from './judge-meta-eval.js';
 import { readScope, resolveDateScope } from './derive-evaluations.js';
 import { selectTurns, formatTurnSelection, type TurnSelection } from './judge-selection.js';
 import { reportHallucinationGaps } from './judge-hallucination-gaps.js';
@@ -325,6 +325,8 @@ export type TurnDiscovery = {
   accounts: AccountIndex;
   /** The already-judged set: the cloud's rows. */
   existingKeys: Set<string>;
+  /** Stored scores in the meta-evaluation sample, explained or not. */
+  metaEvalCandidates: MetaEvalCandidate[];
 }
 
 /**
@@ -342,6 +344,7 @@ export async function discoverTurns(dateScope: ReadonlySet<string>): Promise<Tur
     turns: extracted.filter(t => dateScope.has(toDateOnly(t.timestamp))),
     accounts: cloud.accounts,
     existingKeys: cloud.existingKeys,
+    metaEvalCandidates: cloud.metaEvalCandidates,
   };
 }
 
@@ -522,16 +525,20 @@ function printDryRun(allTurns: Turn[], judgeSpec: JudgeSpec, consolidated: boole
   }
 }
 
+/** Stored scores a run meta-evaluates beside its own records, and the turns they scored. */
+type MetaEvalBacklog = { originals: MetaEvalOriginal[]; turns: readonly Turn[] };
+
 /**
  * Score `allTurns` with the LLM judge — consolidated unless --per-criterion,
- * through the Message Batches API under --batch — and report the run's
- * summary, setting a failing exit code when it flags one.
+ * through the Message Batches API under --batch — then meta-evaluate the
+ * sample of its records and of `metaBacklog`, and report the run's summary,
+ * setting a failing exit code when it flags one.
  */
 async function judgeTurns(
   allTurns: Turn[],
   existingKeys: Set<string>,
   judgeKey: JudgeApiKey,
-  { judgeSpec, consolidated }: { judgeSpec: JudgeSpec; consolidated: boolean },
+  { judgeSpec, consolidated, metaBacklog }: { judgeSpec: JudgeSpec; consolidated: boolean; metaBacklog: MetaEvalBacklog },
 ): Promise<EvalRecord[]> {
   const batch = judgeSpec.mode === 'batch';
   const estimatedUsd = estimateJudgeRunWithMetaEval(allTurns, batch, consolidated, judgeSpec.model).costUsd;
@@ -570,12 +577,14 @@ async function judgeTurns(
   const verdicts = allEvals.flat();
   reportHallucinationGaps(hallucinationGaps, judgeSpec.model);
   // After every verdict is in, so the sample is drawn from the run's whole set of scores.
+  const originals = [...verdicts, ...metaBacklog.originals];
+  const metaTurns = [...allTurns, ...metaBacklog.turns];
   const metaEvals = batchProvider
-    ? await metaEvaluateRecordsBatched(batchProvider, verdicts, allTurns, { judge: judgeSpec })
+    ? await metaEvaluateRecordsBatched(batchProvider, originals, metaTurns, { judge: judgeSpec })
     : await metaEvaluateRecords(
       await createConsolidatedProvider({ apiKey: judgeKey.apiKey, model: judgeSpec.model, onUsage: (u) => addUsage(usage, u) }),
-      verdicts,
-      allTurns,
+      originals,
+      metaTurns,
       { judge: judgeSpec, concurrency: CONCURRENCY },
     );
   const flatEvals = [...verdicts, ...metaEvals];
@@ -641,6 +650,9 @@ async function main(): Promise<void> {
   if (pending.length > 0) console.log(`[judge] ${pending.length} records from a failed post are posted before this run's`);
   addPendingKeys(existingKeys, pending);
   const select = (keys: Set<string>): TurnSelection => selectTurns(turns, keys, { limit, judge: judgeSpec });
+  // A sampled score whose explanation_quality a failed round never recorded: explained again, within the run's limit.
+  const metaBacklog: MetaEvalBacklog = { originals: metaEvalBacklog(missingMetaEvals(discovery.metaEvalCandidates, existingKeys, judgeSpec.model), turns, limit), turns };
+  console.log(`[judge] meta-evaluation backlog: ${metaBacklog.originals.length} stored scores without explanation_quality`);
 
   if (dryRun) {
     const selection = select(existingKeys);
@@ -666,7 +678,7 @@ async function main(): Promise<void> {
 
     resetFailureTracking();
 
-    const flatEvals = await judgeTurns(allTurns, existingKeys, judgeKey, { judgeSpec, consolidated });
+    const flatEvals = await judgeTurns(allTurns, existingKeys, judgeKey, { judgeSpec, consolidated, metaBacklog });
     if (flatEvals.length > 0 || pending.length > 0) await deliverEvaluations(flatEvals, pending, accounts);
   } finally {
     releaseLock(lockFile);

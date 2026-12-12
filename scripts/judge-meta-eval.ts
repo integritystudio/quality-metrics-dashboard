@@ -28,21 +28,25 @@ import {
   type ConsolidatedProvider,
   type EvaluationStepsCache,
 } from './judge-consolidated.js';
+import { metaEvalCandidateKey, metaEvalCandidateTurn, type MetaEvalCandidate } from './judge-cloud-source.js';
 import { META_EVAL_ENABLED } from './judge-criteria.js';
-import { turnJudgedKey } from './judge-dedup.js';
+import { metaEvaluationKeyName, sessionTurnKey, turnJudgedKey, turnKeyOf } from './judge-dedup.js';
 import { trackFailure } from './judge-failures.js';
 import type { JudgeSpec } from './judge-spec.js';
 import { judgeRecord, turnKey, type Turn } from './judge-turns.js';
 
 const META_EVAL_NAME = JUDGE_METRIC_NAMES.EXPLANATION_QUALITY;
 
+/** A score as its meta-evaluation reads it: a run's own record, or a stored score explained again (`metaEvalBacklog`). */
+export type MetaEvalOriginal = Pick<EvalRecord, 'timestamp' | 'sessionId' | 'evaluationName' | 'scoreValue' | 'explanation' | 'evaluator' | 'judgeModel' | 'stableEvaluationKey'>;
+
 /** Where a record sits in the sample: its stable key, the same for the same turn, criterion and judge on every run. */
-function sampleKey(record: EvalRecord): string {
+function sampleKey(record: MetaEvalOriginal): string {
   return record.stableEvaluationKey ?? turnJudgedKey(record, record.evaluationName, record.judgeModel ?? '');
 }
 
 /** The records whose explanation is meta-evaluated: base scores in the sample, none while META_EVAL_ENABLED is off. */
-export function metaEvalSample(records: readonly EvalRecord[], rate: number = META_EVAL_SAMPLE_RATE): EvalRecord[] {
+export function metaEvalSample<T extends MetaEvalOriginal>(records: readonly T[], rate: number = META_EVAL_SAMPLE_RATE): T[] {
   if (!META_EVAL_ENABLED) return [];
   return records.filter(record => isMetaEvalTarget(record.evaluationName) && inMetaEvalSample(sampleKey(record), rate));
 }
@@ -74,8 +78,26 @@ export function metaEvalRecord(
   return {
     ...record,
     metaOriginalEvaluation: original.evaluationName,
-    stableEvaluationKey: turnJudgedKey(turn, `${META_EVAL_NAME}:${original.evaluationName}`, judge.model),
+    stableEvaluationKey: turnJudgedKey(turn, metaEvaluationKeyName(original.evaluationName), judge.model),
   };
+}
+
+/**
+ * Stored scores whose `explanation_quality` record is missing, as originals on
+ * the turns in `turns` they scored, at most `limit`: what a run meta-evaluates
+ * again beside its own records. A score whose turn is not in `turns` is passed over.
+ */
+export function metaEvalBacklog(missing: readonly MetaEvalCandidate[], turns: readonly Turn[], limit: number): MetaEvalOriginal[] {
+  const byTurn = new Map(turns.map(turn => [sessionTurnKey(turn.sessionId, turnKeyOf(turn.timestamp)), turn]));
+  const originals: MetaEvalOriginal[] = [];
+  for (const candidate of missing) {
+    if (originals.length >= limit) break;
+    const turn = byTurn.get(metaEvalCandidateTurn(candidate));
+    if (turn === undefined) continue;
+    const { sessionId, evaluationName, scoreValue, explanation, evaluator, judgeModel } = candidate;
+    originals.push({ timestamp: turn.timestamp, sessionId, evaluationName, scoreValue, explanation, evaluator, judgeModel, stableEvaluationKey: metaEvalCandidateKey(candidate) });
+  }
+  return originals;
 }
 
 export type MetaEvalRoundOptions = {
@@ -93,7 +115,7 @@ export type MetaEvalRoundOptions = {
  */
 export async function metaEvaluateRecords(
   provider: ConsolidatedProvider,
-  records: readonly EvalRecord[],
+  records: readonly MetaEvalOriginal[],
   turns: readonly Turn[],
   { judge, concurrency = Infinity, rate, stepsCache = new Map() }: MetaEvalRoundOptions,
 ): Promise<EvalRecord[]> {
@@ -121,7 +143,7 @@ export async function metaEvaluateRecords(
 /** The --batch meta-evaluation round: every call issued at once, then one flush drains them. Only a provider `failure` throws. */
 export async function metaEvaluateRecordsBatched(
   batch: BatchLLMProvider,
-  records: readonly EvalRecord[],
+  records: readonly MetaEvalOriginal[],
   turns: readonly Turn[],
   options: Omit<MetaEvalRoundOptions, 'concurrency'>,
 ): Promise<EvalRecord[]> {

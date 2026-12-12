@@ -6,7 +6,9 @@ import { createBatchProvider, type BatchClient } from '../judge-batch-provider.j
 import { CONSOLIDATED_PRODUCER, type ConsolidatedGenerateOptions, type ConsolidatedProvider } from '../judge-consolidated.js';
 import { toOTelRecord, type EvalRecord } from '../eval-record.js';
 import { evalFailures, resetFailureTracking } from '../judge-failures.js';
-import { metaEvalSample, metaEvaluateRecords, metaEvaluateRecordsBatched } from '../judge-meta-eval.js';
+import { metaEvalBacklog, metaEvalSample, metaEvaluateRecords, metaEvaluateRecordsBatched } from '../judge-meta-eval.js';
+import { judgedKeys, metaEvalCandidates, missingMetaEvals } from '../judge-cloud-source.js';
+import type { EvaluationResult } from '../../../src/backends/index.js';
 import { DEFAULT_JUDGE_SPEC } from '../judge-spec.js';
 import { judgeRecord, type Turn } from '../judge-turns.js';
 import { makeToolTurn, makeTurn } from './support/fixtures.js';
@@ -23,6 +25,8 @@ const META_SCORE_NORMALIZED = 0.25;
 const META_REASONING = 'The explanation names no passage of the output.';
 const RELEVANCE_SCORE = 0.75;
 const RELEVANCE_EXPLANATION = 'The answer addresses the question about the config.';
+/** A judge model no record here was written by. */
+const OTHER_JUDGE_MODEL = 'claude-other-model';
 
 const verdict = JSON.stringify({ reasoning: META_REASONING, score: META_SCORE });
 
@@ -180,5 +184,63 @@ describe('metaEvaluateRecordsBatched', () => {
 
     expect(submitted.map(requests => requests.length)).toEqual([1, 2]);
     expect(meta.map(record => [record.evaluationName, record.scoreValue])).toEqual([[META, META_SCORE_NORMALIZED], [META, META_SCORE_NORMALIZED]]);
+  });
+});
+
+describe('a meta-evaluation re-derived from stored rows', () => {
+  const TURNS = 60;
+  const TURN_SPACING_MS = 60_000;
+  const FIRST_TURN_MS = Date.parse('2026-12-01T09:00:00.250Z');
+  const NS_PER_MS = 1_000_000n;
+  const turns = Array.from({ length: TURNS }, (_, n) => makeTurn({ timestamp: new Date(FIRST_TURN_MS + n * TURN_SPACING_MS).toISOString() }));
+  const records = turns.flatMap(turn => baseRecords(turn));
+
+  /** A record as D1 serves it back; a meta-evaluation names what it explains in the webhook's metadata, or as a projected event's attribute. */
+  function stored(record: EvalRecord, shape: 'webhook' | 'event' = 'webhook'): EvaluationResult {
+    const original = record.metaOriginalEvaluation;
+    const attributes = original === undefined ? {} : shape === 'webhook' ? { metadata: { metaOriginalEvaluation: original } } : { [META_EVAL_ORIGINAL_EVALUATION_ATTR]: original };
+    return {
+      timestamp: BigInt(Date.parse(record.timestamp)) * NS_PER_MS,
+      evaluationName: record.evaluationName,
+      scoreValue: record.scoreValue,
+      explanation: record.explanation,
+      evaluator: record.evaluator,
+      judgeModel: record.judgeModel,
+      cohort: record.cohort,
+      sessionId: record.sessionId,
+      attributes,
+    };
+  }
+
+  const stableKeys = (originals: ReadonlyArray<{ stableEvaluationKey?: string }>): Array<string | undefined> => originals.map(original => original.stableEvaluationKey).toSorted();
+
+  it('finds the sampled scores whose explanation_quality is missing, and explains them as the round that lost them would have', async () => {
+    const rows = records.map(record => stored(record));
+    const missing = missingMetaEvals(metaEvalCandidates(rows), judgedKeys(rows), DEFAULT_JUDGE_SPEC.model);
+    const backlog = metaEvalBacklog(missing, turns, Infinity);
+
+    expect(backlog.length).toBeGreaterThan(0);
+    expect(stableKeys(backlog)).toEqual(stableKeys(metaEvalSample(records)));
+    const again = await metaEvaluateRecords(fakeProvider().provider, backlog, turns, { judge: DEFAULT_JUDGE_SPEC });
+    const lost = await metaEvaluateRecords(fakeProvider().provider, records, turns, { judge: DEFAULT_JUDGE_SPEC });
+    expect(stableKeys(again)).toEqual(stableKeys(lost));
+  });
+
+  it('takes up no score whose explanation_quality is stored, in either shape, nor another model\'s, and keeps to the limit', async () => {
+    const meta = await metaEvaluateRecords(fakeProvider().provider, records, turns, { judge: DEFAULT_JUDGE_SPEC });
+    const rows = [...records.map(record => stored(record)), ...meta.map((record, n) => stored(record, n % 2 === 0 ? 'webhook' : 'event'))];
+    const candidates = metaEvalCandidates(rows);
+
+    expect(missingMetaEvals(candidates, judgedKeys(rows), DEFAULT_JUDGE_SPEC.model)).toEqual([]);
+    expect(missingMetaEvals(candidates, new Set(), OTHER_JUDGE_MODEL)).toEqual([]);
+    expect(metaEvalBacklog(missingMetaEvals(candidates, new Set(), DEFAULT_JUDGE_SPEC.model), turns, 1)).toHaveLength(1);
+  });
+
+  it('passes over a score with no explanation, a score of another cohort and a score whose turn is not in the run', () => {
+    const sampled = metaEvalSample(records);
+    const rows = sampled.flatMap(record => [stored({ ...record, explanation: '' }), stored({ ...record, cohort: 'seed' })]);
+
+    expect(metaEvalCandidates(rows)).toEqual([]);
+    expect(metaEvalBacklog(metaEvalCandidates(sampled.map(record => stored(record))), [], Infinity)).toEqual([]);
   });
 });
