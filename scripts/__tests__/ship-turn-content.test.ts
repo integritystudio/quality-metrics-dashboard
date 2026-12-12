@@ -48,7 +48,7 @@ function turn(overrides: Partial<Turn> = {}): Turn {
     spanId: '0123456789abcdef',
     ...overrides,
     toolResults,
-    ...(toolParts && toolParts.length > 0 && { toolParts }),
+    ...(toolParts.length > 0 && { toolParts }),
   };
 }
 
