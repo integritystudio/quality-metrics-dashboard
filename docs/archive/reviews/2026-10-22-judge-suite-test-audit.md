@@ -1,5 +1,7 @@
 # Judge/Sync Test Suite Audit — 2026-10-22
 
+> **Status: Finished.** Archived 2026-12-11; every Remaining row landed (Follow-up, 2026-11-21) and the duplicated `COST_CLOSE_TO_DIGITS` now lives once in `scripts/__tests__/support/fixtures.ts`. Kept as a dated record of the code at the time.
+
 Per-test verdict and mutation spot-check for DASH-TEST-QUALITY-AUDIT-JUDGE-SUITE, over the seven
 `scripts/__tests__` files rewritten in `1cd6dd8`/`e18b2be`: `judge-evaluations`, `pipeline-integration`,
 `derive-evaluations`, `sync-prioritization`, `judge-hallucination-eval`, `judge-consolidated`,

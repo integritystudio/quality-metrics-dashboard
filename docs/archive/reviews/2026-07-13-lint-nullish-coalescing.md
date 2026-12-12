@@ -1,5 +1,7 @@
 # OTel Hooks Code Review — 2026-07-13
 
+> **Status: Finished.** Archived 2026-12-11; no open items. Kept as a dated record of the code at the time.
+
 Review of the OBP7b canonical-key cutover (dc644ac, f0a6547): attribute-alias system removal, single-query agents route, and the state of `src/` after the refactor.
 
 ## Open Items
