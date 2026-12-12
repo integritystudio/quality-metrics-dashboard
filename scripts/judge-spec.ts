@@ -4,6 +4,7 @@
  * § Judge spec and resolution, Phase 0).
  */
 
+import { normalizeModelId } from '../../src/lib/core/constants-models.js';
 import { listEffectiveModels } from '../../src/lib/cost/pricing-cache.js';
 import { CliArgError } from './cli-args.js';
 import { HAIKU_MODEL } from './judge-criteria.js';
@@ -78,12 +79,15 @@ function isCliJudgeProvider(value: string): value is JudgeProvider {
 
 /**
  * Refuse a model the judge could not run or price exactly: one with no pricing row
- * of its own (the family-prefix fallback would price a typo at its family's rate)
+ * of its own (the family-prefix fallback would price a typo at its family's rate),
  * or one whose row names another provider, which that provider's API would refuse
- * on every call.
+ * on every call. A dated snapshot counts as its row's own id: the model catalog folded
+ * those rows into their family (claude-haiku-4-5-20251001 is priced by claude-haiku-4-5),
+ * and the lookup strips the date the same way.
  */
 function assertPricedForProvider(model: string, provider: JudgeProvider): void {
-  const row = listEffectiveModels().find(entry => entry.model === model);
+  const normalized = normalizeModelId(model);
+  const row = listEffectiveModels().find(entry => entry.model === model || entry.model === normalized);
   if (!row) throw new CliArgError(`judge model "${model}" has no pricing row of its own`);
   if (row.provider !== provider) {
     throw new CliArgError(`judge model "${model}" is priced for ${row.provider}, not ${provider}`);
