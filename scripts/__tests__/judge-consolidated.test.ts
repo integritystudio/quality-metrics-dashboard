@@ -1,7 +1,8 @@
-import { JUDGE_METRIC_NAMES, TOOL_CORRECTNESS_CRITERIA } from 'observability-toolkit-judge-provider';
+import { JUDGE_METRIC_NAMES, TOOL_CORRECTNESS_CRITERIA, type GenerateOptions, type LLMProvider } from 'observability-toolkit-judge-provider';
 import { describe, it, expect, beforeEach, beforeAll, afterAll, vi } from 'vitest';
 import {
-  createConsolidatedProvider,
+  createAnthropicConsolidatedProvider,
+  CONSOLIDATED_MAX_TOKENS,
   selectCriteria,
   buildConsolidatedSchema,
   buildConsolidatedPrompt,
@@ -16,12 +17,11 @@ import {
   SCORE_KEY,
   VerdictParseError,
   TruncatedReplyError,
-  type ConsolidatedProvider,
-  type ConsolidatedGenerateOptions,
   type EvaluationStepsCache,
 } from '../judge-consolidated.js';
 import { evalFailures, failureClasses, PARSE_FAILURE_PATTERN, resetFailureTracking } from '../judge-failures.js';
-import { HAIKU_MODEL } from '../judge-criteria.js';
+import { HAIKU_MODEL, JUDGE_MAX_TOKENS } from '../judge-criteria.js';
+import { createLLMJudge } from '../judge-evaluations.js';
 import { DEFAULT_JUDGE_SPEC } from '../judge-spec.js';
 import { PRODUCER, toOTelRecord, type EvalRecord } from '../eval-record.js';
 import { evaluationId } from '../evaluation-delivery.js';
@@ -29,7 +29,8 @@ import { type Turn } from '../judge-turns.js';
 import { MAX_TOKENS_STOP_REASON } from '../judge-anthropic-client.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../src/lib/http-constants.js';
 import { startRecordingServer, type RecordingServer } from './support/recording-server.js';
-import { RELEVANCE_CRITERIA, COHERENCE_CRITERIA } from '../../../src/lib/judge/llm-judge-config.js';
+import { RELEVANCE_CRITERIA, COHERENCE_CRITERIA, type LLMJudge } from '../../../src/lib/judge/llm-judge-config.js';
+import { LLMRateLimitError } from '../../../src/lib/judge/llm-judge-security.js';
 import { G_EVAL_MAX_SCORE, G_EVAL_MIN_SCORE } from '../../../src/lib/judge/llm-judge-constants.js';
 import { judgedKeys, makeTurn as makeBaseTurn, TOOL_TURN_RECORDS } from './support/fixtures.js';
 import { defined } from '../../src/__tests__/support/defined.js';
@@ -56,7 +57,7 @@ const toolTurn = (): Turn => makeTurn({ toolResults: [TOOL_RESULT] });
 
 type RecordedCall = {
   prompt: string;
-  options: ConsolidatedGenerateOptions | undefined;
+  options: GenerateOptions | undefined;
 }
 
 /** Answers steps prompts with a numbered list and schema calls with one verdict per required key. */
@@ -64,11 +65,11 @@ function createFakeProvider(
   scores: Record<string, unknown> = {},
   calls: RecordedCall[] = [],
   verdictText?: string,
-): ConsolidatedProvider {
+): LLMProvider {
   return {
     generate(prompt, options) {
       calls.push({ prompt, options });
-      if (!options?.schema) return Promise.resolve({ text: FAKE_STEPS });
+      if (!options?.jsonSchema) return Promise.resolve({ text: FAKE_STEPS });
       if (verdictText !== undefined) return Promise.resolve({ text: verdictText });
       const body = Object.fromEntries(requiredOf(options).map(name => [
         name,
@@ -79,13 +80,18 @@ function createFakeProvider(
   };
 }
 
-function requiredOf(options: ConsolidatedGenerateOptions | undefined): string[] {
-  return (defined(options).schema as { required: string[] }).required;
+/** The pipeline's synchronous judge over `llm`. */
+function judgeOver(llm: LLMProvider): LLMJudge {
+  return createLLMJudge(llm);
+}
+
+function requiredOf(options: GenerateOptions | undefined): string[] {
+  return (defined(options).jsonSchema as { required: string[] }).required;
 }
 
 /** The required keys of each structured (schema) call, in call order. */
 function schemaCallKeys(calls: RecordedCall[]): string[][] {
-  return calls.filter(c => c.options?.schema).map(c => requiredOf(c.options));
+  return calls.filter(c => c.options?.jsonSchema).map(c => requiredOf(c.options));
 }
 
 function occurrences(text: string, needle: string): number {
@@ -472,17 +478,17 @@ describe('evaluateTurnConsolidated', () => {
   it('judges every selected criterion in one structured call carrying the tool result once', async () => {
     const calls: RecordedCall[] = [];
 
-    await evaluateTurnConsolidated(createFakeProvider({}, calls), toolTurn(), new Set());
+    await evaluateTurnConsolidated(judgeOver(createFakeProvider({}, calls)), toolTurn(), new Set());
 
     expect(schemaCallKeys(calls)).toEqual([TOOL_TURN_RECORDS]);
-    expect(occurrences(defined(calls.find(c => c.options?.schema)).prompt, TOOL_RESULT)).toBe(1);
+    expect(occurrences(defined(calls.find(c => c.options?.jsonSchema)).prompt, TOOL_RESULT)).toBe(1);
   });
 
   // Its own producer, distinct from the per-criterion path's: the two measure
   // faithfulness and hallucination with different instruments, and this is the
   // only field that says which one a stored record came from.
   it('stamps its records with a producer the per-criterion path does not use', async () => {
-    const records = await evaluateTurnConsolidated(createFakeProvider({}), makeTurn(), new Set());
+    const records = await evaluateTurnConsolidated(judgeOver(createFakeProvider({})), makeTurn(), new Set());
 
     expect(records.map(r => r.evaluator)).toEqual(PLAIN_CRITERIA.map(() => CONSOLIDATED_PRODUCER));
     expect(records.some(r => r.evaluator === PRODUCER)).toBe(false);
@@ -491,7 +497,7 @@ describe('evaluateTurnConsolidated', () => {
   it('produces the per-criterion path\'s record fields for each criterion', async () => {
     const turn = toolTurn();
 
-    const records = await evaluateTurnConsolidated(createFakeProvider({}), turn, new Set());
+    const records = await evaluateTurnConsolidated(judgeOver(createFakeProvider({})), turn, new Set());
 
     expect(records).toMatchObject(TOOL_TURN_RECORDS.map(evaluationName => ({
       evaluationName,
@@ -511,7 +517,7 @@ describe('evaluateTurnConsolidated', () => {
     const turn = makeTurn();
     const criteria = { judge: { ...DEFAULT_JUDGE_SPEC, model: OTHER_JUDGE_MODEL } };
 
-    const records = await evaluateTurnConsolidated(createFakeProvider({}), turn, new Set(), { criteria });
+    const records = await evaluateTurnConsolidated(judgeOver(createFakeProvider({})), turn, new Set(), { criteria });
 
     expect(records.map(r => r.judgeModel)).toEqual(PLAIN_CRITERIA.map(() => OTHER_JUDGE_MODEL));
     const judged = new Set(records.map(r => defined(r.stableEvaluationKey)));
@@ -525,8 +531,8 @@ describe('evaluateTurnConsolidated', () => {
     const relevanceOf = (records: EvalRecord[]): number | undefined =>
       records.find(r => r.evaluationName === JUDGE_METRIC_NAMES.RELEVANCE)?.scoreValue;
 
-    const first = await evaluateTurnConsolidated(createFakeProvider({}), turn, new Set());
-    const again = await evaluateTurnConsolidated(createFakeProvider({ [JUDGE_METRIC_NAMES.RELEVANCE]: LOW_SCORE }), turn, new Set());
+    const first = await evaluateTurnConsolidated(judgeOver(createFakeProvider({})), turn, new Set());
+    const again = await evaluateTurnConsolidated(judgeOver(createFakeProvider({ [JUDGE_METRIC_NAMES.RELEVANCE]: LOW_SCORE })), turn, new Set());
 
     expect(relevanceOf(again)).not.toBe(relevanceOf(first));
     expect(postedIds(again)).toEqual(postedIds(first));
@@ -534,7 +540,7 @@ describe('evaluateTurnConsolidated', () => {
 
   it('normalizes scores like G-Eval', async () => {
     const provider = createFakeProvider({ [JUDGE_METRIC_NAMES.RELEVANCE]: DEFAULT_RAW_SCORE, [JUDGE_METRIC_NAMES.FAITHFULNESS]: LOW_SCORE });
-    const records = await evaluateTurnConsolidated(provider, toolTurn(), new Set());
+    const records = await evaluateTurnConsolidated(judgeOver(provider), toolTurn(), new Set());
     const byName = Object.fromEntries(records.map(r => [r.evaluationName, r]));
 
     expect(byName[JUDGE_METRIC_NAMES.RELEVANCE]).toMatchObject({ scoreValue: DEFAULT_SCORE_NORMALIZED, explanation: `${JUDGE_METRIC_NAMES.RELEVANCE} reasoning` });
@@ -544,7 +550,7 @@ describe('evaluateTurnConsolidated', () => {
   it('scores hallucination from its own verdict, so it and faithfulness do not sum to 1', async () => {
     const calls: RecordedCall[] = [];
     const provider = createFakeProvider({ [JUDGE_METRIC_NAMES.FAITHFULNESS]: LOW_SCORE, [JUDGE_METRIC_NAMES.HALLUCINATION]: G_EVAL_MAX_SCORE }, calls);
-    const records = await evaluateTurnConsolidated(provider, toolTurn(), new Set());
+    const records = await evaluateTurnConsolidated(judgeOver(provider), toolTurn(), new Set());
     const byName = Object.fromEntries(records.map(r => [r.evaluationName, r]));
 
     expect(schemaCallKeys(calls)).toEqual([TOOL_TURN_RECORDS]);
@@ -556,7 +562,7 @@ describe('evaluateTurnConsolidated', () => {
   it('skips criteria already covered by existingKeys', async () => {
     const turn = makeTurn();
 
-    const partial = await evaluateTurnConsolidated(createFakeProvider(), turn, judgedKeys(turn, [JUDGE_METRIC_NAMES.RELEVANCE]));
+    const partial = await evaluateTurnConsolidated(judgeOver(createFakeProvider()), turn, judgedKeys(turn, [JUDGE_METRIC_NAMES.RELEVANCE]));
 
     expect(partial.map(r => r.evaluationName)).toEqual([JUDGE_METRIC_NAMES.COHERENCE]);
   });
@@ -565,7 +571,7 @@ describe('evaluateTurnConsolidated', () => {
     const turn = makeTurn();
     const calls: RecordedCall[] = [];
 
-    const none = await evaluateTurnConsolidated(createFakeProvider({}, calls), turn, judgedKeys(turn, PLAIN_CRITERIA));
+    const none = await evaluateTurnConsolidated(judgeOver(createFakeProvider({}, calls)), turn, judgedKeys(turn, PLAIN_CRITERIA));
 
     expect(none).toEqual([]);
     expect(calls).toHaveLength(0);
@@ -573,7 +579,7 @@ describe('evaluateTurnConsolidated', () => {
 
   it('rejects a score out of range for that metric only and tracks the failure', async () => {
     const provider = createFakeProvider({ [JUDGE_METRIC_NAMES.RELEVANCE]: OUT_OF_RANGE_SCORE });
-    const records = await evaluateTurnConsolidated(provider, makeTurn(), new Set());
+    const records = await evaluateTurnConsolidated(judgeOver(provider), makeTurn(), new Set());
 
     expect(records.map(r => r.evaluationName)).toEqual([JUDGE_METRIC_NAMES.COHERENCE]);
     expect(evalFailures).toEqual({ [JUDGE_METRIC_NAMES.RELEVANCE]: 1 });
@@ -583,7 +589,7 @@ describe('evaluateTurnConsolidated', () => {
   it('fails every selected metric when the response is not JSON, after asking once more', async () => {
     const calls: RecordedCall[] = [];
     const provider = createFakeProvider({}, calls, 'Sure! Here is my evaluation.');
-    const records = await evaluateTurnConsolidated(provider, makeTurn(), new Set());
+    const records = await evaluateTurnConsolidated(judgeOver(provider), makeTurn(), new Set());
 
     expect(records).toEqual([]);
     expect(schemaCallKeys(calls)).toEqual([PLAIN_CRITERIA, PLAIN_CRITERIA]);
@@ -595,16 +601,16 @@ describe('evaluateTurnConsolidated', () => {
     const calls: RecordedCall[] = [];
     const replies = ['Sure! Here is my evaluation.'];
     const fallback = createFakeProvider({}, calls);
-    const provider: ConsolidatedProvider = {
+    const provider: LLMProvider = {
       generate: async (prompt, options) => {
-        const unparseable = options?.schema ? replies.shift() : undefined;
+        const unparseable = options?.jsonSchema ? replies.shift() : undefined;
         if (unparseable === undefined) return fallback.generate(prompt, options);
         calls.push({ prompt, options });
         return { text: unparseable };
       },
     };
 
-    const records = await evaluateTurnConsolidated(provider, makeTurn(), new Set());
+    const records = await evaluateTurnConsolidated(judgeOver(provider), makeTurn(), new Set());
 
     expect(records.map(r => r.evaluationName)).toEqual(PLAIN_CRITERIA);
     expect(schemaCallKeys(calls)).toHaveLength(2);
@@ -615,7 +621,7 @@ describe('evaluateTurnConsolidated', () => {
     const calls: RecordedCall[] = [];
     const provider = createFakeProvider({ [JUDGE_METRIC_NAMES.RELEVANCE]: OUT_OF_RANGE_SCORE }, calls);
 
-    await evaluateTurnConsolidated(provider, makeTurn(), new Set());
+    await evaluateTurnConsolidated(judgeOver(provider), makeTurn(), new Set());
 
     expect(schemaCallKeys(calls)).toHaveLength(1);
   });
@@ -623,15 +629,15 @@ describe('evaluateTurnConsolidated', () => {
   it('keeps the verdicts a reply cut off at max_tokens completed, without asking again', async () => {
     let verdictCalls = 0;
     const cut = `{"${JUDGE_METRIC_NAMES.RELEVANCE}":{"${REASONING_KEY}":"on topic","${SCORE_KEY}":4},"${JUDGE_METRIC_NAMES.COHERENCE}":{"${REASONING_KEY}":"fl`;
-    const provider: ConsolidatedProvider = {
+    const provider: LLMProvider = {
       generate(_prompt, options) {
-        if (!options?.schema) return Promise.resolve({ text: FAKE_STEPS });
+        if (!options?.jsonSchema) return Promise.resolve({ text: FAKE_STEPS });
         verdictCalls++;
         return Promise.reject(new TruncatedReplyError('Could not parse consolidated verdict: response truncated at max_tokens', cut));
       },
     };
 
-    const records = await evaluateTurnConsolidated(provider, makeTurn(), new Set());
+    const records = await evaluateTurnConsolidated(judgeOver(provider), makeTurn(), new Set());
 
     expect(records.map(r => r.evaluationName)).toEqual([JUDGE_METRIC_NAMES.RELEVANCE]);
     expect(verdictCalls).toBe(1);
@@ -640,15 +646,15 @@ describe('evaluateTurnConsolidated', () => {
 
   it('does not ask again when a reply cut off at max_tokens completed no verdict', async () => {
     let verdictCalls = 0;
-    const provider: ConsolidatedProvider = {
+    const provider: LLMProvider = {
       generate(_prompt, options) {
-        if (!options?.schema) return Promise.resolve({ text: FAKE_STEPS });
+        if (!options?.jsonSchema) return Promise.resolve({ text: FAKE_STEPS });
         verdictCalls++;
         return Promise.reject(new TruncatedReplyError('Could not parse consolidated verdict: response truncated at max_tokens', `{"${JUDGE_METRIC_NAMES.RELEVANCE}":{"${REASONING_KEY}":"cut`));
       },
     };
 
-    const records = await evaluateTurnConsolidated(provider, makeTurn(), new Set());
+    const records = await evaluateTurnConsolidated(judgeOver(provider), makeTurn(), new Set());
 
     expect(records).toEqual([]);
     expect(verdictCalls).toBe(1);
@@ -657,18 +663,47 @@ describe('evaluateTurnConsolidated', () => {
 
   it('does not retry a provider error', async () => {
     let verdictCalls = 0;
-    const provider: ConsolidatedProvider = {
+    const provider: LLMProvider = {
       generate(_prompt, options) {
-        if (!options?.schema) return Promise.resolve({ text: FAKE_STEPS });
+        if (!options?.jsonSchema) return Promise.resolve({ text: FAKE_STEPS });
         verdictCalls++;
         return Promise.reject(new Error('Connection error.'));
       },
     };
 
-    const records = await evaluateTurnConsolidated(provider, makeTurn(), new Set());
+    const records = await evaluateTurnConsolidated(judgeOver(provider), makeTurn(), new Set());
 
     expect(records).toEqual([]);
     expect(verdictCalls).toBe(1);
+  });
+
+  it('asks each verdict with the consolidated output budget, and the steps with the provider\'s', async () => {
+    const calls: RecordedCall[] = [];
+    await evaluateTurnConsolidated(judgeOver(createFakeProvider({}, calls)), makeTurn(), new Set());
+
+    const [steps, verdict] = [calls.filter(c => !c.options?.jsonSchema), calls.filter(c => c.options?.jsonSchema)];
+    expect(steps.every(c => c.options?.maxTokens === undefined)).toBe(true);
+    expect(verdict.map(c => c.options?.maxTokens)).toEqual([CONSOLIDATED_MAX_TOKENS]);
+  });
+
+  it('retries a rate-limited verdict call through the judge', async () => {
+    const calls: RecordedCall[] = [];
+    const answer = createFakeProvider({}, calls);
+    let limited = false;
+    const provider: LLMProvider = {
+      generate: async (prompt, options) => {
+        if (options?.jsonSchema && !limited) {
+          limited = true;
+          throw new LLMRateLimitError();
+        }
+        return answer.generate(prompt, options);
+      },
+    };
+
+    const records = await evaluateTurnConsolidated(judgeOver(provider), makeTurn(), new Set());
+
+    expect(records.map(r => r.evaluationName)).toEqual(PLAIN_CRITERIA);
+    expect(evalFailures).toEqual({});
   });
 
   it('generates evaluation steps once per criterion across turns', async () => {
@@ -676,16 +711,16 @@ describe('evaluateTurnConsolidated', () => {
     const provider = createFakeProvider({}, calls);
     const cache: EvaluationStepsCache = new Map();
 
-    await evaluateTurnConsolidated(provider, makeTurn(), new Set(), { stepsCache: cache });
-    await evaluateTurnConsolidated(provider, makeTurn({ timestamp: '2026-02-09T02:00:00.000Z' }), new Set(), { stepsCache: cache });
+    await evaluateTurnConsolidated(judgeOver(provider), makeTurn(), new Set(), { stepsCache: cache });
+    await evaluateTurnConsolidated(judgeOver(provider), makeTurn({ timestamp: '2026-02-09T02:00:00.000Z' }), new Set(), { stepsCache: cache });
 
-    expect(calls.filter(c => !c.options?.schema)).toHaveLength(PLAIN_CRITERIA.length);
+    expect(calls.filter(c => !c.options?.jsonSchema)).toHaveLength(PLAIN_CRITERIA.length);
     expect(schemaCallKeys(calls)).toHaveLength(2);
   });
 
   it('retries steps generation after a failure instead of caching it', async () => {
     let failOnce = true;
-    const provider: ConsolidatedProvider = {
+    const provider: LLMProvider = {
       generate() {
         if (failOnce) {
           failOnce = false;
@@ -695,13 +730,13 @@ describe('evaluateTurnConsolidated', () => {
       },
     };
     const cache: EvaluationStepsCache = new Map();
-    await expect(cachedEvaluationSteps(provider, RELEVANCE_CRITERIA, cache)).rejects.toThrow('Connection error.');
+    await expect(cachedEvaluationSteps(judgeOver(provider), RELEVANCE_CRITERIA, cache)).rejects.toThrow('Connection error.');
     expect(cache.has(RELEVANCE_CRITERIA.name)).toBe(false);
-    await expect(cachedEvaluationSteps(provider, RELEVANCE_CRITERIA, cache)).resolves.toBe(FAKE_STEPS);
+    await expect(cachedEvaluationSteps(judgeOver(provider), RELEVANCE_CRITERIA, cache)).resolves.toBe(FAKE_STEPS);
   });
 });
 
-describe('createConsolidatedProvider', () => {
+describe('createAnthropicConsolidatedProvider', () => {
   // Placeholder, not a credential: the local server only records it.
   const API_KEY = 'test-key-value';
   const END_TURN_STOP_REASON = 'end_turn';
@@ -737,21 +772,37 @@ describe('createConsolidatedProvider', () => {
 
   it('returns the reply text when the response ends normally', async () => {
     answerWith(END_TURN_STOP_REASON);
-    const provider = await createConsolidatedProvider({ apiKey: API_KEY });
+    const provider = await createAnthropicConsolidatedProvider({ apiKey: API_KEY });
 
     await expect(provider.generate('prompt')).resolves.toMatchObject({ text: REPLY_TEXT });
   });
 
+  it('sends the caller\'s output budget, else the per-criterion one', async () => {
+    defined(server).reset();
+    answerWith(END_TURN_STOP_REASON);
+    const provider = await createAnthropicConsolidatedProvider({ apiKey: API_KEY });
+
+    await provider.generate('prompt');
+    await provider.generate('prompt', { maxTokens: CONSOLIDATED_MAX_TOKENS });
+
+    const budgets = defined(server).requests.map(request => (JSON.parse(request.body) as { max_tokens: number }).max_tokens);
+    expect(budgets).toEqual([JUDGE_MAX_TOKENS, CONSOLIDATED_MAX_TOKENS]);
+  });
+
+  it('tells the judge it retries on its own', async () => {
+    expect((await createAnthropicConsolidatedProvider({ apiKey: API_KEY })).retriesInternally).toBe(true);
+  });
+
   it('rejects a response cut off at max_tokens rather than parsing a partial verdict', async () => {
     answerWith(MAX_TOKENS_STOP_REASON);
-    const provider = await createConsolidatedProvider({ apiKey: API_KEY });
+    const provider = await createAnthropicConsolidatedProvider({ apiKey: API_KEY });
 
     await expect(provider.generate('prompt')).rejects.toThrow(`truncated at ${MAX_TOKENS_STOP_REASON}`);
   });
 
   it('hands the cut-off text over on the error, for the verdicts it completed', async () => {
     answerWith(MAX_TOKENS_STOP_REASON);
-    const provider = await createConsolidatedProvider({ apiKey: API_KEY });
+    const provider = await createAnthropicConsolidatedProvider({ apiKey: API_KEY });
 
     const error: unknown = await provider.generate('prompt').catch((err: unknown) => err);
 

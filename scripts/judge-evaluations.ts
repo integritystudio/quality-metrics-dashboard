@@ -49,7 +49,6 @@ import pLimit from 'p-limit';
 import type { QagVerificationMode } from '../../src/lib/judge/llm-as-judge.js';
 import { LLMJudge, COHERENCE_CRITERIA } from '../../src/lib/judge/llm-judge-config.js';
 import { LLM_EVALUATOR_TYPE } from '../../src/lib/validation/dashboard-schemas.js';
-import { TIME_MS } from '../../src/lib/core/units.js';
 import { getTelemetryDir } from './evaluation-constants.js';
 import {
   JUDGE_EXIT_POST_FAILED, JUDGE_EXIT_DISCOVERY_FAILED, JUDGE_BATCH_FLAG, JUDGE_DEFAULT_DAYS, JUDGE_LIMIT_FLAG,
@@ -72,7 +71,7 @@ import { createJudgeAnthropicClient, judgeRequestSettings, responseText } from '
 import { sleep } from './sleep.js';
 import { incrementIn } from './collections.js';
 import { discoverFromCloud, missingMetaEvals, turnsFromCloud, type MetaEvalCandidate } from './judge-cloud-source.js';
-import { createConsolidatedProvider, createConsolidatedTurnEvaluator, evaluateTurnsConsolidatedBatched, type ConsolidatedCriteriaOptions } from './judge-consolidated.js';
+import { CONSOLIDATED_TIMEOUT_MS, createAnthropicConsolidatedProvider, createConsolidatedTurnEvaluator, evaluateTurnsConsolidatedBatched, type AnthropicConsolidatedProviderOptions, type ConsolidatedCriteriaOptions } from './judge-consolidated.js';
 import { metaEvalBacklog, metaEvaluateRecords, metaEvaluateRecordsBatched, type MetaEvalOriginal } from './judge-meta-eval.js';
 import { readScope, resolveDateScope } from './derive-evaluations.js';
 import { selectTurns, formatTurnSelection, type TurnSelection } from './judge-selection.js';
@@ -87,7 +86,7 @@ import {
   toOTelRecord,
   type EvalRecord,
 } from './eval-record.js';
-import { JUDGE_MAX_TOKENS, QAG_MODE_RECORDS } from './judge-criteria.js';
+import { JUDGE_MAX_TOKENS, JUDGE_TIMEOUT_MS, QAG_MODE_RECORDS } from './judge-criteria.js';
 import { turnJudgedKey } from './judge-dedup.js';
 import { DEFAULT_JUDGE_SPEC, resolveJudgeSpec, type JudgeSpec } from './judge-spec.js';
 import {
@@ -188,10 +187,18 @@ export function anthropicProviderFor(
   };
 }
 
-/** The pipeline's LLMJudge. The one-shot evals build theirs here too, so their config cannot drift from it. */
-export function createLLMJudge(llm: LLMProvider, batch = false): LLMJudge {
+/** The consolidated path's synchronous LLMJudge over Anthropic, with the consolidated call's timeout. */
+export async function createAnthropicConsolidatedJudge(options: AnthropicConsolidatedProviderOptions): Promise<LLMJudge> {
+  return createLLMJudge(await createAnthropicConsolidatedProvider(options), false, CONSOLIDATED_TIMEOUT_MS);
+}
+
+/**
+ * The pipeline's LLMJudge, for either path. The one-shot evals build theirs here too, so their
+ * config cannot drift from it. `syncTimeoutMs` is each synchronous attempt's budget.
+ */
+export function createLLMJudge(llm: LLMProvider, batch = false, syncTimeoutMs: number = JUDGE_TIMEOUT_MS): LLMJudge {
   return new LLMJudge(llm, {
-    timeoutMs: batch ? BATCH_MODE_JUDGE_TIMEOUT_MS : TIME_MS.MINUTE,
+    timeoutMs: batch ? BATCH_MODE_JUDGE_TIMEOUT_MS : syncTimeoutMs,
     maxRetries: batch ? BATCH_MODE_MAX_RETRIES : SYNC_MODE_MAX_RETRIES,
     evaluator: PRODUCER,
     evaluatorType: LLM_EVALUATOR_TYPE,
@@ -562,22 +569,22 @@ async function judgeTurns(
     : undefined;
   const llm = batchProvider ?? await createAnthropicProvider(judgeKey.apiKey, usage, undefined, judgeSpec.model);
   const judge = createLLMJudge(llm, batchProvider !== undefined);
-  // Consolidated (the default): one call per turn, judge-consolidated.ts. Its
-  // synchronous provider gets the judge key and the run's usage totals, so it
-  // bills and reports exactly as the per-criterion path does; under --batch
-  // it rides the same batch provider (JCP3).
+  // Consolidated (the default): one call per turn, judge-consolidated.ts, also
+  // through an LLMJudge. Its synchronous provider gets the judge key and the
+  // run's usage totals, so it bills and reports exactly as the per-criterion
+  // path does; under --batch it rides the same batch provider (JCP3). The
+  // meta-eval asks through it too.
+  const consolidatedJudge = batchProvider
+    ? judge
+    : await createAnthropicConsolidatedJudge({ apiKey: judgeKey.apiKey, model: judgeSpec.model, onUsage: (u) => addUsage(usage, u) });
   let allEvals: EvalRecord[][];
   if (batchProvider) {
     allEvals = consolidated
-      ? await evaluateTurnsConsolidatedBatched(batchProvider, allTurns, existingKeys, judged)
+      ? await evaluateTurnsConsolidatedBatched({ batch: batchProvider, judge: consolidatedJudge }, allTurns, existingKeys, judged)
       : await evaluateTurnsBatched(batchProvider, judge, allTurns, { existingKeys, judge: judgeSpec });
   } else {
     const evaluate = consolidated
-      ? await createConsolidatedTurnEvaluator(existingKeys, {
-        apiKey: judgeKey.apiKey,
-        model: judgeSpec.model,
-        onUsage: (u) => addUsage(usage, u),
-      }, judged)
+      ? createConsolidatedTurnEvaluator(consolidatedJudge, existingKeys, judged)
       : async (turn: Turn): Promise<EvalRecord[]> => evaluateTurn(judge, turn, existingKeys, { judge: judgeSpec });
     allEvals = await processBatch(allTurns, CONCURRENCY, BATCH_DELAY_MS, evaluate);
   }
@@ -588,9 +595,9 @@ async function judgeTurns(
   const originals = [...verdicts, ...metaBacklog.originals];
   const metaTurns = [...allTurns, ...metaBacklog.turns];
   const metaEvals = batchProvider
-    ? await metaEvaluateRecordsBatched(batchProvider, originals, metaTurns, { judge: judgeSpec })
+    ? await metaEvaluateRecordsBatched({ batch: batchProvider, judge: consolidatedJudge }, originals, metaTurns, { judge: judgeSpec })
     : await metaEvaluateRecords(
-      await createConsolidatedProvider({ apiKey: judgeKey.apiKey, model: judgeSpec.model, onUsage: (u) => addUsage(usage, u) }),
+      consolidatedJudge,
       originals,
       metaTurns,
       { judge: judgeSpec, concurrency: CONCURRENCY },

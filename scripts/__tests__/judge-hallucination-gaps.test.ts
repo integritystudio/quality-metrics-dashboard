@@ -1,9 +1,10 @@
-import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
+import { JUDGE_METRIC_NAMES, type LLMProvider } from 'observability-toolkit-judge-provider';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { evaluateTurnConsolidated, type ConsolidatedProvider } from '../judge-consolidated.js';
+import { evaluateTurnConsolidated } from '../judge-consolidated.js';
+import { createLLMJudge } from '../judge-evaluations.js';
 import {
   HALLUCINATION_GAP_EVENT,
   HALLUCINATION_GAP_SEVERITY,
@@ -27,10 +28,10 @@ const toolTurn = (overrides: Partial<Turn> = {}): Turn =>
   makeTurn({ toolResults: ['config.ts: export const PORT = 3001'], identityKeyRef: ACCOUNT_REF, ...overrides });
 
 /** Answers steps calls with text and verdict calls with a verdict for every required criterion not in `omit`. */
-function providerOmitting(omit: readonly string[]): ConsolidatedProvider {
+function providerOmitting(omit: readonly string[]): LLMProvider {
   return {
     generate: (_prompt, options) => {
-      const required = (options?.schema as { required?: string[] } | undefined)?.required;
+      const required = (options?.jsonSchema as { required?: string[] } | undefined)?.required;
       if (!required) return Promise.resolve({ text: STEPS_TEXT });
       const verdicts = required.filter(name => !omit.includes(name)).map(name => [name, { reasoning: 'ok', score: VERDICT_SCORE }]);
       return Promise.resolve({ text: JSON.stringify(Object.fromEntries(verdicts)) });
@@ -40,7 +41,7 @@ function providerOmitting(omit: readonly string[]): ConsolidatedProvider {
 
 async function gapsFor(omit: readonly string[], turn: Turn = toolTurn()): Promise<Turn[]> {
   const gaps: Turn[] = [];
-  await evaluateTurnConsolidated(providerOmitting(omit), turn, new Set(), {
+  await evaluateTurnConsolidated(createLLMJudge(providerOmitting(omit)), turn, new Set(), {
     criteria: { onHallucinationGap: gapTurn => gaps.push(gapTurn) },
   });
   return gaps;

@@ -31,7 +31,7 @@
  *   … --reference-model <id>   # score against another reference (default REFERENCE_MODEL)
  */
 
-import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
+import { JUDGE_METRIC_NAMES, type GenerateOptions, type GenerateResult } from 'observability-toolkit-judge-provider';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,16 +46,15 @@ import { extractTurns } from './transcript-turns.js';
 import { transcriptsForSessions } from './judge-cloud-source.js';
 
 export { turnKey };
-import { processBatch } from './judge-evaluations.js';
+import { createLLMJudge, processBatch } from './judge-evaluations.js';
 import {
   scoreCriterion,
   selectCriteria,
   toFivePointScale,
-  type ConsolidatedGenerateOptions,
-  type ConsolidatedProvider,
-  type ConsolidatedResponse,
   type EvaluationStepsCache,
 } from './judge-consolidated.js';
+import type { LLMJudge } from '../../src/lib/judge/llm-judge-config.js';
+import { DURATION_MS } from '../../src/lib/core/units.js';
 import {
   computeAgreement,
   listResultsFiles as listAgreementFiles,
@@ -108,6 +107,8 @@ export const REFERENCE_MODEL = 'claude-opus-5';
 export const REFERENCE_EFFORT = 'high';
 /** Thinking counts against max_tokens; non-streaming stays under the SDK timeout at this size. */
 const REFERENCE_MAX_TOKENS = 16_000;
+/** The Anthropic SDK's own default request timeout, so the judge never cuts a reference call the client would still wait for. */
+const REFERENCE_TIMEOUT_MS = DURATION_MS.TEN_MINUTES;
 export const REFERENCE_CONCURRENCY = 4;
 /**
  * Spend approved for this run on 2026-09-22 was $10. The measured cap is
@@ -344,29 +345,30 @@ export function closerConfiguration(
 // ---------------------------------------------------------------------------
 
 /**
- * REFERENCE_MODEL behind the ConsolidatedProvider interface. Sampling
- * parameters are rejected on this model, so options.temperature is dropped;
- * thinking is adaptive and effort is pinned so the reference is reproducible
- * in configuration, if not in output.
+ * REFERENCE_MODEL as an LLMJudge. Sampling parameters are rejected on this
+ * model, so options.temperature is dropped; every call gets REFERENCE_MAX_TOKENS
+ * whatever `maxTokens` asks; thinking is adaptive and effort is pinned so the
+ * reference is reproducible in configuration, if not in output.
  */
-export async function createReferenceProvider(
+export async function createReferenceJudge(
   apiKey: string,
   onUsage: (usage: JudgeTokenUsage) => void,
   model: string = REFERENCE_MODEL,
-): Promise<ConsolidatedProvider> {
+): Promise<LLMJudge> {
   const client = await createJudgeAnthropicClient({ apiKey });
-  return {
-    async generate(prompt: string, options: ConsolidatedGenerateOptions = {}): Promise<ConsolidatedResponse> {
+  return createLLMJudge({
+    retriesInternally: true,
+    async generate(prompt: string, { jsonSchema, signal }: GenerateOptions = {}): Promise<GenerateResult> {
       const response = await client.messages.create({
         model,
         max_tokens: REFERENCE_MAX_TOKENS,
         thinking: { type: 'adaptive' },
         output_config: {
           effort: REFERENCE_EFFORT,
-          ...(options.schema && { format: jsonSchemaFormat(options.schema) }),
+          ...(jsonSchema && { format: jsonSchemaFormat(jsonSchema) }),
         },
         messages: [{ role: 'user', content: prompt }],
-      });
+      }, { ...(signal && { signal }) });
       const usage = toJudgeTokenUsage(response.usage);
       onUsage(usage);
       if (response.stop_reason === REFUSAL_STOP_REASON) {
@@ -378,12 +380,12 @@ export async function createReferenceProvider(
       const text = responseText(response.content);
       return { text, usage };
     },
-  };
+  }, false, REFERENCE_TIMEOUT_MS);
 }
 
 /** The reference judge itself: built once, reused for every turn. */
 type ReferenceJudge = {
-  provider: ConsolidatedProvider;
+  judge: LLMJudge;
   stepsCache: EvaluationStepsCache;
   canSpend: () => boolean;
 };
@@ -394,7 +396,7 @@ type ReferenceJudge = {
  * absent and its error lands in `errors`.
  */
 async function scoreTurnWithReference(
-  { provider, stepsCache, canSpend }: ReferenceJudge,
+  { judge, stepsCache, canSpend }: ReferenceJudge,
   turn: Turn,
   errors: string[],
 ): Promise<Record<string, number>> {
@@ -408,7 +410,7 @@ async function scoreTurnWithReference(
     }
     try {
       // eslint-disable-next-line no-await-in-loop -- canSpend() above gates each call on what the calls before it booked
-      const normalized = await scoreCriterion(provider, turn, config, stepsCache);
+      const normalized = await scoreCriterion(judge, turn, config, stepsCache);
       scores[config.name] = normalized;
       if (config.name === JUDGE_METRIC_NAMES.FAITHFULNESS) scores[JUDGE_METRIC_NAMES.HALLUCINATION] = 1 - normalized;
     } catch (err) {
@@ -515,10 +517,10 @@ async function main(): Promise<void> {
   if (!startedAt) return;
 
   const totals: CallUsageTotals = createCallUsageTotals();
-  const provider = await createReferenceProvider(credential.apiKey, usage => addCallUsage(totals, usage), referenceModel);
+  const judge = await createReferenceJudge(credential.apiKey, usage => addCallUsage(totals, usage), referenceModel);
   const canSpend = (): boolean => tokenUsageCostUsd(totals, pricing) < MAX_MEASURED_SPEND_USD;
   const stepsCache: EvaluationStepsCache = new Map();
-  const referenceJudge: ReferenceJudge = { provider, stepsCache, canSpend };
+  const referenceJudge: ReferenceJudge = { judge, stepsCache, canSpend };
   const turnErrors: TurnErrors[] = [];
 
   const progress = turnProgress('[quality]', matched.length);

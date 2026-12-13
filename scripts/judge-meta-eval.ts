@@ -21,13 +21,14 @@ import {
 } from 'observability-toolkit-judge-provider';
 import { PROMPT_SANITIZER } from '../../src/lib/judge/llm-judge-security.js';
 import { SESSION_ID_PREVIEW_LEN, type EvalRecord } from './eval-record.js';
-import { settleBatchedTurns, type BatchLLMProvider } from './judge-batch-provider.js';
+import { settleBatchedTurns } from './judge-batch-provider.js';
 import {
-  adaptBatchProvider,
   cachedEvaluationSteps,
-  type ConsolidatedProvider,
+  structuredReply,
+  type BatchedJudge,
   type EvaluationStepsCache,
 } from './judge-consolidated.js';
+import type { LLMJudge } from '../../src/lib/judge/llm-judge-config.js';
 import { metaEvalCandidateKey, metaEvalCandidateTurn, type MetaEvalCandidate } from './judge-cloud-source.js';
 import { META_EVAL_ENABLED } from './judge-criteria.js';
 import { metaEvaluationKeyName, sessionTurnKey, turnJudgedKey, turnKeyOf } from './judge-dedup.js';
@@ -114,10 +115,10 @@ export type MetaEvalRoundOptions = {
  * never thrown; a record whose turn is not in `turns` is passed over.
  */
 export async function metaEvaluateRecords(
-  provider: ConsolidatedProvider,
+  judge: LLMJudge,
   records: readonly MetaEvalOriginal[],
   turns: readonly Turn[],
-  { judge, concurrency = Infinity, rate, stepsCache = new Map() }: MetaEvalRoundOptions,
+  { judge: spec, concurrency = Infinity, rate, stepsCache = new Map() }: MetaEvalRoundOptions,
 ): Promise<EvalRecord[]> {
   const sample = metaEvalSample(records, rate);
   if (sample.length === 0) return [];
@@ -127,9 +128,9 @@ export async function metaEvaluateRecords(
     const turn = byKey.get(turnKey(original));
     if (turn === undefined) return undefined;
     try {
-      const steps = await cachedEvaluationSteps(provider, EXPLANATION_QUALITY_CRITERIA, stepsCache);
-      const { text } = await provider.generate(buildMetaEvalPrompt(original, turn.userText, steps), { schema: G_EVAL_SCORE_SCHEMA });
-      const meta = metaEvalRecord(turn, original, text, judge);
+      const steps = await cachedEvaluationSteps(judge, EXPLANATION_QUALITY_CRITERIA, stepsCache);
+      const { text } = await judge.generate(buildMetaEvalPrompt(original, turn.userText, steps), structuredReply(G_EVAL_SCORE_SCHEMA));
+      const meta = metaEvalRecord(turn, original, text, spec);
       if (meta === undefined) throw new Error(`Could not parse verdict for ${META_EVAL_NAME}: the reply states no score`);
       return meta;
     } catch (err) {
@@ -142,11 +143,11 @@ export async function metaEvaluateRecords(
 
 /** The --batch meta-evaluation round: every call issued at once, then one flush drains them. Only a provider `failure` throws. */
 export async function metaEvaluateRecordsBatched(
-  batch: BatchLLMProvider,
+  { batch, judge }: BatchedJudge,
   records: readonly MetaEvalOriginal[],
   turns: readonly Turn[],
   options: Omit<MetaEvalRoundOptions, 'concurrency'>,
 ): Promise<EvalRecord[]> {
-  const [scored = []] = await settleBatchedTurns(batch, [metaEvaluateRecords(adaptBatchProvider(batch), records, turns, options)]);
+  const [scored = []] = await settleBatchedTurns(batch, [metaEvaluateRecords(judge, records, turns, options)]);
   return scored;
 }

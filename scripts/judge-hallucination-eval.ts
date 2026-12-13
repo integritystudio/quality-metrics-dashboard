@@ -34,24 +34,22 @@ import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { sum } from 'd3-array';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { HALLUCINATION_CRITERIA } from '../../src/lib/judge/llm-judge-config.js';
+import { HALLUCINATION_CRITERIA, type LLMJudge } from '../../src/lib/judge/llm-judge-config.js';
 import type { RequestPricing } from '../../src/lib/core/constants-models.js';
-import { createLLMJudge, evaluateTurn, processBatch } from './judge-evaluations.js';
+import { createAnthropicConsolidatedJudge, createLLMJudge, evaluateTurn, processBatch } from './judge-evaluations.js';
 import type { Turn } from './judge-turns.js';
 import { resetFailureTracking } from './judge-failures.js';
 import { resolveJudgeSpec, type JudgeSpec } from './judge-spec.js';
 import {
-  createConsolidatedProvider,
   evaluateTurnConsolidated,
   scoreCriterion,
-  type ConsolidatedProvider,
   type EvaluationStepsCache,
 } from './judge-consolidated.js';
 import { estimateSpend } from './judge-agreement.js';
 import {
   closestConfiguration as closestAmong,
   compareToReference,
-  createReferenceProvider,
+  createReferenceJudge,
   estimateCallInputTokens,
   turnKey,
   FROZEN_TURNS_PATH,
@@ -214,11 +212,11 @@ export function closestConfiguration(
 
 /** One REFERENCE_MODEL call on HALLUCINATION_CRITERIA, stored higher-is-worse like the pipeline's records. */
 async function scoreReferenceHallucination(
-  provider: ConsolidatedProvider,
+  reference: LLMJudge,
   turn: Turn,
   stepsCache: EvaluationStepsCache,
 ): Promise<number> {
-  return 1 - await scoreCriterion(provider, turn, HALLUCINATION_CRITERIA, stepsCache);
+  return 1 - await scoreCriterion(reference, turn, HALLUCINATION_CRITERIA, stepsCache);
 }
 
 // ---------------------------------------------------------------------------
@@ -283,9 +281,9 @@ async function main(): Promise<void> {
   };
   const model = judgeSpec.model;
   const judge = createLLMJudge(await createPerCriterionProvider(credential.apiKey, usage => addCallUsage(totals.perCriterion, usage), model));
-  const consolidated = await createConsolidatedProvider({ apiKey: credential.apiKey, model, onUsage: u => addCallUsage(totals.consolidated, u) });
-  const direct = await createConsolidatedProvider({ apiKey: credential.apiKey, model, onUsage: u => addCallUsage(totals.consolidatedDirect, u) });
-  const reference = await createReferenceProvider(credential.apiKey, u => addCallUsage(totals.reference, u));
+  const consolidated = await createAnthropicConsolidatedJudge({ apiKey: credential.apiKey, model, onUsage: u => addCallUsage(totals.consolidated, u) });
+  const direct = await createAnthropicConsolidatedJudge({ apiKey: credential.apiKey, model, onUsage: u => addCallUsage(totals.consolidatedDirect, u) });
+  const reference = await createReferenceJudge(credential.apiKey, u => addCallUsage(totals.reference, u));
   const caches: Record<'consolidated' | 'consolidatedDirect' | 'reference', EvaluationStepsCache> = {
     consolidated: new Map(),
     consolidatedDirect: new Map(),

@@ -32,11 +32,10 @@ import { extractTurns, type TranscriptInfo } from './transcript-turns.js';
 import { discoverCloudSessions, type CloudSessions } from './judge-cloud-source.js';
 import { readScope } from './derive-evaluations.js';
 import { JUDGE_DEFAULT_DAYS, JUDGE_MODEL_FLAG } from './pipeline-stages.js';
-import { createLLMJudge, evaluateTurn, processBatch } from './judge-evaluations.js';
+import { createAnthropicConsolidatedJudge, createLLMJudge, evaluateTurn, processBatch } from './judge-evaluations.js';
 import { resetFailureTracking } from './judge-failures.js';
 import { resolveJudgeSpec, type JudgeSpec } from './judge-spec.js';
 import {
-  createConsolidatedProvider,
   evaluateTurnConsolidated,
   selectCriteria,
   toFivePointScale,
@@ -398,7 +397,7 @@ async function main(): Promise<void> {
   const consolidatedTotals = createCallUsageTotals();
   const llm = await createPerCriterionProvider(credential.apiKey, usage => addCallUsage(perCriterionTotals, usage), judgeSpec.model);
   const judge = createLLMJudge(llm);
-  const provider = await createConsolidatedProvider({
+  const consolidatedJudge = await createAnthropicConsolidatedJudge({
     apiKey: credential.apiKey,
     model: judgeSpec.model,
     onUsage: usage => addCallUsage(consolidatedTotals, usage),
@@ -418,7 +417,7 @@ async function main(): Promise<void> {
     };
     try {
       outcome.perCriterion = scoresByName(await evaluateTurn(judge, turn, new Set(), { judge: judgeSpec }));
-      outcome.consolidated = scoresByName(await evaluateTurnConsolidated(provider, turn, new Set(), { stepsCache, criteria: { judge: judgeSpec } }));
+      outcome.consolidated = scoresByName(await evaluateTurnConsolidated(consolidatedJudge, turn, new Set(), { stepsCache, criteria: { judge: judgeSpec } }));
     } catch (err) {
       outcome.error = describeUnknown(err);
     }

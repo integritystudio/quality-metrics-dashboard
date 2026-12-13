@@ -21,16 +21,20 @@
  *
  * The criteria, the prompt, the reply schema and its parser are
  * `observability-toolkit-judge-provider`'s; this module chooses what a turn is
- * asked and turns verdicts into records.
+ * asked and turns verdicts into records. Every call goes through an `LLMJudge`,
+ * so its timeout and retries are the per-criterion path's, over whichever
+ * `LLMProvider` the caller hands it: Anthropic's (`createAnthropicConsolidatedProvider`),
+ * the Message Batches provider, or the Workflow's batch replies.
  *
  * The default path (docs/judge-quality-2026-09-22.json);
  * `--per-criterion` opts back out and `--batch` routes it through the Message
- * Batches provider (`adaptBatchProvider`). judge-agreement.ts measures agreement
+ * Batches provider. judge-agreement.ts measures agreement
  * with the per-criterion path, judge-quality-eval.ts distance from a reference.
  */
 
-import { buildConsolidatedSchema, buildMultiCriterionPrompt, buildStepsPrompt, EVERY_TURN_CRITERIA, JUDGE_METRIC_NAMES, parseConsolidatedResponse, requireEvaluationSteps, TOOL_CORRECTNESS_CRITERIA, TOOL_SUB_CRITERIA, TOOL_TURN_CRITERIA, toNormalizedScore, toStoredScore, VERDICT_PARSE_FAILURE, VerdictParseError, type JudgeCriterion, type ParsedConsolidatedResponse, type PreparedCriterion, type ResponseJsonSchema } from 'observability-toolkit-judge-provider';
+import { buildConsolidatedSchema, buildMultiCriterionPrompt, buildStepsPrompt, EVERY_TURN_CRITERIA, JUDGE_METRIC_NAMES, parseConsolidatedResponse, requireEvaluationSteps, TOOL_CORRECTNESS_CRITERIA, TOOL_SUB_CRITERIA, TOOL_TURN_CRITERIA, toNormalizedScore, toStoredScore, VERDICT_PARSE_FAILURE, VerdictParseError, type GenerateOptions, type GenerateResult, type JudgeCriterion, type LLMProvider, type ParsedConsolidatedResponse, type PreparedCriterion, type ResponseJsonSchema } from 'observability-toolkit-judge-provider';
 import { settleBatchedTurns, type BatchLLMProvider } from './judge-batch-provider.js';
+import type { LLMJudge } from '../../src/lib/judge/llm-judge-config.js';
 import { sanitizeForPrompt, sanitizeContextArray } from '../../src/lib/judge/llm-as-judge.js';
 import { PROMPT_SANITIZER } from '../../src/lib/judge/llm-judge-security.js';
 import { type Turn, fitContextForJudge, fitToolPartsForJudge, judgeRecord } from './judge-turns.js';
@@ -41,7 +45,7 @@ import {
   SESSION_ID_PREVIEW_LEN,
   SCORE_PREVIEW_DECIMALS,
 } from './eval-record.js';
-import { JUDGE_MAX_TOKENS } from './judge-criteria.js';
+import { JUDGE_MAX_TOKENS, JUDGE_TIMEOUT_MS } from './judge-criteria.js';
 import { DEFAULT_JUDGE_SPEC, type JudgeSpec } from './judge-spec.js';
 import { turnJudgedKey } from './judge-dedup.js';
 import { trackFailure } from './judge-failures.js';
@@ -56,6 +60,8 @@ import { toJudgeTokenUsage, type JudgeTokenUsage } from './judge-usage.js';
 
 /** Output budget for one consolidated verdict: up to seven criteria, each with reasoning. */
 export const CONSOLIDATED_MAX_TOKENS = 8192;
+/** A synchronous consolidated call's budget, each attempt: the per-criterion one, scaled by the larger output budget. */
+export const CONSOLIDATED_TIMEOUT_MS = JUDGE_TIMEOUT_MS * (CONSOLIDATED_MAX_TOKENS / JUDGE_MAX_TOKENS);
 /**
  * Producer written on every record this module builds.
  *
@@ -85,19 +91,9 @@ export type { CriterionVerdict, ParsedConsolidatedResponse, PreparedCriterion } 
 // Types
 // ---------------------------------------------------------------------------
 
-export type ConsolidatedGenerateOptions = {
-  /** When set, the call is made with `output_config.format` = this JSON schema. */
-  schema?: ResponseJsonSchema;
-}
-
-export type ConsolidatedResponse = {
-  text: string;
-  usage?: JudgeTokenUsage;
-}
-
-/** Text provider that can also constrain output to a JSON schema. */
-export type ConsolidatedProvider = {
-  generate: (prompt: string, options?: ConsolidatedGenerateOptions) => Promise<ConsolidatedResponse>;
+/** The options of a call whose reply is one JSON document matching `schema`, with a verdict's output budget. */
+export function structuredReply(schema: ResponseJsonSchema): GenerateOptions {
+  return { jsonSchema: schema, maxTokens: CONSOLIDATED_MAX_TOKENS };
 }
 
 /** Evaluation steps per criterion name, shared across a run. Promises dedupe concurrent misses. */
@@ -205,19 +201,19 @@ export function buildConsolidatedPrompt(
 // Evaluation steps
 // ---------------------------------------------------------------------------
 
-async function generateEvaluationSteps(provider: ConsolidatedProvider, config: JudgeCriterion): Promise<string> {
-  const response = await provider.generate(buildStepsPrompt(sanitizeForPrompt(config.criteria)));
+async function generateEvaluationSteps(judge: LLMJudge, config: JudgeCriterion): Promise<string> {
+  const response = await judge.generate(buildStepsPrompt(sanitizeForPrompt(config.criteria)));
   return requireEvaluationSteps(response.text);
 }
 
 export async function cachedEvaluationSteps(
-  provider: ConsolidatedProvider,
+  judge: LLMJudge,
   config: JudgeCriterion,
   cache: EvaluationStepsCache,
 ): Promise<string> {
   const cached = cache.get(config.name);
   if (cached) return cached;
-  const pending = generateEvaluationSteps(provider, config).catch((err: unknown) => {
+  const pending = generateEvaluationSteps(judge, config).catch((err: unknown) => {
     // A failed generation is not cached — the next turn retries it.
     cache.delete(config.name);
     throw err;
@@ -258,13 +254,13 @@ export type ConsolidatedTurnOptions = {
  * alone, as it would on the per-criterion path, and `onStepsFailure` is told.
  */
 async function prepareCriteria(
-  provider: ConsolidatedProvider,
+  judge: LLMJudge,
   configs: readonly JudgeCriterion[],
   stepsCache: EvaluationStepsCache,
   onStepsFailure: (config: JudgeCriterion, reason: unknown) => void,
 ): Promise<PreparedCriterion[]> {
   const stepOutcomes = await Promise.all(
-    configs.map(async config => cachedEvaluationSteps(provider, config, stepsCache).then(
+    configs.map(async config => cachedEvaluationSteps(judge, config, stepsCache).then(
       steps => ({ config, steps }),
       (reason: unknown) => ({ config, reason }),
     )),
@@ -323,10 +319,10 @@ function recordsFromVerdicts(
 }
 
 /** One verdict call. A reply cut off at max_tokens keeps the verdicts it completed; with none, its TruncatedReplyError stands. */
-async function askOnce(provider: ConsolidatedProvider, prompt: string, names: readonly string[]): Promise<ParsedConsolidatedResponse> {
+async function askOnce(judge: LLMJudge, prompt: string, names: readonly string[]): Promise<ParsedConsolidatedResponse> {
   let text: string;
   try {
-    ({ text } = await provider.generate(prompt, { schema: buildConsolidatedSchema(names) }));
+    ({ text } = await judge.generate(prompt, structuredReply(buildConsolidatedSchema(names))));
   } catch (err) {
     if (!(err instanceof TruncatedReplyError)) throw err;
     try {
@@ -340,26 +336,26 @@ async function askOnce(provider: ConsolidatedProvider, prompt: string, names: re
 
 /**
  * One verdict call, asked once more when the reply yields no verdict at all
- * (VerdictParseError). Not retried: a provider error, a reply cut off at
- * max_tokens (the same budget would cut it again), or a document that parsed
- * with some criteria invalid, which keeps its verdicts and tracks the rest.
- * On the batch path the retry is one more batch round.
+ * (VerdictParseError). Not asked again here: a reply cut off at max_tokens (the
+ * same budget would cut it again) or a document that parsed with some criteria
+ * invalid, which keeps its verdicts and tracks the rest. A provider error is
+ * the judge's to retry. On the batch path the re-ask is one more batch round.
  */
 async function askForVerdicts(
-  provider: ConsolidatedProvider,
+  judge: LLMJudge,
   prompt: string,
   names: readonly string[],
 ): Promise<ParsedConsolidatedResponse> {
   try {
-    return await askOnce(provider, prompt, names);
+    return await askOnce(judge, prompt, names);
   } catch (err) {
     if (!(err instanceof VerdictParseError)) throw err;
-    return askOnce(provider, prompt, names);
+    return askOnce(judge, prompt, names);
   }
 }
 
 export async function evaluateTurnConsolidated(
-  provider: ConsolidatedProvider,
+  judge: LLMJudge,
   turn: Turn,
   existingKeys: Set<string>,
   { stepsCache = new Map(), criteria: options = {} }: ConsolidatedTurnOptions = {},
@@ -369,7 +365,7 @@ export async function evaluateTurnConsolidated(
 
   const sessionPreview = turn.sessionId.slice(0, SESSION_ID_PREVIEW_LEN);
   const toolContext = fitContextForJudge(turn.toolResults);
-  const prepared = await prepareCriteria(provider, selection.criteria, stepsCache, (config, reason) => {
+  const prepared = await prepareCriteria(judge, selection.criteria, stepsCache, (config, reason) => {
     trackFailure(config.name, reason, sessionPreview);
   });
   if (prepared.length === 0) return [];
@@ -379,7 +375,7 @@ export async function evaluateTurnConsolidated(
 
   let parsed: ParsedConsolidatedResponse;
   try {
-    parsed = await askForVerdicts(provider, buildConsolidatedPrompt(turn, toolContext, prepared), names);
+    parsed = await askForVerdicts(judge, buildConsolidatedPrompt(turn, toolContext, prepared), names);
   } catch (err) {
     for (const name of wanted) trackFailure(name, err, sessionPreview);
     return [];
@@ -399,14 +395,14 @@ function leavesHallucinationBlank(wanted: readonly string[], records: readonly E
 
 /** One criterion's normalized (0–1) score; throws the parse failure when the verdict is missing. */
 export async function scoreCriterion(
-  provider: ConsolidatedProvider,
+  judge: LLMJudge,
   turn: Turn,
   config: JudgeCriterion,
   stepsCache: EvaluationStepsCache,
 ): Promise<number> {
-  const steps = await cachedEvaluationSteps(provider, config, stepsCache);
+  const steps = await cachedEvaluationSteps(judge, config, stepsCache);
   const prompt = buildConsolidatedPrompt(turn, fitContextForJudge(turn.toolResults), [{ config, steps }]);
-  const response = await provider.generate(prompt, { schema: buildConsolidatedSchema([config.name]) });
+  const response = await judge.generate(prompt, structuredReply(buildConsolidatedSchema([config.name])));
   const parsed = parseConsolidatedResponse(response.text, [config.name]);
   const verdict = parsed.verdicts.get(config.name);
   if (!verdict) throw parsed.failures.get(config.name) ?? new Error(`no verdict for ${config.name}`);
@@ -417,7 +413,7 @@ export async function scoreCriterion(
 // Anthropic provider
 // ---------------------------------------------------------------------------
 
-export type ConsolidatedProviderOptions = {
+export type AnthropicConsolidatedProviderOptions = {
   /** Explicit key; when absent the SDK resolves ANTHROPIC_API_KEY itself. */
   apiKey?: string;
   /** Called with every response's usage — how judge-agreement.ts totals tokens. */
@@ -428,18 +424,23 @@ export type ConsolidatedProviderOptions = {
   model?: string;
 }
 
-export async function createConsolidatedProvider(options: ConsolidatedProviderOptions = {}): Promise<ConsolidatedProvider> {
+/**
+ * One `LLMProvider` the consolidated judge can run over: Anthropic's Messages API. A reply cut
+ * off at max_tokens throws TruncatedReplyError with the text it had. The SDK client retries on
+ * its own, so the provider says so and `LLMJudge` retries only its own timeout.
+ */
+export async function createAnthropicConsolidatedProvider(options: AnthropicConsolidatedProviderOptions = {}): Promise<LLMProvider> {
   const client = await createJudgeAnthropicClient(options.apiKey ? { apiKey: options.apiKey } : {});
 
   return {
-    async generate(prompt: string, generateOptions: ConsolidatedGenerateOptions = {}): Promise<ConsolidatedResponse> {
-      const { schema } = generateOptions;
+    retriesInternally: true,
+    async generate(prompt: string, { jsonSchema, maxTokens, signal }: GenerateOptions = {}): Promise<GenerateResult> {
       const response = await client.messages.create({
         model: options.model ?? DEFAULT_JUDGE_SPEC.model,
-        max_tokens: schema ? CONSOLIDATED_MAX_TOKENS : JUDGE_MAX_TOKENS,
+        max_tokens: maxTokens ?? JUDGE_MAX_TOKENS,
         messages: [{ role: 'user', content: prompt }],
-        ...judgeRequestSettings(schema, options.reasoning),
-      });
+        ...judgeRequestSettings(jsonSchema, options.reasoning),
+      }, { ...(signal && { signal }) });
 
       const usage = toJudgeTokenUsage(response.usage);
       options.onUsage?.(usage);
@@ -447,59 +448,45 @@ export async function createConsolidatedProvider(options: ConsolidatedProviderOp
       if (response.stop_reason === MAX_TOKENS_STOP_REASON) {
         throw new TruncatedReplyError(`${VERDICT_PARSE_FAILURE}: response truncated at ${MAX_TOKENS_STOP_REASON}`, responseText(response.content));
       }
-      const text = responseText(response.content);
-      return { text, usage };
+      return { text: responseText(response.content), usage };
     },
   };
 }
 
 /** What judge-evaluations.ts hands to processBatch in place of evaluateTurn on the synchronous path. */
-export async function createConsolidatedTurnEvaluator(
+export function createConsolidatedTurnEvaluator(
+  judge: LLMJudge,
   existingKeys: Set<string>,
-  options: ConsolidatedProviderOptions = {},
   criteria: ConsolidatedCriteriaOptions = {},
-): Promise<(turn: Turn) => Promise<EvalRecord[]>> {
-  const provider = await createConsolidatedProvider(options);
+): (turn: Turn) => Promise<EvalRecord[]> {
   const stepsCache: EvaluationStepsCache = new Map();
-  return async (turn: Turn) => evaluateTurnConsolidated(provider, turn, existingKeys, { stepsCache, criteria });
+  return async (turn: Turn) => evaluateTurnConsolidated(judge, turn, existingKeys, { stepsCache, criteria });
 }
 
 // ---------------------------------------------------------------------------
 // Batch path
 // ---------------------------------------------------------------------------
 
-/**
- * The Message Batches provider behind the consolidated interface. A schema
- * call gets CONSOLIDATED_MAX_TOKENS, as on the synchronous provider. Usage is
- * reported by the batch provider's own `onUsage`, so none is returned here.
- * The batch result carries no stop reason, so a verdict truncated at
- * max_tokens surfaces as the parse failure it produces rather than by name.
- */
-export function adaptBatchProvider(batch: BatchLLMProvider): ConsolidatedProvider {
-  return {
-    async generate(prompt: string, options: ConsolidatedGenerateOptions = {}): Promise<ConsolidatedResponse> {
-      const { schema } = options;
-      const { text } = await batch.generate(prompt, {
-        ...(schema && { jsonSchema: schema, maxTokens: CONSOLIDATED_MAX_TOKENS }),
-      });
-      return { text };
-    },
-  };
-}
+/** A judge over a batch provider, and that provider, whose flush settles what the judge queued. */
+export type BatchedJudge = {
+  batch: BatchLLMProvider;
+  judge: LLMJudge;
+};
 
 /**
- * The --batch path. Every turn is issued at once; the first round carries the
- * evaluation-steps calls (one per criterion, shared through the cache), the
- * second the verdicts, both drained by one flush(). Only a provider `failure`
- * throws, as in evaluateTurnsBatched.
+ * The --batch path. Every turn is issued at once; the
+ * first round carries the evaluation-steps calls (one per criterion, shared
+ * through the cache), the second the verdicts, both drained by one flush(). The
+ * batch result carries no stop reason, so a verdict truncated at max_tokens
+ * surfaces as the parse failure it produces rather than by name. Only a
+ * provider `failure` throws, as in evaluateTurnsBatched.
  */
 export async function evaluateTurnsConsolidatedBatched(
-  batch: BatchLLMProvider,
+  { batch, judge }: BatchedJudge,
   turns: readonly Turn[],
   existingKeys: Set<string>,
   criteria: ConsolidatedCriteriaOptions = {},
 ): Promise<EvalRecord[][]> {
-  const provider = adaptBatchProvider(batch);
   const stepsCache: EvaluationStepsCache = new Map();
-  return settleBatchedTurns(batch, turns.map(async turn => evaluateTurnConsolidated(provider, turn, existingKeys, { stepsCache, criteria })));
+  return settleBatchedTurns(batch, turns.map(async turn => evaluateTurnConsolidated(judge, turn, existingKeys, { stepsCache, criteria })));
 }

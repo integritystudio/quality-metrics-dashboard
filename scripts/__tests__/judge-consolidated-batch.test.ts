@@ -2,12 +2,13 @@ import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Readable } from 'node:stream';
 import type Anthropic from '@anthropic-ai/sdk';
-import { createBatchProvider, type BatchClient } from '../judge-batch-provider.js';
+import { createBatchProvider, type BatchClient, type BatchLLMProvider } from '../judge-batch-provider.js';
+import type { EvalRecord } from '../eval-record.js';
 import {
-  adaptBatchProvider,
   evaluateTurnsConsolidatedBatched,
   CONSOLIDATED_MAX_TOKENS,
 } from '../judge-consolidated.js';
+import { createLLMJudge } from '../judge-evaluations.js';
 import { estimateJudgeRun, BATCH_PRICE_RATIO } from '../judge-usage.js';
 import { resetFailureTracking } from '../judge-failures.js';
 import { judgedByKey, TIMESTAMP_TURN_KEY_LEN } from '../judge-dedup.js';
@@ -88,36 +89,31 @@ beforeEach(() => {
   resetFailureTracking();
 });
 
-describe('adaptBatchProvider', () => {
-  it('gives a schema call the consolidated budget and the schema as output_config', async () => {
-    const { client, submitted } = fakeClient();
-    const provider = adaptBatchProvider(await createBatchProvider({ ...BASE, client }));
-    const schema = { type: 'object', properties: {}, required: [] };
-    await provider.generate('verdict please', { schema });
-    const [request] = submitted.flat();
-    assertDefined(request);
-    expect(request.params.max_tokens).toBe(CONSOLIDATED_MAX_TOKENS);
-    expect(request.params.output_config).toEqual({ effort: JUDGE_EFFORT, format: { type: 'json_schema', schema } });
-  });
-
-  it('leaves a schema-less call on the provider budget with no output format', async () => {
-    const { client, submitted } = fakeClient();
-    const provider = adaptBatchProvider(await createBatchProvider({ ...BASE, client }));
-    await provider.generate(STEPS_PROMPT_MARKER);
-    const [request] = submitted.flat();
-    assertDefined(request);
-    expect(request.params.max_tokens).toBe(PROVIDER_MAX_TOKENS);
-    expect(request.params.output_config).toEqual({ effort: JUDGE_EFFORT });
-  });
-});
+/** The pipeline's batch judge over `batch`, and the turns judged through it. */
+async function judgeBatched(batch: BatchLLMProvider, turns: readonly Turn[], existing = new Set<string>()): Promise<EvalRecord[][]> {
+  return evaluateTurnsConsolidatedBatched({ batch, judge: createLLMJudge(batch, true) }, turns, existing);
+}
 
 describe('evaluateTurnsConsolidatedBatched', () => {
+  it('gives the verdict call the consolidated budget and schema, and a steps call the provider budget', async () => {
+    const { client, submitted } = fakeClient();
+    await judgeBatched(await createBatchProvider({ ...BASE, client }), [makeTurn()]);
+    const [stepsRequest] = defined(submitted[0]);
+    const [verdictRequest] = defined(submitted[1]);
+    assertDefined(stepsRequest);
+    assertDefined(verdictRequest);
+    expect(stepsRequest.params.max_tokens).toBe(PROVIDER_MAX_TOKENS);
+    expect(stepsRequest.params.output_config).toEqual({ effort: JUDGE_EFFORT });
+    expect(verdictRequest.params.max_tokens).toBe(CONSOLIDATED_MAX_TOKENS);
+    expect(verdictRequest.params.output_config).toMatchObject({ effort: JUDGE_EFFORT, format: { type: 'json_schema' } });
+  });
+
   it('ships the steps in one round and every turn\'s verdict in the next', async () => {
     const { client, submitted } = fakeClient();
     const batch = await createBatchProvider({ ...BASE, client });
     const turns = [makeTurn(), makeTurn({ sessionId: 'def67890-session' })];
 
-    const records = await evaluateTurnsConsolidatedBatched(batch, turns, new Set());
+    const records = await judgeBatched(batch, turns);
 
     expect(submitted).toHaveLength(2);
     // Two criteria without tool results; steps are shared across turns through the cache.
@@ -135,7 +131,7 @@ describe('evaluateTurnsConsolidatedBatched', () => {
     const { client } = fakeClient();
     const batch = await createBatchProvider({ ...BASE, client });
 
-    const [records] = await evaluateTurnsConsolidatedBatched(batch, [makeTurn({ toolResults: ['config.yaml: port 8080'] })], new Set());
+    const [records] = await judgeBatched(batch, [makeTurn({ toolResults: ['config.yaml: port 8080'] })]);
 
     const byName = Object.fromEntries(defined(records).map(r => [r.evaluationName, r.scoreValue]));
     expect(byName[JUDGE_METRIC_NAMES.FAITHFULNESS]).toBe(VERDICT_FAITHFULNESS);
@@ -148,7 +144,7 @@ describe('evaluateTurnsConsolidatedBatched', () => {
     const turn = makeTurn();
     const existing = new Set([judgedByKey(turn.sessionId, JUDGE_METRIC_NAMES.RELEVANCE, turn.timestamp.slice(0, TIMESTAMP_TURN_KEY_LEN), HAIKU_MODEL)]);
 
-    const [records] = await evaluateTurnsConsolidatedBatched(batch, [turn], existing);
+    const [records] = await judgeBatched(batch, [turn], existing);
 
     expect(defined(records).map(r => r.evaluationName)).toEqual([JUDGE_METRIC_NAMES.COHERENCE]);
     expect(schemaKeys(defined(defined(submitted[1])[0]))).toEqual([JUDGE_METRIC_NAMES.COHERENCE]);

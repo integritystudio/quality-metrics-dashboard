@@ -1,6 +1,7 @@
 /** Model settings and record names shared by every dashboard judge path; the criteria are `observability-toolkit-judge-provider`'s. */
 
 import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
+import { TIME_MS } from '../../src/lib/core/units.js';
 import type { QagVerificationMode } from '../../src/lib/judge/llm-as-judge.js';
 
 /**
@@ -27,6 +28,9 @@ export const LEGACY_HAIKU_MODEL = 'claude-haiku-4-5-20251001';
 
 /** Thinking counts toward this cap, so it leaves room for both the thinking and the verdict. */
 export const JUDGE_MAX_TOKENS = 4096;
+
+/** A synchronous judge call's budget, each attempt, at `JUDGE_MAX_TOKENS` of output. */
+export const JUDGE_TIMEOUT_MS = TIME_MS.MINUTE;
 
 /**
  * Haiku 5.5 rejects sampling parameters (`temperature`), so the request shape is

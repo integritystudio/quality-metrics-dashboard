@@ -574,7 +574,7 @@ describe('a consolidated --batch run cut short by the wall clock', () => {
       makeTurn({ sessionId: 'abandon0-session' }),
     ];
 
-    const perTurn = await runClock(evaluateTurnsConsolidatedBatched(batch, turns, new Set()));
+    const perTurn = await runClock(evaluateTurnsConsolidatedBatched({ batch, judge: new LLMJudge(batch, { timeoutMs: BATCH_MODE_JUDGE_TIMEOUT_MS, maxRetries: BATCH_MODE_MAX_RETRIES }) }, turns, new Set()));
 
     expect(submitted).toHaveLength(2);
     expect(client.cancel).toHaveBeenCalledTimes(1);

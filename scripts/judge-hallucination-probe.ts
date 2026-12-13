@@ -23,21 +23,18 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { JUDGE_METRIC_NAMES, type ResponseJsonSchema } from 'observability-toolkit-judge-provider';
-import { HALLUCINATION_CRITERIA } from '../../src/lib/judge/llm-judge-config.js';
+import { HALLUCINATION_CRITERIA, type LLMJudge } from '../../src/lib/judge/llm-judge-config.js';
 import { sanitizeContextArray, sanitizeForPrompt, safeJSONParse } from '../../src/lib/judge/llm-as-judge.js';
 import { CliArgError, exitOnCliArgError, parseCli } from './cli-args.js';
 import { runIfMain } from './cli-main.js';
-import {
-  createConsolidatedProvider, evaluateTurnConsolidated, scoreCriterion,
-  type ConsolidatedProvider,
-} from './judge-consolidated.js';
+import { evaluateTurnConsolidated, scoreCriterion, structuredReply } from './judge-consolidated.js';
 import { JUDGE_EFFORT_LEVELS, JUDGE_THINKING_MODES, type JudgeReasoningSettings } from './judge-anthropic-client.js';
 import { resolveJudgeApiKey } from './judge-credentials.js';
 import { resolveJudgeSpec, type JudgeSpec } from './judge-spec.js';
 import { fitContextForJudge, turnKey, type Turn } from './judge-turns.js';
 import { FROZEN_TURNS_PATH } from './judge-quality-eval.js';
 import { addCallUsage, createCallUsageTotals, judgePricing, tokenUsageCostUsd } from './judge-usage.js';
-import { processBatch } from './judge-evaluations.js';
+import { createAnthropicConsolidatedJudge, processBatch } from './judge-evaluations.js';
 import { DOCS_DIR, NO_BATCH_DELAY_MS } from './one-shot-eval.js';
 import { compareScores, hallucinationLabels, DEFAULT_LABELS_PATH, type ConfigurationComparison } from './judge-hallucination-compare.js';
 import type { HallucinationTurn } from './judge-hallucination-eval.js';
@@ -161,11 +158,11 @@ export function fabricatedShare(verdicts: readonly ClaimVerdict[]): number {
   return verdicts.filter(v => FABRICATED_LABELS.has(v.label)).length / verdicts.length;
 }
 
-async function scoreClaims(provider: ConsolidatedProvider, turn: Turn): Promise<{ score: number; verdicts: ClaimVerdict[] }> {
-  const extracted = await provider.generate(buildClaimsPrompt(turn.assistantText), { schema: CLAIMS_JSON_SCHEMA });
+async function scoreClaims(judge: LLMJudge, turn: Turn): Promise<{ score: number; verdicts: ClaimVerdict[] }> {
+  const extracted = await judge.generate(buildClaimsPrompt(turn.assistantText), structuredReply(CLAIMS_JSON_SCHEMA));
   const claims = claimsSchema.parse(safeJSONParse(extracted.text)).claims.map(c => c.claim);
   if (claims.length === 0) return { score: 0, verdicts: [] };
-  const judged = await provider.generate(buildVerdictsPrompt(claims, fitContextForJudge(turn.toolResults)), { schema: VERDICTS_JSON_SCHEMA });
+  const judged = await judge.generate(buildVerdictsPrompt(claims, fitContextForJudge(turn.toolResults)), structuredReply(VERDICTS_JSON_SCHEMA));
   const { verdicts } = verdictsSchema.parse(safeJSONParse(judged.text));
   return { score: fabricatedShare(verdicts), verdicts };
 }
@@ -197,7 +194,7 @@ async function main(): Promise<void> {
   console.log(`${LOG_PREFIX} ${turns.length} tool turns`);
 
   const totals = createCallUsageTotals();
-  const provider = await createConsolidatedProvider({ apiKey: credential.apiKey, model: judge.model, onUsage: u => addCallUsage(totals, u), reasoning });
+  const provider = await createAnthropicConsolidatedJudge({ apiKey: credential.apiKey, model: judge.model, onUsage: u => addCallUsage(totals, u), reasoning });
   const stepsCache = new Map<string, Promise<string>>();
   const scores = new Map<string, number>();
   const details: Record<string, unknown> = {};

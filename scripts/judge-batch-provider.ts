@@ -152,11 +152,9 @@ export async function settleBatchedTurns<T>(provider: BatchLLMProvider, inFlight
   return perTurn;
 }
 
-/** `generate()` options: `LLMProvider`'s, with `jsonSchema` narrowed to the SDK's schema type and a per-request `maxTokens`. */
+/** `generate()` options: `LLMProvider`'s, with `jsonSchema` narrowed to the SDK's schema type. `maxTokens` falls back to the provider's. */
 export type BatchGenerateOptions = GenerateOptions & {
   jsonSchema?: Anthropic.Messages.JSONOutputFormat['schema'];
-  /** Per-request output budget; the provider's `maxTokens` when absent. A consolidated verdict needs more than one criterion's. */
-  maxTokens?: number;
 };
 
 /** The judge's thinking and output settings, with `jsonSchema` as `output_config.format` when present. */
