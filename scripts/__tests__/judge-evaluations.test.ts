@@ -934,7 +934,7 @@ describe('evaluateTurnsBatched', () => {
     const provider = batchProvider({ flush });
     const turns = [makeTurn({ sessionId: 'batch-1' }), makeToolTurn({ sessionId: 'batch-2' })];
 
-    const perTurn = await evaluateTurnsBatched(provider, judgeOver(provider), turns, new Set());
+    const perTurn = await evaluateTurnsBatched(provider, judgeOver(provider), turns, { existingKeys: new Set() });
 
     expect(flush).toHaveBeenCalledTimes(1);
     expect(perTurn.map(evals => evals.map(e => e.evaluationName).toSorted())).toEqual([PLAIN_CRITERIA.toSorted(), TOOL_TURN_RECORDS.toSorted()]);
@@ -953,7 +953,7 @@ describe('evaluateTurnsBatched', () => {
   it.each(FAILING_PROVIDERS)('throws instead of returning partial records when %s', async (_case, overrides) => {
     const provider = batchProvider(overrides);
 
-    await expect(evaluateTurnsBatched(provider, judgeOver(provider), [makeTurn()], new Set())).rejects.toBe(runFailure);
+    await expect(evaluateTurnsBatched(provider, judgeOver(provider), [makeTurn()], { existingKeys: new Set() })).rejects.toBe(runFailure);
   });
 });
 

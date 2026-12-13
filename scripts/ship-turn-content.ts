@@ -232,13 +232,18 @@ export function planShipment(
     if (getAccountKey(ref, env) === undefined) { increment(plan.heldForKey, ref); continue; }
     const result = toTurnContentRecord(turn, config, disabledByAccount.get(ref));
     if ('withheld' in result) { increment(plan.withheld, result.withheld); continue; }
-    plan.deniedPathResults += result.deniedPathResults;
-    if (result.changes.length > 0) plan.changes.set(result.record.turnKey, result.changes);
-    const records = plan.byAccount.get(ref) ?? [];
-    records.push(result.record);
-    plan.byAccount.set(ref, records);
+    addToShipment(plan, ref, result);
   }
   return plan;
+}
+
+/** Queue a redacted record under its account, tallying its denied-path results and redaction changes. */
+function addToShipment(plan: ShipmentPlan, ref: string, result: Exclude<RecordResult, { withheld: unknown }>): void {
+  plan.deniedPathResults += result.deniedPathResults;
+  if (result.changes.length > 0) plan.changes.set(result.record.turnKey, result.changes);
+  const records = plan.byAccount.get(ref) ?? [];
+  records.push(result.record);
+  plan.byAccount.set(ref, records);
 }
 
 export type SendSummary = {

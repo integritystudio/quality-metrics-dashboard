@@ -621,7 +621,7 @@ describe('a per-criterion --batch run cut short by the wall clock', () => {
       makeTurn({ sessionId: 'abandon0-session' }),
     ];
 
-    const perTurn = await runClock(evaluateTurnsBatched(batch, judge, turns, new Set()));
+    const perTurn = await runClock(evaluateTurnsBatched(batch, judge, turns, { existingKeys: new Set() }));
 
     expect(submitted).toHaveLength(2);
     expect(client.cancel).toHaveBeenCalledTimes(1);

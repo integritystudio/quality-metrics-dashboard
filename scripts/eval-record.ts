@@ -167,6 +167,46 @@ function metaEvalAttributes(ev: EvalRecord): Record<string, string> {
   return ev.metaOriginalEvaluation ? { [EVALUATION_ATTRS.META_ORIGINAL_EVALUATION]: ev.metaOriginalEvaluation } : {};
 }
 
+/** The judge's identity attributes, each present only when the record carries it. */
+function judgeAttributes(ev: EvalRecord): Record<string, string> {
+  return {
+    ...(ev.judgeModel && { [EVALUATION_ATTRS.JUDGE_MODEL]: ev.judgeModel }),
+    ...(ev.judgeProvider && { [EVALUATION_ATTRS.JUDGE_PROVIDER]: ev.judgeProvider }),
+    ...(ev.judgeTier && { [EVALUATION_ATTRS.JUDGE_TIER]: ev.judgeTier }),
+    ...(ev.judgePromptVersion && { [EVALUATION_ATTRS.JUDGE_PROMPT_VERSION]: ev.judgePromptVersion }),
+    ...(ev.judgeMode && { [EVALUATION_ATTRS.JUDGE_MODE]: ev.judgeMode }),
+  };
+}
+
+/** Score unit and label plus the response and session the score belongs to, each when set. */
+function scoreContextAttributes(ev: EvalRecord): Record<string, unknown> {
+  const attrs: Record<string, unknown> = {};
+  if (ev.scoreUnit) attrs[EVALUATION_ATTRS.SCORE_UNIT] = ev.scoreUnit;
+  if (ev.scoreLabel) attrs[EVALUATION_ATTRS.SCORE_LABEL] = knownLabelSchema.parse(ev.scoreLabel);
+  if (ev.responseId) attrs[EVALUATION_ATTRS.RESPONSE_ID] = ev.responseId;
+  if (ev.sessionId) attrs[EVALUATION_ATTRS.SESSION_ID] = ev.sessionId;
+  return attrs;
+}
+
+/**
+ * Field order is part of the record's identity: evaluationId() hashes the
+ * serialized record when it has no stableEvaluationKey, so moving a field
+ * changes every such id and ingest stores re-posts as new rows.
+ */
+function envelopeContextFields(ev: EvalRecord): Record<string, unknown> {
+  return {
+    // Omit rather than emit '' — TraceIdSchema is optional but rejects an
+    // empty string, so a written '' is silently dropped on read.
+    ...(ev.traceId && { traceId: ev.traceId }),
+    ...(ev.spanId && { spanId: ev.spanId }),
+    ...(ev.identityKeyRef !== undefined && { [IDENTITY_KEY_REF_FIELD]: ev.identityKeyRef }),
+    // Routing field only; not shipped to ingest. evaluationId() hashes this
+    // when present instead of the full record, giving stable dedup keys for
+    // session-level records whose span anchor changes between runs.
+    ...(ev.stableEvaluationKey && { stableEvaluationKey: ev.stableEvaluationKey }),
+  };
+}
+
 export function toOTelRecord(ev: EvalRecord): object {
   const attrs: Record<string, unknown> = {
     [EVALUATION_ATTRS.NAME]: ev.evaluationName,
@@ -175,34 +215,16 @@ export function toOTelRecord(ev: EvalRecord): object {
     [EVALUATION_ATTRS.EVALUATOR_KIND]: ev.evaluatorKind,
     [EVALUATION_ATTRS.COHORT]: ev.cohort,
     [EVALUATION_ATTRS.PRODUCER]: ev.evaluator,
-    ...(ev.judgeModel && { [EVALUATION_ATTRS.JUDGE_MODEL]: ev.judgeModel }),
-    ...(ev.judgeProvider && { [EVALUATION_ATTRS.JUDGE_PROVIDER]: ev.judgeProvider }),
-    ...(ev.judgeTier && { [EVALUATION_ATTRS.JUDGE_TIER]: ev.judgeTier }),
-    ...(ev.judgePromptVersion && { [EVALUATION_ATTRS.JUDGE_PROMPT_VERSION]: ev.judgePromptVersion }),
-    ...(ev.judgeMode && { [EVALUATION_ATTRS.JUDGE_MODE]: ev.judgeMode }),
+    ...judgeAttributes(ev),
     ...metaEvalAttributes(ev),
+    ...scoreContextAttributes(ev),
   };
-  if (ev.scoreUnit) attrs[EVALUATION_ATTRS.SCORE_UNIT] = ev.scoreUnit;
-  if (ev.scoreLabel) attrs[EVALUATION_ATTRS.SCORE_LABEL] = knownLabelSchema.parse(ev.scoreLabel);
-  if (ev.responseId) attrs[EVALUATION_ATTRS.RESPONSE_ID] = ev.responseId;
-  if (ev.sessionId) attrs[EVALUATION_ATTRS.SESSION_ID] = ev.sessionId;
   return {
     timestamp: ev.timestamp,
     name: EVALUATION_RESULT_EVENT,
     attributes: attrs,
     // Envelope metadata, as the hooks' appendEvaluation writes it.
     schemaUrl: EVALUATION_SCHEMA_URL,
-    // Omit rather than emit '' — TraceIdSchema is optional but rejects an
-    // empty string, so a written '' is silently dropped on read.
-    ...(ev.traceId && { traceId: ev.traceId }),
-    // Field order is part of the record's identity: evaluationId() hashes the
-    // serialized record when it has no stableEvaluationKey, so moving a field
-    // changes every such id and ingest stores re-posts as new rows.
-    ...(ev.spanId && { spanId: ev.spanId }),
-    ...(ev.identityKeyRef !== undefined && { [IDENTITY_KEY_REF_FIELD]: ev.identityKeyRef }),
-    // Routing field only; not shipped to ingest. evaluationId() hashes this
-    // when present instead of the full record, giving stable dedup keys for
-    // session-level records whose span anchor changes between runs.
-    ...(ev.stableEvaluationKey && { stableEvaluationKey: ev.stableEvaluationKey }),
+    ...envelopeContextFields(ev),
   };
 }

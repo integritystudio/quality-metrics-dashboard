@@ -300,6 +300,11 @@ export async function evaluateTurn(
   return evals;
 }
 
+export type EvaluateTurnsBatchedOptions = Pick<EvaluateTurnOptions, 'judge'> & {
+  /** The already-judged set; turns' criteria found in it are skipped. */
+  existingKeys: Set<string>;
+}
+
 /**
  * The --batch path. Every turn's criteria are issued at once — nothing awaits a
  * result before the batch ships — then one flush() submits them and settles
@@ -315,10 +320,10 @@ export async function evaluateTurnsBatched(
   provider: BatchLLMProvider,
   judge: LLMJudge,
   turns: Turn[],
-  existingKeys: Set<string>,
-  judgeSpec: JudgeSpec = DEFAULT_JUDGE_SPEC,
+  options: EvaluateTurnsBatchedOptions,
 ): Promise<EvalRecord[][]> {
-  return settleBatchedTurns(provider, turns.map(async turn => evaluateTurn(judge, turn, existingKeys, { concurrent: true, judge: judgeSpec })));
+  const { existingKeys, ...turnOptions } = options;
+  return settleBatchedTurns(provider, turns.map(async turn => evaluateTurn(judge, turn, existingKeys, { ...turnOptions, concurrent: true })));
 }
 
 export type TurnDiscovery = {
@@ -565,7 +570,7 @@ async function judgeTurns(
   if (batchProvider) {
     allEvals = consolidated
       ? await evaluateTurnsConsolidatedBatched(batchProvider, allTurns, existingKeys, judged)
-      : await evaluateTurnsBatched(batchProvider, judge, allTurns, existingKeys, judgeSpec);
+      : await evaluateTurnsBatched(batchProvider, judge, allTurns, { existingKeys, judge: judgeSpec });
   } else {
     const evaluate = consolidated
       ? await createConsolidatedTurnEvaluator(existingKeys, {

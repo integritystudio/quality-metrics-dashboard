@@ -452,9 +452,10 @@ function criterionRow(
   ) + padCell(closer, CLOSER_CELL_WIDTH);
 }
 
+type SummaryBySide = Record<Side, ReferenceSummary>;
+
 function printTable(
-  perCriterion: ReferenceSummary,
-  consolidated: ReferenceSummary,
+  { perCriterion, consolidated }: SummaryBySide,
   verdict: Record<string, Side | 'tie'>,
   reference: CallUsageReport,
   referenceModel: string,
@@ -531,6 +532,7 @@ async function main(): Promise<void> {
 
   const perCriterion = compareToReference(scored, 'perCriterion');
   const consolidated = compareToReference(scored, 'consolidated');
+  const distance: SummaryBySide = { perCriterion, consolidated };
   const verdict = closerConfiguration(perCriterion, consolidated);
   const referenceUsage: CallUsageReport = { ...totals, usd: tokenUsageCostUsd(totals, pricing) };
 
@@ -549,14 +551,14 @@ async function main(): Promise<void> {
     turnsEvaluated: scored.length,
     turnsUnlocatable: unmatched,
     estimate,
-    distance: { perCriterion, consolidated },
+    distance,
     closer: verdict,
     failures: turnErrors,
     turns: scored,
   };
 
   const outPath = writeResults(runGuard, startedAt, results);
-  printTable(perCriterion, consolidated, verdict, referenceUsage, referenceModel);
+  printTable(distance, verdict, referenceUsage, referenceModel);
   console.log(`\n[quality] results written: ${outPath}`);
 }
 
