@@ -71,7 +71,6 @@ export function ruleRecord(span: LocalTraceSpan, sessionId: string, score: RuleS
  * so an older span keeps the unprefixed key.
  */
 const MCP_ATTR = {
-  SUCCESS: [MCP_ATTRIBUTES.SUCCESS, 'mcp.success'],
   TOOL: [MCP_ATTRIBUTES.TOOL, 'mcp.tool'],
   ERROR_TYPE: [MCP_ATTRIBUTES.ERROR_TYPE, 'mcp.error_type'],
   SERVER: [MCP_ATTRIBUTES.SERVER, 'mcp.server'],
@@ -92,12 +91,7 @@ export function attrString(value: unknown, fallback = ''): string {
 /** Earliest start a real hook span can have: 2001-09-09, the first 10-digit Unix second. */
 const MIN_PLAUSIBLE_EPOCH_SECONDS = 1_000_000_000;
 
-/**
- * Hooks 2.2.0 install time (2026-12-13T04:49 UTC), which carries TCV5. Before this instant,
- * completed span success flags reflected an output scan and were unreliable; after it, every
- * completed call sets success: true. `deriveToolCorrectness` returns null for spans before this
- * cutoff, so stored pre-cutoff rows are undisturbed and no row is duplicated.
- */
+/** Pre-cutoff hook spans lacked reliable success flags; `deriveToolCorrectness` skips them to leave stored rows undisturbed. */
 export const TOOL_CORRECTNESS_CUTOFF_MS = Date.parse('2026-12-13T04:49:00.000Z');
 
 /** The Agent tool's pre- and post-tool hook spans; agent completion, handoff_correctness and agent hook latency read them. */
@@ -122,10 +116,6 @@ export function isToolSpan(span: LocalTraceSpan): boolean {
   return span.name === BUILTIN_POST_TOOL_SPAN || span.name === MCP_POST_TOOL_SPAN;
 }
 
-/** The success flag a tool span records, under the key its hook writes; not a boolean when absent. */
-export function toolSuccessOf(span: LocalTraceSpan, attrs: Record<string, unknown>): unknown {
-  return span.name === BUILTIN_POST_TOOL_SPAN ? attrs[TOOL_ATTRIBUTES.SUCCESS] : renamedValue(attrs, MCP_ATTR.SUCCESS);
-}
 
 const EVALUATION_LATENCY_EVAL_NAME = 'evaluation_latency';
 
@@ -153,28 +143,17 @@ export function deriveToolCorrectness(span: LocalTraceSpan): EvalRecord | null {
     });
   }
 
+  // Completed span (PostToolUse): scores 1 by span type regardless of the success flag.
   const isBuiltin = span.name === BUILTIN_POST_TOOL_SPAN;
   const isMcp = !isBuiltin;
-
-  const success = toolSuccessOf(span, attrs);
   const tool = attrString(isBuiltin ? attrs[GENAI_TOOL_ATTRIBUTES.TOOL_NAME] : renamedValue(attrs, MCP_ATTR.TOOL), 'unknown');
-  const errorType = attrString(isBuiltin ? attrs[TOOL_ATTRIBUTES.ERROR_TYPE] : renamedValue(attrs, MCP_ATTR.ERROR_TYPE));
   const server = isMcp ? attrString(renamedValue(attrs, MCP_ATTR.SERVER)) : '';
-
-  const score = success === true ? 1.0 : 0.0;
   const toolLabel = server ? `${server}/${tool}` : tool;
-
-  let explanation: string;
-  if (success) {
-    explanation = `Tool ${toolLabel} completed successfully`;
-  } else {
-    explanation = `Tool ${toolLabel} failed${errorType ? `: ${errorType}` : ''}`;
-  }
 
   return ruleRecord(span, attrString(attrs[SESSION_ATTRIBUTES.ID]), {
     evaluationName: TOOL_CORRECTNESS_CRITERIA.name,
-    scoreValue: score,
-    explanation,
+    scoreValue: 1.0,
+    explanation: `Tool ${toolLabel} completed successfully`,
   });
 }
 

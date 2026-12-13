@@ -118,6 +118,12 @@ describe('deriveToolCorrectness cutoff and failure spans', () => {
     expect(records.find(r => r.evaluationName === 'tool_correctness')?.scoreValue).toBe(1.0);
   });
 
+  it('scores a completed span with no success flag as 1 (scores by span type, not flag)', () => {
+    const records = deriveSpanRecords(loaded([toolSpan(AFTER_CUTOFF_SEC, {})]));
+    expect(records.filter(r => r.evaluationName === 'tool_correctness')).toHaveLength(1);
+    expect(records.find(r => r.evaluationName === 'tool_correctness')?.scoreValue).toBe(1.0);
+  });
+
   it('returns no tool_correctness record for a completed span before the cutoff', () => {
     const records = deriveSpanRecords(loaded([toolSpan(BEFORE_CUTOFF_SEC, { [TOOL_ATTRIBUTES.SUCCESS]: true })]));
     expect(records.filter(r => r.evaluationName === 'tool_correctness')).toHaveLength(0);

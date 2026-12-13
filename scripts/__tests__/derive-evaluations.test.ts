@@ -9,7 +9,7 @@ import {
   splitAtRepostFloor,
 } from '../derive-rule-metrics.js';
 import { deriveAgentHeuristics, resolvePostDays, readScope, type TraceSpan } from '../derive-evaluations.js';
-import { detectInputDrift, driftWarnings, DRIFT_MIN_TOOL_SPANS, sumDayInputs, tallyDayInputs } from '../derive-input-drift.js';
+import { detectInputDrift, driftWarnings, sumDayInputs, tallyDayInputs } from '../derive-input-drift.js';
 import { carryForwardDistributions, calibrationScores, decideCalibration, recentScores, MAX_RAW_SCORES_PER_METRIC, formatCalibrationCheck } from '../calibration-update.js';
 import { MIN_QUANTILE_SAMPLE_SIZE } from '../../../src/lib/quality/qfe-label-ordinals.js';
 import { CALIBRATION_MAX_AGE_DAYS } from '../../../src/lib/quality/quality-constants.js';
@@ -376,11 +376,10 @@ describe('deriveToolCorrectness across the builtin.* rename', () => {
       .toMatchObject({ scoreValue: 1, explanation: 'Tool Bash completed successfully' });
   });
 
-  it.each([
-    ['canonical', { [GENAI_TOOL_ATTRIBUTES.TOOL_NAME]: 'Edit', [TOOL_ATTRIBUTES.SUCCESS]: false, [TOOL_ATTRIBUTES.ERROR_TYPE]: 'file_not_read' }],
-  ])('scores a failed call 0 with its error type from %s keys', (_era, attributes) => {
-    expect(deriveToolCorrectness(renamedToolSpan(attributes)))
-      .toMatchObject({ scoreValue: 0, explanation: 'Tool Edit failed: file_not_read' });
+  it('scores a completed call as 1 by span type even when success flag is false', () => {
+    // PostToolUse spans always score 1; a false success flag on a completed span is obsolete (pre-TCV5).
+    expect(deriveToolCorrectness(renamedToolSpan({ [GENAI_TOOL_ATTRIBUTES.TOOL_NAME]: 'Edit', [TOOL_ATTRIBUTES.SUCCESS]: false })))
+      .toMatchObject({ scoreValue: 1, explanation: 'Tool Edit completed successfully' });
   });
 });
 
@@ -413,7 +412,8 @@ describe('deriveAll across the builtin.* rename', () => {
       .filter(r => r.evaluationName === 'tool_correctness')
       .map(r => r.scoreValue);
 
-    expect(scores).toEqual([1, 1, 0]);
+    // All three score 1 by span type; post-cutoff completed spans are never scored 0.
+    expect(scores).toEqual([1, 1, 1]);
   });
 });
 
@@ -442,27 +442,21 @@ describe('deriveToolCorrectness across the mcp.* rename', () => {
       .toMatchObject({ scoreValue: 1, explanation: 'Tool github/get_me completed successfully' });
   });
 
-  it.each([
-    ['canonical', { [MCP_ATTRIBUTES.SERVER]: 'github', [MCP_ATTRIBUTES.TOOL]: 'create_issue', [MCP_ATTRIBUTES.SUCCESS]: false, [MCP_ATTRIBUTES.ERROR_TYPE]: 'rate_limited' }],
-    ['legacy', { 'mcp.server': 'github', 'mcp.tool': 'create_issue', 'mcp.success': false, 'mcp.error_type': 'rate_limited' }],
-  ])('scores a failed call 0 with its error type from %s keys', (_era, attributes) => {
-    expect(deriveToolCorrectness(mcpToolSpan(attributes)))
-      .toMatchObject({ scoreValue: 0, explanation: 'Tool github/create_issue failed: rate_limited' });
+  it('scores a completed call as 1 by span type even when success flag is false', () => {
+    // PostToolUse spans always score 1; a false success flag on a completed span is obsolete (pre-TCV5).
+    expect(deriveToolCorrectness(mcpToolSpan({ [MCP_ATTRIBUTES.SERVER]: 'github', [MCP_ATTRIBUTES.TOOL]: 'create_issue', [MCP_ATTRIBUTES.SUCCESS]: false })))
+      .toMatchObject({ scoreValue: 1, explanation: 'Tool github/create_issue completed successfully' });
   });
 
-  it('reads the canonical key when a span carries both, even a canonical false', () => {
+  it('reads the canonical server and tool key when a span carries both', () => {
     const record = deriveToolCorrectness(mcpToolSpan({
       [MCP_ATTRIBUTES.SERVER]: 'github',
       [MCP_ATTRIBUTES.TOOL]: 'create_issue',
-      [MCP_ATTRIBUTES.SUCCESS]: false,
-      [MCP_ATTRIBUTES.ERROR_TYPE]: 'rate_limited',
       'mcp.server': 'gitlab',
       'mcp.tool': 'get_me',
-      'mcp.success': true,
-      'mcp.error_type': 'stale',
     }));
 
-    expect(record).toMatchObject({ scoreValue: 0, explanation: 'Tool github/create_issue failed: rate_limited' });
+    expect(record).toMatchObject({ scoreValue: 1, explanation: 'Tool github/create_issue completed successfully' });
   });
 });
 
@@ -692,8 +686,8 @@ describe('detectInputDrift', () => {
     expect(detectInputDrift(mcp, null)).toEqual([]);
   });
 
-  it('is quiet when most tool spans have no success flag at all', () => {
-    expect(detectInputDrift(toolSpans(DRIFT_MIN_TOOL_SPANS, {}), null)).toEqual([]);
+  it('is quiet when tool spans have no success flag at all', () => {
+    expect(detectInputDrift(toolSpans(1, {}), null)).toEqual([]);
   });
 
   it('checks only the days in scope', () => {
