@@ -377,7 +377,6 @@ describe('deriveToolCorrectness across the builtin.* rename', () => {
   });
 
   it('scores a completed call as 1 by span type even when success flag is false', () => {
-    // PostToolUse spans always score 1; a false success flag on a completed span is obsolete (pre-TCV5).
     expect(deriveToolCorrectness(renamedToolSpan({ [GENAI_TOOL_ATTRIBUTES.TOOL_NAME]: 'Edit', [TOOL_ATTRIBUTES.SUCCESS]: false })))
       .toMatchObject({ scoreValue: 1, explanation: 'Tool Edit completed successfully' });
   });
@@ -443,7 +442,6 @@ describe('deriveToolCorrectness across the mcp.* rename', () => {
   });
 
   it('scores a completed call as 1 by span type even when success flag is false', () => {
-    // PostToolUse spans always score 1; a false success flag on a completed span is obsolete (pre-TCV5).
     expect(deriveToolCorrectness(mcpToolSpan({ [MCP_ATTRIBUTES.SERVER]: 'github', [MCP_ATTRIBUTES.TOOL]: 'create_issue', [MCP_ATTRIBUTES.SUCCESS]: false })))
       .toMatchObject({ scoreValue: 1, explanation: 'Tool github/create_issue completed successfully' });
   });
@@ -670,24 +668,8 @@ describe('detectInputDrift', () => {
     ]);
   });
 
-  it('is quiet when most tool spans carry no success flag, since derive no longer reads it', () => {
-    // deriveToolCorrectness scores by span type now, not the success flag; a missing flag is expected.
-    const noFlag = toolSpans(TOOL_SPANS_PER_DAY, { 'integritystudio.tool.succeeded': true });
-
-    expect(detectInputDrift(noFlag, null)).toEqual([]);
-  });
-
-  it.each([
-    ['canonical', { [MCP_ATTRIBUTES.SUCCESS]: true }],
-    ['legacy', { 'mcp.success': true }],
-  ])('is quiet for MCP spans with %s success key (success flag no longer checked)', (_era, attributes) => {
-    const mcp = toolSpans(TOOL_SPANS_PER_DAY, attributes).map(span => ({ ...span, name: 'hook:mcp-post-tool' }));
-
-    expect(detectInputDrift(mcp, null)).toEqual([]);
-  });
-
-  it('is quiet when tool spans have no success flag at all', () => {
-    expect(detectInputDrift(toolSpans(1, {}), null)).toEqual([]);
+  it('is quiet for a day of tool spans only (no agent invocations)', () => {
+    expect(detectInputDrift(toolSpans(TOOL_SPANS_PER_DAY, {}), null)).toEqual([]);
   });
 
   it('checks only the days in scope', () => {

@@ -91,7 +91,7 @@ export function attrString(value: unknown, fallback = ''): string {
 /** Earliest start a real hook span can have: 2001-09-09, the first 10-digit Unix second. */
 const MIN_PLAUSIBLE_EPOCH_SECONDS = 1_000_000_000;
 
-/** Pre-cutoff hook spans lacked reliable success flags; `deriveToolCorrectness` skips them to leave stored rows undisturbed. */
+/** `deriveToolCorrectness` skips spans before this instant so stored pre-cutoff rows are not re-scored or duplicated. */
 export const TOOL_CORRECTNESS_CUTOFF_MS = Date.parse('2026-12-13T04:49:00.000Z');
 
 /** The Agent tool's pre- and post-tool hook spans; agent completion, handoff_correctness and agent hook latency read them. */
@@ -115,7 +115,6 @@ const LATENCY_MEASURED_SPANS: ReadonlySet<string> = new Set([
 export function isToolSpan(span: LocalTraceSpan): boolean {
   return span.name === BUILTIN_POST_TOOL_SPAN || span.name === MCP_POST_TOOL_SPAN;
 }
-
 
 const EVALUATION_LATENCY_EVAL_NAME = 'evaluation_latency';
 
