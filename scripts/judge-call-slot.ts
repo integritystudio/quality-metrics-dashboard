@@ -5,7 +5,8 @@
  */
 
 import { join } from 'node:path';
-import { createJudgeSlot, DEFAULT_SLOT_POLL_MS, slotBudgetMs, type JudgeSlot } from 'observability-toolkit-judge-provider/judge-slot';
+import { createJudgeSlot, DEFAULT_SLOT_POLL_MS, type JudgeSlot } from 'observability-toolkit-judge-provider/judge-slot';
+import { MAX_TIMEOUT_MS } from '../../src/lib/judge/llm-judge-constants.js';
 import { getTelemetryDir } from './evaluation-constants.js';
 
 /** Runs that may queue for one model's slot at once, the one running included. */
@@ -21,9 +22,15 @@ export type JudgeCallSlot = {
   slot: JudgeSlot;
   /** Each SDK attempt's timeout: the client's `timeout`. */
   attemptTimeoutMs: number;
-  /** The longest a call can take, waiting in the queue included: the judge's own timeout around it. */
-  budgetMs: number;
 };
+
+/**
+ * The timeout of a judge whose calls run in a slot: only a backstop. The slot's wait deadline and
+ * the SDK's attempt timeouts bound every call, and a judge timeout tighter than their sum could
+ * abort a call the slot is still serving, since time spent behind this process's own earlier calls
+ * counts against it but not against the slot.
+ */
+export const SLOTTED_JUDGE_TIMEOUT_MS = MAX_TIMEOUT_MS;
 
 /** `model`'s slot under `dir`. A call holds it for at most its SDK attempts, each up to `attemptTimeoutMs`. */
 export function judgeCallSlot(model: string, attemptTimeoutMs: number, dir: string = join(getTelemetryDir(), SLOTS_DIRNAME)): JudgeCallSlot {
@@ -35,6 +42,5 @@ export function judgeCallSlot(model: string, attemptTimeoutMs: number, dir: stri
       wait: { maxHoldMs, pollMs: DEFAULT_SLOT_POLL_MS },
     }),
     attemptTimeoutMs,
-    budgetMs: slotBudgetMs(JUDGE_SLOT_QUEUE_LIMIT, maxHoldMs),
   };
 }

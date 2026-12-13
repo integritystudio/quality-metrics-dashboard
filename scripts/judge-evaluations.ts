@@ -72,6 +72,7 @@ import { createJudgeAnthropicClient, judgeRequestSettings, responseText } from '
 import { sleep } from './sleep.js';
 import { incrementIn } from './collections.js';
 import { discoverFromCloud, missingMetaEvals, turnsFromCloud, type MetaEvalCandidate } from './judge-cloud-source.js';
+import { SLOTTED_JUDGE_TIMEOUT_MS } from './judge-call-slot.js';
 import { consolidatedCallSlot, createAnthropicConsolidatedProvider, createConsolidatedTurnEvaluator, evaluateTurnsConsolidatedBatched, type AnthropicConsolidatedProviderOptions, type ConsolidatedCriteriaOptions } from './judge-consolidated.js';
 import { metaEvalBacklog, metaEvaluateRecords, metaEvaluateRecordsBatched, type MetaEvalOriginal } from './judge-meta-eval.js';
 import { readScope, resolveDateScope } from './derive-evaluations.js';
@@ -189,12 +190,12 @@ export function anthropicProviderFor(
 
 /**
  * The consolidated path's synchronous LLMJudge over Anthropic. Its calls queue in the model's slot,
- * so the judge retries nothing and its timeout covers the whole wait: a call is never abandoned
- * and asked again while the slot still holds it.
+ * which with the SDK's attempt timeouts bounds them, so the judge retries nothing and its timeout
+ * is only a backstop: a call is never abandoned and asked again while the slot still holds it.
  */
 export async function createAnthropicConsolidatedJudge(options: AnthropicConsolidatedProviderOptions): Promise<LLMJudge> {
   const slot = options.slot ?? consolidatedCallSlot(options.model);
-  return createLLMJudge(await createAnthropicConsolidatedProvider({ ...options, slot }), false, { timeoutMs: slot.budgetMs, maxRetries: 0 });
+  return createLLMJudge(await createAnthropicConsolidatedProvider({ ...options, slot }), false, { timeoutMs: SLOTTED_JUDGE_TIMEOUT_MS, maxRetries: 0 });
 }
 
 /** A synchronous judge's timeout per attempt and its retries; the per-criterion settings by default. */
