@@ -24,7 +24,8 @@
  * - A marker (docs/.judge-quality.started) is written before the first API
  *   call; the script refuses while the marker or any results file exists.
  * - Refuses up front when the estimate exceeds MAX_ESTIMATED_SPEND_USD, and
- *   stops issuing calls once MEASURED spend reaches MAX_MEASURED_SPEND_USD.
+ *   sends no call whose worst case would take spend past MAX_MEASURED_SPEND_USD:
+ *   each call reserves it first and is trued up from its usage (judge-spend-budget.ts).
  *
  * Usage:
  *   doppler run -p integrity-studio -c prd -- npx tsx scripts/judge-quality-eval.ts --yes
@@ -32,6 +33,7 @@
  */
 
 import { JUDGE_METRIC_NAMES, type GenerateOptions, type GenerateResult } from 'observability-toolkit-judge-provider';
+import type Anthropic from '@anthropic-ai/sdk';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,7 +49,9 @@ import { transcriptsForSessions } from './judge-cloud-source.js';
 
 export { turnKey };
 import { createLLMJudge, processBatch } from './judge-evaluations.js';
-import { JUDGE_SDK_MAX_RETRIES, judgeCallSlot } from './judge-call-slot.js';
+import { JUDGE_SDK_MAX_RETRIES, judgeCallSlot, SLOTTED_JUDGE_TIMEOUT_MS } from './judge-call-slot.js';
+import { createRunSpendBudget, reserveCall, usageCents, type RunSpendBudget } from './judge-spend-budget.js';
+import { JudgeBusyError } from 'observability-toolkit-judge-provider/judge-slot';
 import {
   scoreCriterion,
   selectCriteria,
@@ -350,19 +354,23 @@ export function closerConfiguration(
  * model, so options.temperature is dropped; every call gets REFERENCE_MAX_TOKENS
  * whatever `maxTokens` asks; thinking is adaptive and effort is pinned so the
  * reference is reproducible in configuration, if not in output. Calls queue in the model's slot,
- * so the judge retries nothing and its timeout covers the whole wait.
+ * so the judge retries nothing and its timeout is only a backstop. With `spend`, each call reserves
+ * its worst case before it is sent and is trued up from its usage; a call the slot never sent hands
+ * its reservation back, and any other failure keeps it, since the call may have been billed.
  */
 export async function createReferenceJudge(
   apiKey: string,
   onUsage: (usage: JudgeTokenUsage) => void,
   model: string = REFERENCE_MODEL,
+  spend?: RunSpendBudget,
 ): Promise<LLMJudge> {
-  const { slot, attemptTimeoutMs, budgetMs } = judgeCallSlot(model, REFERENCE_ATTEMPT_TIMEOUT_MS);
+  const { slot, attemptTimeoutMs } = judgeCallSlot(model, REFERENCE_ATTEMPT_TIMEOUT_MS);
   const client = await createJudgeAnthropicClient({ apiKey, maxRetries: JUDGE_SDK_MAX_RETRIES, timeout: attemptTimeoutMs });
   return createLLMJudge({
     retriesInternally: true,
     async generate(prompt: string, { jsonSchema, signal }: GenerateOptions = {}): Promise<GenerateResult> {
-      const response = await slot.run(async () => client.messages.create({
+      const reservedCents = spend ? reserveCall(spend, prompt.length, REFERENCE_MAX_TOKENS) : 0;
+      const send = async (): Promise<Anthropic.Messages.Message> => slot.run(async () => client.messages.create({
         model,
         max_tokens: REFERENCE_MAX_TOKENS,
         thinking: { type: 'adaptive' },
@@ -372,8 +380,13 @@ export async function createReferenceJudge(
         },
         messages: [{ role: 'user', content: prompt }],
       }, { ...(signal && { signal }) }), signal);
+      const response = await send().catch((error: unknown) => {
+        if (spend && error instanceof JudgeBusyError) spend.budget.release(reservedCents);
+        throw error;
+      });
       const usage = toJudgeTokenUsage(response.usage);
       onUsage(usage);
+      if (spend) spend.budget.trueUp(usageCents(usage, spend.pricing), reservedCents);
       if (response.stop_reason === REFUSAL_STOP_REASON) {
         throw new Error(`Reference declined (${response.stop_details?.category ?? 'no category'})`);
       }
@@ -383,7 +396,7 @@ export async function createReferenceJudge(
       const text = responseText(response.content);
       return { text, usage };
     },
-  }, false, { timeoutMs: budgetMs, maxRetries: 0 });
+  }, false, { timeoutMs: SLOTTED_JUDGE_TIMEOUT_MS, maxRetries: 0 });
 }
 
 /** The reference judge itself: built once, reused for every turn. */
@@ -520,10 +533,10 @@ async function main(): Promise<void> {
   if (!startedAt) return;
 
   const totals: CallUsageTotals = createCallUsageTotals();
-  const judge = await createReferenceJudge(credential.apiKey, usage => addCallUsage(totals, usage), referenceModel);
-  const canSpend = (): boolean => tokenUsageCostUsd(totals, pricing) < MAX_MEASURED_SPEND_USD;
+  const spend = createRunSpendBudget(MAX_MEASURED_SPEND_USD, pricing);
+  const judge = await createReferenceJudge(credential.apiKey, usage => addCallUsage(totals, usage), referenceModel, spend);
   const stepsCache: EvaluationStepsCache = new Map();
-  const referenceJudge: ReferenceJudge = { judge, stepsCache, canSpend };
+  const referenceJudge: ReferenceJudge = { judge, stepsCache, canSpend: () => spend.budget.hasBudget() };
   const turnErrors: TurnErrors[] = [];
 
   const progress = turnProgress('[quality]', matched.length);
@@ -533,7 +546,7 @@ async function main(): Promise<void> {
     if (errors.length > 0) turnErrors.push({ sessionId: turn.sessionId, timestamp: turn.timestamp, errors });
     progress(` (${formatUsd(tokenUsageCostUsd(totals, pricing))} so far)`);
     return { ...turn, reference };
-  });
+  }).finally(spend.dispose);
 
   const perCriterion = compareToReference(scored, 'perCriterion');
   const consolidated = compareToReference(scored, 'consolidated');
