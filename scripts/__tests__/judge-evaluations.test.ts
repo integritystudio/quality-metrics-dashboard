@@ -1,4 +1,4 @@
-import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
+import { JUDGE_METRIC_NAMES, JUDGE_PRODUCERS } from 'observability-toolkit-judge-provider';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -34,7 +34,6 @@ import {
   EVALUATION_ATTRS,
   EVAL_SCORE_PRECISION,
   LEGACY_EVALUATOR_TYPE_ATTR,
-  PRODUCER,
   legacyEvaluatorTypeField,
   type EvalRecord,
 } from '../eval-record.js';
@@ -81,7 +80,7 @@ function makeEvalRecord(overrides: Partial<EvalRecord> = {}): EvalRecord {
     evaluationName: JUDGE_METRIC_NAMES.RELEVANCE,
     scoreValue: DEFAULT_SCORE,
     explanation: 'Test explanation',
-    evaluator: PRODUCER,
+    evaluator: JUDGE_PRODUCERS.DASHBOARD,
     ...legacyEvaluatorTypeField('llm'),
     evaluatorKind: 'llm',
     cohort: 'normal',
@@ -353,7 +352,7 @@ describe('toOTelRecord', () => {
       [GENAI_EVALUATION_ATTRIBUTES.NAME]: JUDGE_METRIC_NAMES.RELEVANCE,
       [GENAI_EVALUATION_ATTRIBUTES.SCORE_VALUE]: DEFAULT_SCORE,
       [GENAI_EVALUATION_ATTRIBUTES.EXPLANATION]: 'Test explanation',
-      [EVALUATION_ATTRS.PRODUCER]: PRODUCER,
+      [EVALUATION_ATTRS.PRODUCER]: JUDGE_PRODUCERS.DASHBOARD,
       [EVALUATION_ATTRS.EVALUATOR_KIND]: 'llm',
       [EVALUATION_ATTRS.COHORT]: 'normal',
       [EVALUATION_ATTRS.JUDGE_MODEL]: HAIKU_MODEL,

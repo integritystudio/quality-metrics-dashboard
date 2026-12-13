@@ -1,7 +1,6 @@
+import { JUDGE_PRODUCERS } from 'observability-toolkit-judge-provider';
 import { describe, it, expect } from 'vitest';
 import { judgeRecord, type ScoredCriterion, type Turn } from '../judge-turns.js';
-import { PRODUCER } from '../eval-record.js';
-import { CONSOLIDATED_PRODUCER } from '../judge-consolidated.js';
 import { HAIKU_MODEL } from '../judge-criteria.js';
 import { DEFAULT_JUDGE_SPEC, JUDGE_PROMPT_VERSION } from '../judge-spec.js';
 
@@ -17,7 +16,7 @@ describe('judgeRecord', () => {
   it('writes the per-criterion record as the old builder did', () => {
     const turn: Turn = { ...BASE_TURN, spanId: 'span-1', identityKeyRef: 'ref-1' };
 
-    const json = JSON.stringify(judgeRecord(turn, PRODUCER, DEFAULT_JUDGE_SPEC, RELEVANCE));
+    const json = JSON.stringify(judgeRecord(turn, JUDGE_PRODUCERS.DASHBOARD, DEFAULT_JUDGE_SPEC, RELEVANCE));
 
     expect(json).toBe(`${RECORD_HEAD},"evaluator":"dashboard:judge-evaluations",${RECORD_JUDGE},"spanId":"span-1","identityKeyRef":"ref-1"}`);
   });
@@ -25,7 +24,7 @@ describe('judgeRecord', () => {
   it('writes the consolidated record identically apart from evaluator', () => {
     const turn: Turn = { ...BASE_TURN, spanId: 'span-1', identityKeyRef: 'ref-1' };
 
-    const json = JSON.stringify(judgeRecord(turn, CONSOLIDATED_PRODUCER, DEFAULT_JUDGE_SPEC, RELEVANCE));
+    const json = JSON.stringify(judgeRecord(turn, JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED, DEFAULT_JUDGE_SPEC, RELEVANCE));
 
     expect(json).toBe(`${RECORD_HEAD},"evaluator":"dashboard:judge-consolidated",${RECORD_JUDGE},"spanId":"span-1","identityKeyRef":"ref-1"}`);
   });
@@ -33,13 +32,13 @@ describe('judgeRecord', () => {
   it('carries the response id and a withheld (null) stamp when the turn has no span', () => {
     const turn: Turn = { ...BASE_TURN, responseId: 'msg_1', identityKeyRef: null };
 
-    const json = JSON.stringify(judgeRecord(turn, PRODUCER, DEFAULT_JUDGE_SPEC, RELEVANCE));
+    const json = JSON.stringify(judgeRecord(turn, JUDGE_PRODUCERS.DASHBOARD, DEFAULT_JUDGE_SPEC, RELEVANCE));
 
     expect(json).toBe(`${RECORD_HEAD},"evaluator":"dashboard:judge-evaluations",${RECORD_JUDGE},"responseId":"msg_1","identityKeyRef":null}`);
   });
 
   it('ends at sessionId for an unanchored turn', () => {
-    const json = JSON.stringify(judgeRecord(BASE_TURN, PRODUCER, DEFAULT_JUDGE_SPEC, RELEVANCE));
+    const json = JSON.stringify(judgeRecord(BASE_TURN, JUDGE_PRODUCERS.DASHBOARD, DEFAULT_JUDGE_SPEC, RELEVANCE));
 
     expect(json).toBe(`${RECORD_HEAD},"evaluator":"dashboard:judge-evaluations",${RECORD_JUDGE}}`);
   });

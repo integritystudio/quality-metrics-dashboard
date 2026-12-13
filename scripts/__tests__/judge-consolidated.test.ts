@@ -1,4 +1,4 @@
-import { JUDGE_METRIC_NAMES, TOOL_CORRECTNESS_CRITERIA } from 'observability-toolkit-judge-provider';
+import { JUDGE_METRIC_NAMES, JUDGE_PRODUCERS, TOOL_CORRECTNESS_CRITERIA } from 'observability-toolkit-judge-provider';
 import { describe, it, expect, beforeEach, beforeAll, afterAll, vi } from 'vitest';
 import {
   createConsolidatedProvider,
@@ -11,7 +11,6 @@ import {
   toNormalizedScore,
   evaluateTurnConsolidated,
   cachedEvaluationSteps,
-  CONSOLIDATED_PRODUCER,
   REASONING_KEY,
   SCORE_KEY,
   VerdictParseError,
@@ -23,7 +22,7 @@ import {
 import { evalFailures, failureClasses, PARSE_FAILURE_PATTERN, resetFailureTracking } from '../judge-failures.js';
 import { HAIKU_MODEL } from '../judge-criteria.js';
 import { DEFAULT_JUDGE_SPEC } from '../judge-spec.js';
-import { PRODUCER, toOTelRecord, type EvalRecord } from '../eval-record.js';
+import { toOTelRecord, type EvalRecord } from '../eval-record.js';
 import { evaluationId } from '../evaluation-delivery.js';
 import { type Turn } from '../judge-turns.js';
 import { MAX_TOKENS_STOP_REASON } from '../judge-anthropic-client.js';
@@ -484,8 +483,8 @@ describe('evaluateTurnConsolidated', () => {
   it('stamps its records with a producer the per-criterion path does not use', async () => {
     const records = await evaluateTurnConsolidated(createFakeProvider({}), makeTurn(), new Set());
 
-    expect(records.map(r => r.evaluator)).toEqual(PLAIN_CRITERIA.map(() => CONSOLIDATED_PRODUCER));
-    expect(records.some(r => r.evaluator === PRODUCER)).toBe(false);
+    expect(records.map(r => r.evaluator)).toEqual(PLAIN_CRITERIA.map(() => JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED));
+    expect(records.some(r => r.evaluator === JUDGE_PRODUCERS.DASHBOARD)).toBe(false);
   });
 
   it('produces the per-criterion path\'s record fields for each criterion', async () => {
@@ -495,7 +494,7 @@ describe('evaluateTurnConsolidated', () => {
 
     expect(records).toMatchObject(TOOL_TURN_RECORDS.map(evaluationName => ({
       evaluationName,
-      evaluator: CONSOLIDATED_PRODUCER,
+      evaluator: JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED,
       // The mirrored legacy field must keep matching evaluatorKind.
       evaluatorType: 'llm',
       evaluatorKind: 'llm',

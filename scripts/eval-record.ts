@@ -20,9 +20,6 @@ export const EVAL_SCORE_PRECISION = 4;
  * imported from `src/lib/constants.ts`, which is Vite-only and unreachable from scripts. */
 export const SCORE_PREVIEW_DECIMALS = 2;
 
-/** Producer recorded on every record this script writes. */
-export const PRODUCER = 'dashboard:judge-evaluations';
-
 export const RULE_EVALUATOR_TYPE = _RULE_EVALUATOR_TYPE;
 
 /** The kind of a score no model produced. What marks a record as not-real-data is its cohort, never its kind. */
