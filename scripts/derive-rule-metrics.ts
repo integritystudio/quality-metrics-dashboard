@@ -92,7 +92,7 @@ export function attrString(value: unknown, fallback = ''): string {
 const MIN_PLAUSIBLE_EPOCH_SECONDS = 1_000_000_000;
 
 /** `deriveToolCorrectness` skips spans before this instant so stored pre-cutoff rows are not re-scored or duplicated. */
-export const TOOL_CORRECTNESS_CUTOFF_MS = Date.parse('2026-12-13T04:49:00.000Z');
+export const TOOL_CORRECTNESS_CUTOFF_MS = Date.parse('2026-12-13T04:50:00.000Z');
 
 /** The Agent tool's pre- and post-tool hook spans; agent completion, handoff_correctness and agent hook latency read them. */
 export const AGENT_PREPARE_SPAN = `${HOOK_SPAN_PREFIX}${HOOK_NAME.AGENT_PREPARE}`;
