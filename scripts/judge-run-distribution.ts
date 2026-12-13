@@ -15,6 +15,7 @@
  *   npx tsx scripts/judge-run-distribution.ts --since 2026-11-21 [--evaluator dashboard:judge-consolidated] [--json]
  */
 
+import { JUDGE_PRODUCERS } from 'observability-toolkit-judge-provider';
 import { execFile } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +25,6 @@ import { CliArgError, exitOnCliArgError, parseCli } from './cli-args.js';
 import { runIfMain } from './cli-main.js';
 import { EVALUATION_ATTRS } from './eval-record.js';
 import { JUDGE_METADATA_ATTRS } from './evaluation-delivery.js';
-import { CONSOLIDATED_PRODUCER } from './judge-consolidated.js';
 
 export const SINCE_FLAG = '--since';
 export const EVALUATOR_FLAG = '--evaluator';
@@ -156,7 +156,7 @@ export function parseRunDistributionArgs(argv: readonly string[]): RunDistributi
   if (since === undefined) throw new CliArgError(`${SINCE_FLAG} <date or ISO time> is required`);
   const sinceMs = Date.parse(since);
   if (Number.isNaN(sinceMs)) throw new CliArgError(`${SINCE_FLAG} "${since}" is not a date`);
-  const evaluator = cli.value(EVALUATOR_FLAG) ?? CONSOLIDATED_PRODUCER;
+  const evaluator = cli.value(EVALUATOR_FLAG) ?? JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED;
   if (!EVALUATOR_PATTERN.test(evaluator)) throw new CliArgError(`${EVALUATOR_FLAG} "${evaluator}" is not an evaluator name`);
   return { sinceMs, evaluator, json: cli.has(JSON_FLAG) };
 }
