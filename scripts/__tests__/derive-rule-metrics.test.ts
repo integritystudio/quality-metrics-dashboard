@@ -3,7 +3,7 @@ import { deriveAll, deriveSessionRecords, deriveSpanRecords, recordsToPost, sess
 import type { LoadedSpans } from '../cloud-trace-source.js';
 import { makeSpan, taskSpan } from './support/spans.js';
 import { HOOK_NAME, HOOK_SPAN_PREFIX } from '../../src/api/api-constants.js';
-import { AGENT_ATTRIBUTES, TOOL_ATTRIBUTES } from '../../src/lib/hook-attributes.js';
+import { AGENT_ATTRIBUTES, SCORED_ROUTER_CATEGORIES, TOOL_ATTRIBUTES } from '../../src/lib/hook-attributes.js';
 import { GENAI_AGENT_ATTRIBUTES, GENAI_TOOL_ATTRIBUTES } from '../../../src/lib/otel/genai-attributes.js';
 import { TIME_MS } from '../../../src/lib/core/units.js';
 
@@ -123,25 +123,47 @@ describe('deriveToolCorrectness cutoff and failure spans', () => {
     expect(records.filter(r => r.evaluationName === 'tool_correctness')).toHaveLength(0);
   });
 
-  it('scores a failure span after the cutoff as 0', () => {
-    const records = deriveSpanRecords(loaded([failureSpan(AFTER_CUTOFF_SEC, { [TOOL_ATTRIBUTES.ERROR_TYPE]: 'connection' })]));
+  it('scores a builtin failure span after the cutoff as 0', () => {
+    const records = deriveSpanRecords(loaded([failureSpan(AFTER_CUTOFF_SEC, {
+      [TOOL_ATTRIBUTES.ROUTER_CATEGORY]: 'builtin',
+      [TOOL_ATTRIBUTES.ERROR_TYPE]: 'connection',
+    })]));
     expect(records.filter(r => r.evaluationName === 'tool_correctness')).toHaveLength(1);
     expect(records.find(r => r.evaluationName === 'tool_correctness')?.scoreValue).toBe(0.0);
   });
 
   it('skips an interrupt failure span', () => {
-    const records = deriveSpanRecords(loaded([failureSpan(AFTER_CUTOFF_SEC, { [TOOL_ATTRIBUTES.IS_INTERRUPT]: true })]));
+    const records = deriveSpanRecords(loaded([failureSpan(AFTER_CUTOFF_SEC, {
+      [TOOL_ATTRIBUTES.ROUTER_CATEGORY]: 'builtin',
+      [TOOL_ATTRIBUTES.IS_INTERRUPT]: true,
+    })]));
     expect(records.filter(r => r.evaluationName === 'tool_correctness')).toHaveLength(0);
   });
 
   it('skips a no_match failure span (lone grep)', () => {
-    const records = deriveSpanRecords(loaded([failureSpan(AFTER_CUTOFF_SEC, { [TOOL_ATTRIBUTES.NO_MATCH]: true })]));
+    const records = deriveSpanRecords(loaded([failureSpan(AFTER_CUTOFF_SEC, {
+      [TOOL_ATTRIBUTES.ROUTER_CATEGORY]: 'builtin',
+      [TOOL_ATTRIBUTES.NO_MATCH]: true,
+    })]));
     expect(records.filter(r => r.evaluationName === 'tool_correctness')).toHaveLength(0);
   });
 
   it('returns no tool_correctness record for a failure span before the cutoff', () => {
-    const records = deriveSpanRecords(loaded([failureSpan(BEFORE_CUTOFF_SEC)]));
+    const records = deriveSpanRecords(loaded([failureSpan(BEFORE_CUTOFF_SEC, { [TOOL_ATTRIBUTES.ROUTER_CATEGORY]: 'builtin' })]));
     expect(records.filter(r => r.evaluationName === 'tool_correctness')).toHaveLength(0);
+  });
+
+  it.each(['agent', 'plugin', 'unknown', ''])('skips a failure span with router category %s', (category) => {
+    // Only 'builtin' and 'mcp' (SCORED_ROUTER_CATEGORIES) are counted failures.
+    const attrs: Record<string, unknown> = category ? { [TOOL_ATTRIBUTES.ROUTER_CATEGORY]: category } : {};
+    const records = deriveSpanRecords(loaded([failureSpan(AFTER_CUTOFF_SEC, attrs)]));
+    expect(records.filter(r => r.evaluationName === 'tool_correctness')).toHaveLength(0);
+  });
+
+  it.each([...SCORED_ROUTER_CATEGORIES])('scores a %s failure span as 0', (category) => {
+    const records = deriveSpanRecords(loaded([failureSpan(AFTER_CUTOFF_SEC, { [TOOL_ATTRIBUTES.ROUTER_CATEGORY]: category })]));
+    expect(records.filter(r => r.evaluationName === 'tool_correctness')).toHaveLength(1);
+    expect(records.find(r => r.evaluationName === 'tool_correctness')?.scoreValue).toBe(0.0);
   });
 });
 

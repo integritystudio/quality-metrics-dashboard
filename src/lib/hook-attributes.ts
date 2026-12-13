@@ -37,7 +37,11 @@ export const TOOL_ATTRIBUTES = {
   ERROR_TYPE: 'integritystudio.tool.error_type',
   IS_INTERRUPT: 'integritystudio.tool.is_interrupt',
   NO_MATCH: 'integritystudio.tool.no_match',
+  ROUTER_CATEGORY: 'integritystudio.tool.router_category',
 } as const;
+
+/** Router categories the hook counts as tool correctness failures (matches hooks' `SCORED_CATEGORIES`). */
+export const SCORED_ROUTER_CATEGORIES: ReadonlySet<string> = new Set(['builtin', 'mcp']);
 
 export const MCP_ATTRIBUTES = {
   SUCCESS: 'integritystudio.mcp.success',

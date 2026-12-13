@@ -25,7 +25,7 @@ import type { AccountRef } from './account-index.js';
 import type { LoadedSpans } from './cloud-trace-source.js';
 import { hrtToISO, hrtToMs, hrtToSeconds } from './hrt.js';
 import { GENAI_AGENT_ATTRIBUTES, GENAI_TOOL_ATTRIBUTES } from '../../src/lib/otel/genai-attributes.js';
-import { AGENT_ATTRIBUTES, MCP_ATTRIBUTES, TASK_ATTRIBUTES, TOOL_ATTRIBUTES } from '../src/lib/hook-attributes.js';
+import { AGENT_ATTRIBUTES, MCP_ATTRIBUTES, SCORED_ROUTER_CATEGORIES, TASK_ATTRIBUTES, TOOL_ATTRIBUTES } from '../src/lib/hook-attributes.js';
 import { SESSION_ATTRIBUTES } from '../../src/lib/otel/constants-otel.js';
 
 /**
@@ -140,6 +140,8 @@ export function deriveToolCorrectness(span: LocalTraceSpan): EvalRecord | null {
   const attrs = span.attributes;
 
   if (isFailure) {
+    // Only builtin and mcp categories are counted failures (matches hooks' SCORED_CATEGORIES).
+    if (!SCORED_ROUTER_CATEGORIES.has(attrString(attrs[TOOL_ATTRIBUTES.ROUTER_CATEGORY]))) return null;
     // Interrupts and lone grep's no_match are not counted tool failures (matches TCV5).
     if (attrs[TOOL_ATTRIBUTES.IS_INTERRUPT] === true || attrs[TOOL_ATTRIBUTES.NO_MATCH] === true) return null;
     const tool = attrString(attrs[GENAI_TOOL_ATTRIBUTES.TOOL_NAME], 'unknown');
