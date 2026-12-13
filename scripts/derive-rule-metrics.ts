@@ -23,7 +23,7 @@ import { DERIVE_POST_WINDOW_DAYS } from './pipeline-stages.js';
 import { TIME_MS } from '../../src/lib/core/units.js';
 import type { AccountRef } from './account-index.js';
 import type { LoadedSpans } from './cloud-trace-source.js';
-import { hrtToISO, hrtToSeconds } from './hrt.js';
+import { hrtToISO, hrtToMs, hrtToSeconds } from './hrt.js';
 import { GENAI_AGENT_ATTRIBUTES, GENAI_TOOL_ATTRIBUTES } from '../../src/lib/otel/genai-attributes.js';
 import { AGENT_ATTRIBUTES, MCP_ATTRIBUTES, TASK_ATTRIBUTES, TOOL_ATTRIBUTES } from '../src/lib/hook-attributes.js';
 import { SESSION_ATTRIBUTES } from '../../src/lib/otel/constants-otel.js';
@@ -92,11 +92,20 @@ export function attrString(value: unknown, fallback = ''): string {
 /** Earliest start a real hook span can have: 2001-09-09, the first 10-digit Unix second. */
 const MIN_PLAUSIBLE_EPOCH_SECONDS = 1_000_000_000;
 
+/**
+ * Hooks 2.2.0 install time (2026-12-13T04:49 UTC), which carries TCV5. Before this instant,
+ * completed span success flags reflected an output scan and were unreliable; after it, every
+ * completed call sets success: true. `deriveToolCorrectness` returns null for spans before this
+ * cutoff, so stored pre-cutoff rows are undisturbed and no row is duplicated.
+ */
+export const TOOL_CORRECTNESS_CUTOFF_MS = Date.parse('2026-12-13T04:49:00.000Z');
+
 /** The Agent tool's pre- and post-tool hook spans; agent completion, handoff_correctness and agent hook latency read them. */
 export const AGENT_PREPARE_SPAN = `${HOOK_SPAN_PREFIX}${HOOK_NAME.AGENT_PREPARE}`;
 export const AGENT_FINALIZE_SPAN = `${HOOK_SPAN_PREFIX}${HOOK_NAME.AGENT_FINALIZE}`;
 const BUILTIN_POST_TOOL_SPAN = `${HOOK_SPAN_PREFIX}${HOOK_NAME.BUILTIN_POST_TOOL}`;
 const MCP_POST_TOOL_SPAN = `${HOOK_SPAN_PREFIX}${HOOK_NAME.MCP_POST_TOOL}`;
+const POST_TOOL_FAILURE_SPAN = `${HOOK_SPAN_PREFIX}${HOOK_NAME.POST_TOOL_FAILURE}`;
 /** `tsc-check` has no `HOOK_NAME` entry. */
 const TSC_CHECK_SPAN = `${HOOK_SPAN_PREFIX}tsc-check`;
 
@@ -124,8 +133,24 @@ const EVALUATION_LATENCY_EVAL_NAME = 'evaluation_latency';
 export const PER_SPAN_METRIC_NAMES: ReadonlySet<string> = new Set([TOOL_CORRECTNESS_CRITERIA.name, EVALUATION_LATENCY_EVAL_NAME]);
 
 export function deriveToolCorrectness(span: LocalTraceSpan): EvalRecord | null {
-  if (!isToolSpan(span)) return null;
+  const isFailure = span.name === POST_TOOL_FAILURE_SPAN;
+  if (!isToolSpan(span) && !isFailure) return null;
+  if (hrtToMs(span.startTime) < TOOL_CORRECTNESS_CUTOFF_MS) return null;
+
   const attrs = span.attributes;
+
+  if (isFailure) {
+    // Interrupts and lone grep's no_match are not counted tool failures (matches TCV5).
+    if (attrs[TOOL_ATTRIBUTES.IS_INTERRUPT] === true || attrs[TOOL_ATTRIBUTES.NO_MATCH] === true) return null;
+    const tool = attrString(attrs[GENAI_TOOL_ATTRIBUTES.TOOL_NAME], 'unknown');
+    const errorType = attrString(attrs[TOOL_ATTRIBUTES.ERROR_TYPE]);
+    return ruleRecord(span, attrString(attrs[SESSION_ATTRIBUTES.ID]), {
+      evaluationName: TOOL_CORRECTNESS_CRITERIA.name,
+      scoreValue: 0.0,
+      explanation: `Tool ${tool} failed${errorType ? `: ${errorType}` : ''}`,
+    });
+  }
+
   const isBuiltin = span.name === BUILTIN_POST_TOOL_SPAN;
   const isMcp = !isBuiltin;
 

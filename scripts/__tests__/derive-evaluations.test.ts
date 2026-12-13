@@ -319,8 +319,9 @@ describe('resolvePostDays', () => {
 
 describe('deriveAll', () => {
   it('stamps each record with the account of the span it scores', () => {
+    // 1797206414 = 2026-12-14T00:00:14Z, after TOOL_CORRECTNESS_CUTOFF_MS, so tool_correctness is scored.
     const toolCall = (spanId: string): TraceSpan =>
-      makeSpan({ spanId, attributes: { [GENAI_TOOL_ATTRIBUTES.TOOL_NAME]: 'Read', [TOOL_ATTRIBUTES.SUCCESS]: true } });
+      makeSpan({ spanId, startTime: [1797206414, 0], endTime: [1797206415, 0], attributes: { [GENAI_TOOL_ATTRIBUTES.TOOL_NAME]: 'Read', [TOOL_ATTRIBUTES.SUCCESS]: true } });
     const accounts = new Map([['span-a', 'OBTOOL_API_KEY'], ['span-b', 'OBTOOL_API_KEY_TEAM']]);
 
     const records = deriveAll({ spans: [toolCall('span-a'), toolCall('span-b')], accounts })
@@ -348,10 +349,10 @@ describe('deriveAll', () => {
 // task tracking never fired. Migration 0019 renamed the stored rows, so derive
 // reads the new keys only.
 
-/** The hooks' own timing of one post-tool call on 2026-09-28. */
+/** Timing for a post-tool span: 2026-12-14T00:00:14Z, after TOOL_CORRECTNESS_CUTOFF_MS. */
 const RENAMED_SPAN_TIMING: Pick<TraceSpan, 'startTime' | 'endTime' | 'duration'> = {
-  startTime: [1790553614, 235000000],
-  endTime: [1790553614, 236463666],
+  startTime: [1797206414, 235000000],
+  endTime: [1797206414, 236463666],
   duration: [0, 1463666],
 };
 
@@ -707,6 +708,17 @@ describe('detectInputDrift', () => {
     expect(detectInputDrift(toolSpans(DRIFT_MIN_TOOL_SPANS, {}), null)).toEqual([
       expect.stringMatching(new RegExp(`^${DAY}: ${DRIFT_MIN_TOOL_SPANS} of ${DRIFT_MIN_TOOL_SPANS} tool spans carry no success flag`)),
     ]);
+  });
+
+  it('does not warn about missing success flags on dates at or after the tool_correctness cutoff', () => {
+    // 2026-12-14 is after the cutoff (2026-12-13T04:49Z); the new rule scores by span type, not the flag.
+    const POST_CUTOFF_DAY_SEC = Date.parse('2026-12-14T12:00:00Z') / TIME_MS.SECOND;
+    const spans = Array.from({ length: DRIFT_MIN_TOOL_SPANS }, (_, i) => ({
+      ...toolSpans(1, {})[0]!,
+      spanId: `post-cutoff-${i}`,
+      startTime: [POST_CUTOFF_DAY_SEC + i, 0] as [number, number],
+    }));
+    expect(detectInputDrift(spans, null)).toEqual([]);
   });
 
   it('checks only the days in scope', () => {

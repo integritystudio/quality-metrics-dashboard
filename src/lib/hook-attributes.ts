@@ -35,6 +35,8 @@ export const TOOL_ATTRIBUTES = {
   SUCCESS: 'integritystudio.tool.success',
   HAS_ERROR: 'integritystudio.tool.has_error',
   ERROR_TYPE: 'integritystudio.tool.error_type',
+  IS_INTERRUPT: 'integritystudio.tool.is_interrupt',
+  NO_MATCH: 'integritystudio.tool.no_match',
 } as const;
 
 export const MCP_ATTRIBUTES = {

@@ -109,6 +109,7 @@ export const HOOK_NAME = {
   /** PostToolUse on a built-in tool and on an MCP tool. */
   BUILTIN_POST_TOOL: 'builtin-post-tool',
   MCP_POST_TOOL: 'mcp-post-tool',
+  POST_TOOL_FAILURE: 'post-tool-failure',
   POST_COMMIT_REVIEW: 'post-commit-review',
   ALERT_EVALUATION: 'telemetry-alert-evaluation',
 } as const;

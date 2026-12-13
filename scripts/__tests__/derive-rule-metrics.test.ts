@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deriveAll, deriveSessionRecords, deriveSpanRecords, recordsToPost, sessionEvidence } from '../derive-rule-metrics.js';
+import { deriveAll, deriveSessionRecords, deriveSpanRecords, recordsToPost, sessionEvidence, TOOL_CORRECTNESS_CUTOFF_MS } from '../derive-rule-metrics.js';
 import type { LoadedSpans } from '../cloud-trace-source.js';
 import { makeSpan, taskSpan } from './support/spans.js';
 import { HOOK_NAME, HOOK_SPAN_PREFIX } from '../../src/api/api-constants.js';
@@ -8,9 +8,9 @@ import { GENAI_AGENT_ATTRIBUTES, GENAI_TOOL_ATTRIBUTES } from '../../../src/lib/
 import { TIME_MS } from '../../../src/lib/core/units.js';
 
 const SECONDS_PER_DAY = TIME_MS.DAY / TIME_MS.SECOND;
-/** After `DERIVE_NO_REPOST_BEFORE_MS`, so no record here is held back. */
-const DAY_ONE = '2026-12-01';
-const DAY_TWO = '2026-12-02';
+/** After `DERIVE_NO_REPOST_BEFORE_MS` and after `TOOL_CORRECTNESS_CUTOFF_MS`, so records are scored and not held back. */
+const DAY_ONE = '2026-12-14';
+const DAY_TWO = '2026-12-15';
 const DAY_ONE_START_SEC = Date.parse(`${DAY_ONE}T12:00:00.000Z`) / TIME_MS.SECOND;
 const ACCOUNT = 'OBTOOL_API_KEY';
 const UNREAD_ATTRIBUTE = 'integritystudio.tool.input_bytes';
@@ -91,6 +91,57 @@ describe('scoring a read split by day', () => {
 
     expect(evidence.map(span => span.spanId)).toEqual(['a2', 'a3', 'a4']);
     expect(evidence.filter(span => UNREAD_ATTRIBUTE in span.attributes || 'events' in span || 'endTime' in span)).toEqual([]);
+  });
+});
+
+describe('deriveToolCorrectness cutoff and failure spans', () => {
+  const AFTER_CUTOFF_SEC = TOOL_CORRECTNESS_CUTOFF_MS / TIME_MS.SECOND + 60;
+  const BEFORE_CUTOFF_SEC = TOOL_CORRECTNESS_CUTOFF_MS / TIME_MS.SECOND - 60;
+
+  function toolSpan(startSec: number, attrs: Record<string, unknown> = {}): ReturnType<typeof makeSpan> {
+    return makeSpan({ startTime: [startSec, 0], endTime: [startSec + 1, 0], duration: [1, 0], attributes: attrs });
+  }
+
+  function failureSpan(startSec: number, attrs: Record<string, unknown> = {}): ReturnType<typeof makeSpan> {
+    return makeSpan({
+      name: `${HOOK_SPAN_PREFIX}${HOOK_NAME.POST_TOOL_FAILURE}`,
+      startTime: [startSec, 0],
+      endTime: [startSec + 1, 0],
+      duration: [1, 0],
+      attributes: attrs,
+    });
+  }
+
+  it('scores a completed span after the cutoff', () => {
+    const records = deriveSpanRecords(loaded([toolSpan(AFTER_CUTOFF_SEC, { [TOOL_ATTRIBUTES.SUCCESS]: true })]));
+    expect(records.filter(r => r.evaluationName === 'tool_correctness')).toHaveLength(1);
+    expect(records.find(r => r.evaluationName === 'tool_correctness')?.scoreValue).toBe(1.0);
+  });
+
+  it('returns no tool_correctness record for a completed span before the cutoff', () => {
+    const records = deriveSpanRecords(loaded([toolSpan(BEFORE_CUTOFF_SEC, { [TOOL_ATTRIBUTES.SUCCESS]: true })]));
+    expect(records.filter(r => r.evaluationName === 'tool_correctness')).toHaveLength(0);
+  });
+
+  it('scores a failure span after the cutoff as 0', () => {
+    const records = deriveSpanRecords(loaded([failureSpan(AFTER_CUTOFF_SEC, { [TOOL_ATTRIBUTES.ERROR_TYPE]: 'connection' })]));
+    expect(records.filter(r => r.evaluationName === 'tool_correctness')).toHaveLength(1);
+    expect(records.find(r => r.evaluationName === 'tool_correctness')?.scoreValue).toBe(0.0);
+  });
+
+  it('skips an interrupt failure span', () => {
+    const records = deriveSpanRecords(loaded([failureSpan(AFTER_CUTOFF_SEC, { [TOOL_ATTRIBUTES.IS_INTERRUPT]: true })]));
+    expect(records.filter(r => r.evaluationName === 'tool_correctness')).toHaveLength(0);
+  });
+
+  it('skips a no_match failure span (lone grep)', () => {
+    const records = deriveSpanRecords(loaded([failureSpan(AFTER_CUTOFF_SEC, { [TOOL_ATTRIBUTES.NO_MATCH]: true })]));
+    expect(records.filter(r => r.evaluationName === 'tool_correctness')).toHaveLength(0);
+  });
+
+  it('returns no tool_correctness record for a failure span before the cutoff', () => {
+    const records = deriveSpanRecords(loaded([failureSpan(BEFORE_CUTOFF_SEC)]));
+    expect(records.filter(r => r.evaluationName === 'tool_correctness')).toHaveLength(0);
   });
 });
 

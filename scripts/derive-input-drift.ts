@@ -9,7 +9,7 @@ import { ascending } from 'd3-array';
 import type { LocalTraceSpan } from '../../src/lib/validation/dashboard-schemas.js';
 import { isSubagentInvocation } from '../../src/lib/otel/invoke-agent-spans.js';
 import { toDateOnly } from '../src/api/api-constants.js';
-import { AGENT_FINALIZE_SPAN, AGENT_PREPARE_SPAN, isToolSpan, toolSuccessOf } from './derive-rule-metrics.js';
+import { AGENT_FINALIZE_SPAN, AGENT_PREPARE_SPAN, isToolSpan, TOOL_CORRECTNESS_CUTOFF_MS, toolSuccessOf } from './derive-rule-metrics.js';
 import { hrtToISO } from './hrt.js';
 
 /** Fewer tool spans than this in a day cannot tell a renamed attribute from a few hooks that failed before recording one. */
@@ -75,6 +75,9 @@ export function detectInputDrift(spans: readonly LocalTraceSpan[], dateScope: Re
   return driftWarnings(tallyDayInputs(spans, dateScope));
 }
 
+/** The UTC date of the `TOOL_CORRECTNESS_CUTOFF_MS` instant; on or after this date the success flag is not read. */
+const TOOL_CORRECTNESS_CUTOFF_DATE = toDateOnly(new Date(TOOL_CORRECTNESS_CUTOFF_MS));
+
 /** `detectInputDrift`'s verdict over tallies already taken, one per date. */
 export function driftWarnings(days: ReadonlyMap<string, DayInput>): string[] {
   const warnings: string[] = [];
@@ -82,7 +85,9 @@ export function driftWarnings(days: ReadonlyMap<string, DayInput>): string[] {
     if (day.agentEvidence > 0 && day.agentMatched === 0) {
       warnings.push(`${date}: ${day.agentEvidence} spans record agent invocations, but none is named ${AGENT_PREPARE_SPAN} or ${AGENT_FINALIZE_SPAN}, so the agent metrics are empty. Were the hook spans renamed?`);
     }
-    if (day.toolSpans >= DRIFT_MIN_TOOL_SPANS && day.toolMissingSuccess / day.toolSpans > DRIFT_MAX_MISSING_SUCCESS_SHARE) {
+    // After the cutoff, deriveToolCorrectness scores by span type, not the success flag; a missing
+    // flag is expected and not a drift signal.
+    if (date < TOOL_CORRECTNESS_CUTOFF_DATE && day.toolSpans >= DRIFT_MIN_TOOL_SPANS && day.toolMissingSuccess / day.toolSpans > DRIFT_MAX_MISSING_SUCCESS_SHARE) {
       warnings.push(`${date}: ${day.toolMissingSuccess} of ${day.toolSpans} tool spans carry no success flag, so tool_correctness scores them as failures. Was the attribute renamed?`);
     }
   }
