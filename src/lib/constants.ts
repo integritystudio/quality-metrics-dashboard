@@ -63,9 +63,10 @@ export const ERROR_RATE_WARNING_THRESHOLD = 0.1;
 /**
  * Evaluation names whose score is a hallucination rate, where higher is worse: the
  * parent's `hallucination` metric (unit `rate`, alerting `above`), and
- * `hallucination_risk`. The same names `obs_hallucination_detection` reads.
+ * `hallucination_risk`, the names `obs_hallucination_detection` reads, plus the
+ * `--per-criterion` judge's QAG rows (`QAG_EVALUATION_NAMES` in the parent).
  */
-export const HALLUCINATION_RISK_EVALUATION_NAMES: ReadonlySet<string> = new Set(['hallucination', 'hallucination_risk']);
+export const HALLUCINATION_RISK_EVALUATION_NAMES: ReadonlySet<string> = new Set(['hallucination', 'hallucination_risk', 'hallucination.qag']);
 /**
  * A hallucination score at or above which one evaluation is flagged. Matches the
  * per-evaluation cutoff `obs_hallucination_detection` uses

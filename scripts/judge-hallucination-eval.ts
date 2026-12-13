@@ -75,6 +75,7 @@ import {
   parseOneShotArgs,
   tableRow,
   scoresByName,
+  perCriterionScoresByCriterion,
   spendCapReason,
   turnProgress,
   writeResults,
@@ -314,7 +315,7 @@ async function main(): Promise<void> {
       errors.push(`skipped, measured spend reached $${MAX_MEASURED_SPEND_USD}`);
     } else {
       try {
-        outcome.perCriterion = scoresByName(await evaluateTurn(judge, turn, new Set(), { judge: judgeSpec }));
+        outcome.perCriterion = perCriterionScoresByCriterion(await evaluateTurn(judge, turn, new Set(), { judge: judgeSpec }));
         outcome.consolidated = scoresByName(
           await evaluateTurnConsolidated(consolidated, turn, new Set(), { stepsCache: caches.consolidated, criteria: { judge: judgeSpec } }),
         );

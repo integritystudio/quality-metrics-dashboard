@@ -13,6 +13,7 @@ import { CliArgError, parseCli, type CliArgs, type CliSpec } from './cli-args.js
 import { resolveJudgeApiKey, JUDGE_API_KEY_ENV, DEFAULT_API_KEY_ENV, type JudgeApiKey } from './judge-credentials.js';
 import type { EvalRecord } from './eval-record.js';
 import { createAnthropicProvider } from './judge-evaluations.js';
+import { criterionOfPerCriterionRecord } from './judge-criteria.js';
 import { createUsageTotals, type JudgeTokenUsage } from './judge-usage.js';
 
 export const YES_FLAG = '--yes';
@@ -213,6 +214,11 @@ export function formatDiff(diff: number | null | undefined): string {
 
 export function scoresByName(records: readonly EvalRecord[]): Record<string, number> {
   return Object.fromEntries(records.map(r => [r.evaluationName, r.scoreValue]));
+}
+
+/** Per-criterion records keyed by the criterion they score, so a QAG row pairs with the consolidated score it is compared to. */
+export function perCriterionScoresByCriterion(records: readonly EvalRecord[]): Record<string, number> {
+  return Object.fromEntries(records.map(r => [criterionOfPerCriterionRecord(r.evaluationName), r.scoreValue]));
 }
 
 /** The pipeline's own provider (structured score output included), with the usage hook. */

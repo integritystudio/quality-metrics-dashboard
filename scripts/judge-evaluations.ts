@@ -87,7 +87,7 @@ import {
   toOTelRecord,
   type EvalRecord,
 } from './eval-record.js';
-import { JUDGE_MAX_TOKENS, JUDGE_TIMEOUT_MS, QAG_MODE_RECORDS } from './judge-criteria.js';
+import { JUDGE_MAX_TOKENS, JUDGE_TIMEOUT_MS, QAG_MODE_RECORDS, perCriterionRecordName } from './judge-criteria.js';
 import { turnJudgedKey } from './judge-dedup.js';
 import { DEFAULT_JUDGE_SPEC, resolveJudgeSpec, type JudgeSpec } from './judge-spec.js';
 import {
@@ -284,8 +284,8 @@ export async function evaluateTurn(
     // do not sum to 1, because a statement the context cannot settle belongs to
     // neither, so hallucination is not `1 - faithfulness`.
     const qagModes: QagVerificationMode[] = [
-      ...(isJudged(JUDGE_METRIC_NAMES.FAITHFULNESS) ? [] : (['faithfulness'] as const)),
-      ...(isJudged(JUDGE_METRIC_NAMES.HALLUCINATION) ? [] : (['fabrication'] as const)),
+      ...(isJudged(QAG_MODE_RECORDS.faithfulness.evalName) ? [] : (['faithfulness'] as const)),
+      ...(isJudged(QAG_MODE_RECORDS.fabrication.evalName) ? [] : (['fabrication'] as const)),
     ];
     if (qagModes.length > 0) await score(async () => {
       try {
@@ -673,7 +673,11 @@ async function main(): Promise<void> {
   if (dropped > 0) console.warn(`[judge] ${dropped} unreadable lines in ${judgePendingFile()} ignored`);
   if (pending.length > 0) console.log(`[judge] ${pending.length} records from a failed post are posted before this run's`);
   addPendingKeys(existingKeys, pending);
-  const select = (keys: Set<string>): TurnSelection => selectTurns(turns, keys, { limit, judge: judgeSpec });
+  const select = (keys: Set<string>): TurnSelection => selectTurns(turns, keys, {
+    limit,
+    judge: judgeSpec,
+    ...(!consolidated && { recordNameOf: perCriterionRecordName }),
+  });
   // A sampled score whose explanation_quality a failed round never recorded: explained again, within the run's limit.
   const metaBacklog: MetaEvalBacklog = { originals: metaEvalBacklog(missingMetaEvals(discovery.metaEvalCandidates, existingKeys, judgeSpec.model), turns, limit), turns };
   console.log(`[judge] meta-evaluation backlog: ${metaBacklog.originals.length} stored scores without explanation_quality`);

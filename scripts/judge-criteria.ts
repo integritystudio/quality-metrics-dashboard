@@ -2,6 +2,7 @@
 
 import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { TIME_MS } from '../../src/lib/core/units.js';
+import { QAG_EVALUATION_NAMES } from '../../src/lib/judge/llm-judge-constants.js';
 import type { QagVerificationMode } from '../../src/lib/judge/llm-as-judge.js';
 
 /**
@@ -11,15 +12,32 @@ import type { QagVerificationMode } from '../../src/lib/judge/llm-as-judge.js';
 export const META_EVAL_ENABLED: boolean = true;
 
 /**
- * How each QAG verification mode is recorded. The judge names the modes after what
- * they measure; the dashboard names the metrics after what they mean, and
- * `fabrication` is recorded as `hallucination` because that is the series every
- * consumer already reads.
+ * How each QAG verification mode is recorded: under its own name, apart from the
+ * `criterion` series the shared G-Eval verdicts fill, so a QAG row neither counts
+ * as that turn's G-Eval score nor is averaged with it. `fabrication` is the QAG
+ * reading of `hallucination`.
  */
 export const QAG_MODE_RECORDS = {
-  faithfulness: { evalName: JUDGE_METRIC_NAMES.FAITHFULNESS, label: 'Faithfulness' },
-  fabrication: { evalName: JUDGE_METRIC_NAMES.HALLUCINATION, label: 'Hallucination' },
-} as const satisfies Record<QagVerificationMode, { evalName: string; label: string }>;
+  faithfulness: { evalName: QAG_EVALUATION_NAMES.FAITHFULNESS, criterion: JUDGE_METRIC_NAMES.FAITHFULNESS, label: 'Faithfulness' },
+  fabrication: { evalName: QAG_EVALUATION_NAMES.HALLUCINATION, criterion: JUDGE_METRIC_NAMES.HALLUCINATION, label: 'Hallucination' },
+} as const satisfies Record<QagVerificationMode, { evalName: string; criterion: string; label: string }>;
+
+const QAG_RECORD_NAME_BY_CRITERION: ReadonlyMap<string, string> = new Map(
+  Object.values(QAG_MODE_RECORDS).map(({ criterion, evalName }) => [criterion, evalName]),
+);
+const CRITERION_BY_QAG_RECORD_NAME: ReadonlyMap<string, string> = new Map(
+  Object.values(QAG_MODE_RECORDS).map(({ criterion, evalName }) => [evalName, criterion]),
+);
+
+/** The name the per-criterion path records a criterion under: QAG's own for the two it scores with QAG. */
+export function perCriterionRecordName(criterionName: string): string {
+  return QAG_RECORD_NAME_BY_CRITERION.get(criterionName) ?? criterionName;
+}
+
+/** The criterion a per-criterion record scores: the inverse of `perCriterionRecordName`. */
+export function criterionOfPerCriterionRecord(recordName: string): string {
+  return CRITERION_BY_QAG_RECORD_NAME.get(recordName) ?? recordName;
+}
 
 export const HAIKU_MODEL = 'claude-haiku-5-5';
 

@@ -191,11 +191,12 @@ describe('SCORE_COLORS', () => {
 describe('hallucination flagging constants', () => {
   // HALLUCINATION_RISK_THRESHOLD and the names duplicate the parent's
   // DEFAULT_HALLUCINATION_THRESHOLD (src/lib/judge/llm-judge-constants.ts) and the
-  // names obs_hallucination_detection reads (src/tools/hallucination-detection.ts).
+  // names obs_hallucination_detection reads (src/tools/hallucination-detection.ts),
+  // plus QAG_EVALUATION_NAMES.HALLUCINATION, which the tool leaves out of its rate.
   // Change them together.
   it('pins the per-evaluation hallucination cutoff and names', () => {
     expect(HALLUCINATION_RISK_THRESHOLD).toBe(EXPECTED_HALLUCINATION_RISK_THRESHOLD);
-    expect([...HALLUCINATION_RISK_EVALUATION_NAMES].toSorted()).toEqual(['hallucination', 'hallucination_risk']);
+    expect([...HALLUCINATION_RISK_EVALUATION_NAMES].toSorted()).toEqual(['hallucination', 'hallucination.qag', 'hallucination_risk']);
   });
 });
 

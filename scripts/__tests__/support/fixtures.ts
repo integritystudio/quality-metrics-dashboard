@@ -1,6 +1,6 @@
 import { JUDGE_METRIC_NAMES, TOOL_ARGUMENTS_CRITERIA, TOOL_CORRECTNESS_CRITERIA, TOOL_INTEGRATION_CRITERIA, TOOL_SELECTION_CRITERIA } from 'observability-toolkit-judge-provider';
 import type { ModelPricingEntry } from '../../../../src/lib/core/constants-models.js';
-import { HAIKU_MODEL } from '../../judge-criteria.js';
+import { HAIKU_MODEL, perCriterionRecordName } from '../../judge-criteria.js';
 import { judgedByKey, turnKeyOf } from '../../judge-dedup.js';
 import type { Turn } from '../../judge-turns.js';
 
@@ -10,7 +10,7 @@ export const TEST_PRICING: ModelPricingEntry = { input: 1, output: 5, provider: 
 /** `toBeCloseTo` digits for USD costs: the default two would pass a fraction-of-a-cent estimate of $0. */
 export const COST_CLOSE_TO_DIGITS = 10;
 
-/** What either LLM judge path writes for a turn with tool results, in emit order. */
+/** What the consolidated path writes for a turn with tool results, in emit order; also the criteria either path scores. */
 export const TOOL_TURN_RECORDS = [
   JUDGE_METRIC_NAMES.RELEVANCE,
   JUDGE_METRIC_NAMES.COHERENCE,
@@ -21,6 +21,9 @@ export const TOOL_TURN_RECORDS = [
   TOOL_ARGUMENTS_CRITERIA.name,
   TOOL_INTEGRATION_CRITERIA.name,
 ];
+
+/** What the per-criterion path writes for the same turn: its QAG rows carry their own names. */
+export const PER_CRITERION_TOOL_TURN_RECORDS = TOOL_TURN_RECORDS.map(name => perCriterionRecordName(name));
 
 /** A short, tool-free turn; each test overrides what it exercises. */
 export function makeTurn(overrides: Partial<Turn> = {}): Turn {

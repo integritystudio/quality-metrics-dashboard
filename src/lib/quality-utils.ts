@@ -205,10 +205,13 @@ export function ordinalToCategory(ordinal: number): LabelFilterCategory {
 type LabelTier = 'excellent' | 'pass' | 'review' | 'fail';
 type LabelVocabulary = Record<LabelTier, string>;
 
+const FAITHFULNESS_LABEL_VOCABULARY: LabelVocabulary = { excellent: 'fully_faithful', pass: 'faithful', review: 'partial', fail: 'unfaithful' };
+
 /** Per-metric labels, every value a key of LABEL_ORDINAL_MAP so the derived label maps to its tier. */
 const METRIC_LABEL_VOCABULARY: Record<string, LabelVocabulary> = {
   relevance: { excellent: 'highly_relevant', pass: 'relevant', review: 'partial', fail: 'irrelevant' },
-  faithfulness: { excellent: 'fully_faithful', pass: 'faithful', review: 'partial', fail: 'unfaithful' },
+  faithfulness: FAITHFULNESS_LABEL_VOCABULARY,
+  'faithfulness.qag': FAITHFULNESS_LABEL_VOCABULARY,
   coherence: { excellent: 'coherent', pass: 'coherent', review: 'partial', fail: 'incoherent' },
 };
 const DEFAULT_LABEL_VOCABULARY: LabelVocabulary = { excellent: 'excellent', pass: 'pass', review: 'partial', fail: 'fail' };

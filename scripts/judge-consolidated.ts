@@ -109,6 +109,11 @@ export type ConsolidatedCriteriaOptions = {
    * so no later run fills the score in.
    */
   onHallucinationGap?: (turn: Turn) => void;
+  /**
+   * The name a criterion's stored row carries, when not the criterion's own: the
+   * per-criterion path's QAG rows. Only the dedup check uses it.
+   */
+  recordNameOf?: (criterionName: string) => string;
 }
 
 // ---------------------------------------------------------------------------
@@ -132,7 +137,8 @@ export function selectCriteria(
   options: ConsolidatedCriteriaOptions = {},
 ): ConsolidatedSelection {
   const judgeModel = judgeOf(options).model;
-  const missing = (name: string): boolean => !existingKeys.has(turnJudgedKey(turn, name, judgeModel));
+  const recordNameOf = options.recordNameOf ?? ((name: string): string => name);
+  const missing = (name: string): boolean => !existingKeys.has(turnJudgedKey(turn, recordNameOf(name), judgeModel));
   const toolCorrectnessMissing = missing(TOOL_CORRECTNESS_CRITERIA.name);
   const asked = (config: JudgeCriterion): boolean => missing(config.name)
     && (!TOOL_SUB_CRITERIA.includes(config) || toolCorrectnessMissing);

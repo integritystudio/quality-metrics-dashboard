@@ -13,7 +13,7 @@ import { turnKeyOf } from '../judge-dedup.js';
 import { evaluatorKindSchema, evaluationCohortSchema } from '../../../src/lib/core/shared-schemas.js';
 import { GENAI_EVALUATION_ATTRIBUTES } from '../../../src/lib/otel/genai-attributes.js';
 import { SESSION_ATTRIBUTES } from '../../../src/lib/otel/constants-otel.js';
-import { makeToolTurn, TOOL_TURN_RECORDS } from './support/fixtures.js';
+import { makeToolTurn, PER_CRITERION_TOOL_TURN_RECORDS } from './support/fixtures.js';
 import { createMockLLM, judgeOver } from './support/mock-judge.js';
 import { SPAN_SESSION, SPAN_START_SEC, taskSpan } from './support/spans.js';
 import { TIME_MS } from '../../../src/lib/core/units.js';
@@ -66,7 +66,7 @@ describe('pipeline contract: derive + judge → sync', () => {
     const attributes = records.map(r => overTheWire(r).attributes);
 
     expect(attributes.map(a => a[GENAI_EVALUATION_ATTRIBUTES.NAME]))
-      .toEqual(['task_completion', ...TOOL_TURN_RECORDS]);
+      .toEqual(['task_completion', ...PER_CRITERION_TOOL_TURN_RECORDS]);
     expect(attributes.filter(a => !isUnitScore(a[GENAI_EVALUATION_ATTRIBUTES.SCORE_VALUE]))).toEqual([]);
     expect(attributes.filter(a => !evaluatorKindSchema.safeParse(a[EVALUATION_ATTRS.EVALUATOR_KIND]).success)).toEqual([]);
     expect(attributes.filter(a => !evaluationCohortSchema.safeParse(a[EVALUATION_ATTRS.COHORT]).success)).toEqual([]);

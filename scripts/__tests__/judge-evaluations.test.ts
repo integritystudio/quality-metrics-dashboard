@@ -37,7 +37,7 @@ import {
   legacyEvaluatorTypeField,
   type EvalRecord,
 } from '../eval-record.js';
-import { HAIKU_MODEL, JUDGE_EFFORT, JUDGE_THINKING, JUDGE_MAX_TOKENS } from '../judge-criteria.js';
+import { HAIKU_MODEL, JUDGE_EFFORT, JUDGE_THINKING, JUDGE_MAX_TOKENS, QAG_MODE_RECORDS } from '../judge-criteria.js';
 import {
   evalFailures,
   classifyJudgeFailure,
@@ -65,7 +65,7 @@ import { TIME_MS } from '../../../src/lib/core/units.js';
 import { GENAI_EVALUATION_ATTRIBUTES } from '../../../src/lib/otel/genai-attributes.js';
 import { SESSION_ATTRIBUTES } from '../../../src/lib/otel/constants-otel.js';
 import { defined } from '../../src/__tests__/support/defined.js';
-import { COST_CLOSE_TO_DIGITS, judgedKeys, makeSizedTurn, makeToolTurn, makeTurn, TOOL_TURN_RECORDS } from './support/fixtures.js';
+import { COST_CLOSE_TO_DIGITS, judgedKeys, makeSizedTurn, makeToolTurn, makeTurn, PER_CRITERION_TOOL_TURN_RECORDS } from './support/fixtures.js';
 import { createMockLLM, judgeOver, mockResponse } from './support/mock-judge.js';
 import { useTempDir } from './support/temp-dir.js';
 import { transcriptMessage, writeJsonl } from './support/transcripts.js';
@@ -459,7 +459,7 @@ describe('evaluateTurn', () => {
   it('judges every criterion for a turn with tool results, as llm-scored normal-cohort records', async () => {
     const evals = await evaluateTurn(judgeOver(createMockLLM()), makeToolTurn(), new Set());
 
-    expect(evals).toMatchObject(TOOL_TURN_RECORDS.map(evaluationName =>
+    expect(evals).toMatchObject(PER_CRITERION_TOOL_TURN_RECORDS.map(evaluationName =>
       ({ evaluationName, evaluatorKind: 'llm', cohort: 'normal', judgeModel: HAIKU_MODEL })));
   });
 
@@ -492,7 +492,7 @@ describe('evaluateTurn', () => {
   it('judges every criterion of a turn whose tool result is over the judge\'s length cap', async () => {
     const turn = makeToolTurn({ toolResults: ['x'.repeat(MAX_TEXT_LENGTH + 1)] });
 
-    expect(await judgedNames(createMockLLM(), turn)).toEqual(TOOL_TURN_RECORDS);
+    expect(await judgedNames(createMockLLM(), turn)).toEqual(PER_CRITERION_TOOL_TURN_RECORDS);
     expect(evalFailures).toEqual({});
   });
 });
@@ -509,6 +509,8 @@ describe('evaluateTurn faithfulness and hallucination', () => {
    * bug from correct behaviour. Counts only the sweep's own calls so the
    * surrounding G-Eval criteria do not pollute the total.
    */
+  const QAG_FAITHFULNESS_NAME = QAG_MODE_RECORDS.faithfulness.evalName;
+  const QAG_HALLUCINATION_NAME = QAG_MODE_RECORDS.fabrication.evalName;
   const QAG_STATEMENTS = ['A', 'B', 'C', 'D'];
   const QAG_ANSWERS = ['yes', 'yes', 'no', 'maybe'];
   const QAG_FAITHFULNESS = QAG_ANSWERS.filter(a => a === 'yes').length / QAG_ANSWERS.length;
@@ -547,8 +549,8 @@ describe('evaluateTurn faithfulness and hallucination', () => {
     const evals = await evaluateTurn(judgeOver(llm), makeToolTurn(), new Set());
 
     // 2 of 4 supported, 1 of 4 contradicted, 1 inconclusive and counted by neither.
-    expect(scoreOf(evals, JUDGE_METRIC_NAMES.FAITHFULNESS)).toBe(QAG_FAITHFULNESS);
-    expect(scoreOf(evals, JUDGE_METRIC_NAMES.HALLUCINATION)).toBe(QAG_HALLUCINATION);
+    expect(scoreOf(evals, QAG_FAITHFULNESS_NAME)).toBe(QAG_FAITHFULNESS);
+    expect(scoreOf(evals, QAG_HALLUCINATION_NAME)).toBe(QAG_HALLUCINATION);
     expect(sweepCalls()).toBe(SINGLE_SWEEP_CALLS);
   });
 
@@ -556,11 +558,23 @@ describe('evaluateTurn faithfulness and hallucination', () => {
     const { llm, sweepCalls } = createQagLLM();
     const turn = makeToolTurn();
 
-    const evals = await evaluateTurn(judgeOver(llm), turn, judgedKeys(turn, [JUDGE_METRIC_NAMES.FAITHFULNESS]));
+    const evals = await evaluateTurn(judgeOver(llm), turn, judgedKeys(turn, [QAG_FAITHFULNESS_NAME]));
 
-    expect(evals.map(e => e.evaluationName)).not.toContain(JUDGE_METRIC_NAMES.FAITHFULNESS);
+    expect(evals.map(e => e.evaluationName)).not.toContain(QAG_FAITHFULNESS_NAME);
     // The score is the fabrication tally, not the faithfulness one it sits beside.
-    expect(scoreOf(evals, JUDGE_METRIC_NAMES.HALLUCINATION)).toBe(QAG_HALLUCINATION);
+    expect(scoreOf(evals, QAG_HALLUCINATION_NAME)).toBe(QAG_HALLUCINATION);
+    expect(sweepCalls()).toBe(SINGLE_SWEEP_CALLS);
+  });
+
+  it('still runs the sweep on a turn the shared G-Eval verdicts already scored', async () => {
+    const { llm, sweepCalls } = createQagLLM();
+    const turn = makeToolTurn();
+    const gEvalScored = judgedKeys(turn, [JUDGE_METRIC_NAMES.FAITHFULNESS, JUDGE_METRIC_NAMES.HALLUCINATION]);
+
+    const evals = await evaluateTurn(judgeOver(llm), turn, gEvalScored);
+
+    expect(scoreOf(evals, QAG_FAITHFULNESS_NAME)).toBe(QAG_FAITHFULNESS);
+    expect(scoreOf(evals, QAG_HALLUCINATION_NAME)).toBe(QAG_HALLUCINATION);
     expect(sweepCalls()).toBe(SINGLE_SWEEP_CALLS);
   });
 
@@ -569,8 +583,8 @@ describe('evaluateTurn faithfulness and hallucination', () => {
 
     // One shared failure, two metrics missing — recording it once would leave the
     // hallucination series looking merely absent rather than failed.
-    expect(evalFailures).toEqual({ [JUDGE_METRIC_NAMES.FAITHFULNESS]: 1, [JUDGE_METRIC_NAMES.HALLUCINATION]: 1 });
-    expect(names).not.toContain(JUDGE_METRIC_NAMES.HALLUCINATION);
+    expect(evalFailures).toEqual({ [QAG_FAITHFULNESS_NAME]: 1, [QAG_HALLUCINATION_NAME]: 1 });
+    expect(names).not.toContain(QAG_HALLUCINATION_NAME);
   });
 });
 
@@ -936,7 +950,7 @@ describe('evaluateTurnsBatched', () => {
     const perTurn = await evaluateTurnsBatched(provider, judgeOver(provider), turns, { existingKeys: new Set() });
 
     expect(flush).toHaveBeenCalledTimes(1);
-    expect(perTurn.map(evals => evals.map(e => e.evaluationName).toSorted())).toEqual([PLAIN_CRITERIA.toSorted(), TOOL_TURN_RECORDS.toSorted()]);
+    expect(perTurn.map(evals => evals.map(e => e.evaluationName).toSorted())).toEqual([PLAIN_CRITERIA.toSorted(), PER_CRITERION_TOOL_TURN_RECORDS.toSorted()]);
     expect(evalFailures).toEqual({});
   });
 

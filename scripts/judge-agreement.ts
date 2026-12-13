@@ -57,6 +57,7 @@ import {
   formatRate,
   parseOneShotArgs,
   scoresByName,
+  perCriterionScoresByCriterion,
   spendCapReason,
   tableRow,
   turnProgress,
@@ -416,7 +417,7 @@ async function main(): Promise<void> {
       consolidated: {},
     };
     try {
-      outcome.perCriterion = scoresByName(await evaluateTurn(judge, turn, new Set(), { judge: judgeSpec }));
+      outcome.perCriterion = perCriterionScoresByCriterion(await evaluateTurn(judge, turn, new Set(), { judge: judgeSpec }));
       outcome.consolidated = scoresByName(await evaluateTurnConsolidated(consolidatedJudge, turn, new Set(), { stepsCache, criteria: { judge: judgeSpec } }));
     } catch (err) {
       outcome.error = describeUnknown(err);

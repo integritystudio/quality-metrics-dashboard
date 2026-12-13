@@ -37,6 +37,8 @@ export type SelectOptions = {
   env?: NodeJS.ProcessEnv;
   /** The run's judge: a turn counts as judged only for its model. Defaults to DEFAULT_JUDGE_SPEC. */
   judge?: JudgeSpec;
+  /** The name the run records a criterion under, when not the criterion's own; forwarded to `selectCriteria`. */
+  recordNameOf?: (criterionName: string) => string;
 }
 
 export type TurnSelection = {
@@ -60,9 +62,10 @@ function deliverySecret(turn: Turn): string | null {
 export function turnSkip(
   turn: Turn,
   existingKeys: Set<string>,
-  opts: Pick<SelectOptions, 'env' | 'judge'>,
+  opts: Pick<SelectOptions, 'env' | 'judge' | 'recordNameOf'>,
 ): TurnSkip | undefined {
-  if (selectCriteria(turn, existingKeys, opts.judge ? { judge: opts.judge } : {}).recordNames.length === 0) return 'judged';
+  const criteriaOptions = { ...(opts.judge && { judge: opts.judge }), ...(opts.recordNameOf && { recordNameOf: opts.recordNameOf }) };
+  if (selectCriteria(turn, existingKeys, criteriaOptions).recordNames.length === 0) return 'judged';
   const secret = deliverySecret(turn);
   if (secret === null) return 'withheld';
   return asString((opts.env ?? process.env)[secret]) ? undefined : 'held-for-key';

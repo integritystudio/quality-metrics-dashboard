@@ -37,7 +37,7 @@ import { startRecordingServer, type RecordingServer } from './support/recording-
 import { RELEVANCE_CRITERIA, COHERENCE_CRITERIA, type LLMJudge } from '../../../src/lib/judge/llm-judge-config.js';
 import { LLMRateLimitError } from '../../../src/lib/judge/llm-judge-security.js';
 import { G_EVAL_MAX_SCORE, G_EVAL_MIN_SCORE } from '../../../src/lib/judge/llm-judge-constants.js';
-import { judgedKeys, makeTurn as makeBaseTurn, TOOL_TURN_RECORDS } from './support/fixtures.js';
+import { judgedKeys, makeTurn as makeBaseTurn, PER_CRITERION_TOOL_TURN_RECORDS, TOOL_TURN_RECORDS } from './support/fixtures.js';
 import { defined } from '../../src/__tests__/support/defined.js';
 
 const USER_TEXT = 'Fix the login bug in auth.ts';
@@ -133,6 +133,12 @@ describe('selectCriteria', () => {
     const turn = toolTurn();
     const selection = selectCriteria(turn, judgedKeys(turn, TOOL_TURN_RECORDS.filter(n => n !== JUDGE_METRIC_NAMES.HALLUCINATION)));
     expect(selection.recordNames).toEqual([JUDGE_METRIC_NAMES.HALLUCINATION]);
+  });
+
+  it('still asks faithfulness and hallucination of a turn the per-criterion path scored with QAG', () => {
+    const turn = toolTurn();
+    const selection = selectCriteria(turn, judgedKeys(turn, PER_CRITERION_TOOL_TURN_RECORDS));
+    expect(selection.recordNames).toEqual([JUDGE_METRIC_NAMES.FAITHFULNESS, JUDGE_METRIC_NAMES.HALLUCINATION]);
   });
 
   it('skips the tool sub-criteria when tool_correctness already exists, as evaluateTurn does', () => {
