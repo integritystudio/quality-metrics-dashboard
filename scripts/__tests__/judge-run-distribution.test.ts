@@ -1,6 +1,6 @@
+import { JUDGE_PRODUCERS } from 'observability-toolkit-judge-provider';
 import { describe, expect, it } from 'vitest';
 import { CliArgError } from '../cli-args.js';
-import { CONSOLIDATED_PRODUCER } from '../judge-consolidated.js';
 import {
   EVALUATOR_FLAG,
   JSON_FLAG,
@@ -77,14 +77,14 @@ describe('summarizeRuns', () => {
 
 describe('receiptGroupsSql', () => {
   it('filters on the evaluator and receipt time and flags the judge identity attributes', () => {
-    const sql = receiptGroupsSql(CONSOLIDATED_PRODUCER, SINCE_MS);
-    expect(sql).toContain(`evaluator = '${CONSOLIDATED_PRODUCER}'`);
+    const sql = receiptGroupsSql(JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED, SINCE_MS);
+    expect(sql).toContain(`evaluator = '${JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED}'`);
     expect(sql).toContain(`>= ${SINCE_MS}`);
     expect(sql).toContain("LIKE '%integritystudio.evaluation.judge.%'");
   });
 
   it('also flags the identity a webhook row keeps under its metadata keys', () => {
-    const sql = receiptGroupsSql(CONSOLIDATED_PRODUCER, SINCE_MS);
+    const sql = receiptGroupsSql(JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED, SINCE_MS);
     for (const key of ['judgeProvider', 'judgeTier', 'judgePromptVersion', 'judgeMode']) {
       expect(sql).toContain(`OR attributes LIKE '%"${key}"%'`);
     }
@@ -96,7 +96,7 @@ describe('parseRunDistributionArgs', () => {
   it('defaults the evaluator to the consolidated judge', () => {
     expect(parseRunDistributionArgs([SINCE_FLAG, '2026-11-21'])).toEqual({
       sinceMs: Date.parse('2026-11-21'),
-      evaluator: CONSOLIDATED_PRODUCER,
+      evaluator: JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED,
       json: false,
     });
   });

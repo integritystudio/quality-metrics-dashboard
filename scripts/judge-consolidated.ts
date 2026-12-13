@@ -9,14 +9,14 @@
  * criterion through `output_config` (structured outputs). It then produces
  * the same records the per-criterion path produces: same evaluation names,
  * 1–5 → 0–1 normalization, dedup keys, cohort and judge model — but its OWN
- * producer, see CONSOLIDATED_PRODUCER.
+ * producer, see JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED.
  *
  * Where it differs from the per-criterion path:
  * - `faithfulness` and `hallucination` are G-Eval verdicts on FAITHFULNESS_CRITERIA
  *   and HALLUCINATION_CRITERIA; the per-criterion path's QAG sweep scores both.
  * - Evaluation steps are generated once per criterion per run
  *   (`EvaluationStepsCache`), since they depend only on the criteria text.
- * - The mode is recorded in `evaluator` (CONSOLIDATED_PRODUCER); `EvalRecord`
+ * - The mode is recorded in `evaluator` (JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED); `EvalRecord`
  *   has no slot for a `judge.method` attribute.
  *
  * The criteria, the prompt, the reply schema and its parser are
@@ -32,7 +32,7 @@
  * with the per-criterion path, judge-quality-eval.ts distance from a reference.
  */
 
-import { buildConsolidatedSchema, buildMultiCriterionPrompt, buildStepsPrompt, EVERY_TURN_CRITERIA, JUDGE_METRIC_NAMES, parseConsolidatedResponse, requireEvaluationSteps, TOOL_CORRECTNESS_CRITERIA, TOOL_SUB_CRITERIA, TOOL_TURN_CRITERIA, toNormalizedScore, toStoredScore, VERDICT_PARSE_FAILURE, VerdictParseError, type GenerateOptions, type GenerateResult, type JudgeCriterion, type LLMProvider, type ParsedConsolidatedResponse, type PreparedCriterion, type ResponseJsonSchema } from 'observability-toolkit-judge-provider';
+import { buildConsolidatedSchema, buildMultiCriterionPrompt, buildStepsPrompt, EVERY_TURN_CRITERIA, JUDGE_METRIC_NAMES, JUDGE_PRODUCERS, parseConsolidatedResponse, requireEvaluationSteps, TOOL_CORRECTNESS_CRITERIA, TOOL_SUB_CRITERIA, TOOL_TURN_CRITERIA, toNormalizedScore, toStoredScore, VERDICT_PARSE_FAILURE, VerdictParseError, type GenerateOptions, type GenerateResult, type JudgeCriterion, type LLMProvider, type ParsedConsolidatedResponse, type PreparedCriterion, type ResponseJsonSchema } from 'observability-toolkit-judge-provider';
 import { settleBatchedTurns, type BatchLLMProvider } from './judge-batch-provider.js';
 import type { LLMJudge } from '../../src/lib/judge/llm-judge-config.js';
 import { sanitizeForPrompt, sanitizeContextArray } from '../../src/lib/judge/llm-as-judge.js';
@@ -62,17 +62,6 @@ import { toJudgeTokenUsage, type JudgeTokenUsage } from './judge-usage.js';
 export const CONSOLIDATED_MAX_TOKENS = 8192;
 /** A synchronous consolidated call's budget, each attempt: the per-criterion one, scaled by the larger output budget. */
 export const CONSOLIDATED_TIMEOUT_MS = JUDGE_TIMEOUT_MS * (CONSOLIDATED_MAX_TOKENS / JUDGE_MAX_TOKENS);
-/**
- * Producer written on every record this module builds.
- *
- * Deliberately NOT the per-criterion path's `PRODUCER`. The two paths measure
- * `faithfulness` and `hallucination` with different instruments — G-Eval and an
- * inversion here, a QAG sweep and a fabrication tally there — so records from
- * the two are not interchangeable samples of one series. Records before
- * 2026-09-22 carry `PRODUCER` whichever path wrote them. This is the only
- * field in `EvalRecord` free enough to tell the two apart.
- */
-export const CONSOLIDATED_PRODUCER = 'dashboard:judge-consolidated';
 
 export {
   buildConsolidatedSchema,
@@ -299,7 +288,7 @@ export function verdictRecords(
     const score = toStoredScore(name, toNormalizedScore(verdict.score));
     const explanation = verdict.reasoning.trim()
       || `${name}: ${score.toFixed(SCORE_PREVIEW_DECIMALS)} for session ${sessionPreview}`;
-    records.push(judgeRecord(turn, CONSOLIDATED_PRODUCER, judge, { evaluationName: name, scoreValue: score, explanation }));
+    records.push(judgeRecord(turn, JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED, judge, { evaluationName: name, scoreValue: score, explanation }));
   }
   return { records, missing };
 }

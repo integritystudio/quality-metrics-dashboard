@@ -16,7 +16,10 @@ export function turnKeyOf(at: string | number): string {
  * The dedup set holds one key per criterion a model judged on a turn,
  * `${sessionId}:${evaluationName}:${turnKey}@${judgeModel}`
  * (JUDGE-MODEL-METADATA-ONLY), so a turn Haiku judged is still judged by a
- * different model.
+ * different model. Intentional: each model keeps its own series, and every
+ * judge producer's rows count, the hooks judge's included. A hooks row stops a
+ * run of its own model only, so a turn the hooks scored with their local
+ * model is still scored by the Workflow's Haiku, once.
  */
 export function judgedByKey(sessionId: string, evaluationName: string, turnKey: string, judgeModel: string): string {
   return `${sessionId}:${evaluationName}:${turnKey}@${judgeModel}`;

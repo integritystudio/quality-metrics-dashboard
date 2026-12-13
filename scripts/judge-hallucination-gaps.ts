@@ -5,7 +5,7 @@
  * record in `logs-<today>.jsonl`, which the span shipper carries.
  */
 
-import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
+import { JUDGE_METRIC_NAMES, JUDGE_PRODUCERS } from 'observability-toolkit-judge-provider';
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -17,7 +17,6 @@ import { IDENTITY_KEY_REF_FIELD } from './account-index.js';
 import { EVALUATION_SERVICE_NAME } from './evaluation-delivery.js';
 import { getTelemetryDir } from './evaluation-constants.js';
 import { toHrTime, type HrTime } from './evaluation-events.js';
-import { CONSOLIDATED_PRODUCER } from './judge-consolidated.js';
 import type { Turn } from './judge-turns.js';
 import { LOGS_FILE_PREFIX, datedJsonlName } from './telemetry-files.js';
 
@@ -55,7 +54,7 @@ export function toHallucinationGapLine(turn: Turn, judgeModel: string, observedM
       [SESSION_ATTRIBUTES.ID]: turn.sessionId,
       [TURN_TIMESTAMP_ATTRIBUTE]: turn.timestamp,
       [GENAI_EVALUATION_ATTRIBUTES.NAME]: JUDGE_METRIC_NAMES.HALLUCINATION,
-      [GENAI_EVALUATION_ATTRIBUTES.EVALUATOR]: CONSOLIDATED_PRODUCER,
+      [GENAI_EVALUATION_ATTRIBUTES.EVALUATOR]: JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED,
       [INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES.JUDGE_MODEL]: judgeModel,
     },
     ...(turn.traceId && { traceId: turn.traceId }),

@@ -21,7 +21,7 @@
  *   locally but never delivered is judged again, and this time posted.
  */
 
-import { inMetaEvalSample, isMetaEvalTarget, JUDGE_METRIC_NAMES, META_EVAL_ORIGINAL_EVALUATION_ATTR } from 'observability-toolkit-judge-provider';
+import { DASHBOARD_JUDGE_PRODUCERS, inMetaEvalSample, isMetaEvalTarget, JUDGE_METRIC_NAMES, JUDGED_SET_PRODUCERS, META_EVAL_ORIGINAL_EVALUATION_ATTR } from 'observability-toolkit-judge-provider';
 import type { EvaluationResult } from '../../src/backends/index.js';
 import type { CloudTurn } from '../../src/backends/cloud.js';
 import type { TurnContentRecord } from '../../src/lib/validation/api-schemas.js';
@@ -29,25 +29,12 @@ import { IDENTITY_KEY_REF_FIELD, indexSpanRecords, type AccountIndex } from './a
 import { dateScopeBounds, loadCloudSpans, queryEachAccount, type LoadedSpans } from './cloud-trace-source.js';
 import { msToNs, nsToMs } from './hrt.js';
 import { toDateOnly } from '../src/api/api-constants.js';
-import { CONSOLIDATED_PRODUCER } from './judge-consolidated.js';
-import { NORMAL_COHORT, PRODUCER, type EvalRecord } from './eval-record.js';
+import { NORMAL_COHORT, type EvalRecord } from './eval-record.js';
 import type { EvaluationPayload } from './evaluation-delivery.js';
 import { META_EVAL_ENABLED } from './judge-criteria.js';
 import { turnKeyOf, addJudgedKey, judgedByKey, metaEvaluationKeyName, sessionTurnKey } from './judge-dedup.js';
 import { type Turn } from './judge-turns.js';
 import { TRANSCRIPT_DIRS, scanTranscriptDirs, type TranscriptInfo } from './transcript-turns.js';
-
-/**
- * The hook-side T2 judge in `~/.claude` (`hooks/lib/quality/quality-evaluator.ts`). Its records are
- * timestamped at the judged turn's prompt and carry the judge model, so they key like this judge's.
- */
-const HOOK_JUDGE_PRODUCER = 'hook:stop-quality-evaluation';
-
-/** This judge's producers, per-criterion and consolidated: the scores its meta-evaluation explains. */
-export const DASHBOARD_JUDGE_PRODUCERS = [PRODUCER, CONSOLIDATED_PRODUCER] as const;
-
-/** Every producer whose judge rows count as already judged: this judge's, and the hook judge. */
-const JUDGE_PRODUCERS = [...DASHBOARD_JUDGE_PRODUCERS, HOOK_JUDGE_PRODUCER] as const;
 
 const META_EVAL_TARGET_PRODUCERS: ReadonlySet<string> = new Set(DASHBOARD_JUDGE_PRODUCERS);
 
@@ -217,7 +204,7 @@ export function transcriptsForSessions(
 /** Judge rows from every account in `env` whose event time can fall on or after `fromMs`. */
 async function loadJudgedRows(fromMs: number, env: NodeJS.ProcessEnv): Promise<EvaluationResult[]> {
   const rows: EvaluationResult[] = [];
-  for (const evaluator of JUDGE_PRODUCERS) {
+  for (const evaluator of JUDGED_SET_PRODUCERS) {
     // eslint-disable-next-line no-await-in-loop -- each producer is itself a multi-account sweep; they run one at a time
     const perAccount = await queryEachAccount(
       env,

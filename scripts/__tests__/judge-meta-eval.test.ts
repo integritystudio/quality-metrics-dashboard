@@ -1,9 +1,9 @@
-import { EXPLANATION_QUALITY_CRITERIA, G_EVAL_SCORE_SCHEMA, JUDGE_METRIC_NAMES, META_EVAL_ORIGINAL_EVALUATION_ATTR, META_EVAL_SAMPLE_RATE, type GenerateOptions } from 'observability-toolkit-judge-provider';
+import { EXPLANATION_QUALITY_CRITERIA, G_EVAL_SCORE_SCHEMA, JUDGE_METRIC_NAMES, JUDGE_PRODUCERS, META_EVAL_ORIGINAL_EVALUATION_ATTR, META_EVAL_SAMPLE_RATE, type GenerateOptions } from 'observability-toolkit-judge-provider';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Readable } from 'node:stream';
 import type Anthropic from '@anthropic-ai/sdk';
 import { createBatchProvider, type BatchClient } from '../judge-batch-provider.js';
-import { CONSOLIDATED_MAX_TOKENS, CONSOLIDATED_PRODUCER } from '../judge-consolidated.js';
+import { CONSOLIDATED_MAX_TOKENS } from '../judge-consolidated.js';
 import { createLLMJudge } from '../judge-evaluations.js';
 import type { LLMJudge } from '../../../src/lib/judge/llm-judge-config.js';
 import { toOTelRecord, type EvalRecord } from '../eval-record.js';
@@ -33,7 +33,7 @@ const OTHER_JUDGE_MODEL = 'claude-other-model';
 const verdict = JSON.stringify({ reasoning: META_REASONING, score: META_SCORE });
 
 function baseRecords(turn: Turn): EvalRecord[] {
-  return [JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE].map(evaluationName => judgeRecord(turn, CONSOLIDATED_PRODUCER, DEFAULT_JUDGE_SPEC, {
+  return [JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE].map(evaluationName => judgeRecord(turn, JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED, DEFAULT_JUDGE_SPEC, {
     evaluationName,
     scoreValue: RELEVANCE_SCORE,
     explanation: RELEVANCE_EXPLANATION,
@@ -107,7 +107,7 @@ describe('metaEvaluateRecords', () => {
       evaluationName: META,
       scoreValue: META_SCORE_NORMALIZED,
       explanation: META_REASONING,
-      evaluator: CONSOLIDATED_PRODUCER,
+      evaluator: JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED,
       sessionId: turn.sessionId,
       timestamp: turn.timestamp,
       judgeModel: DEFAULT_JUDGE_SPEC.model,

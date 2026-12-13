@@ -34,6 +34,7 @@
 
 import {
   JUDGE_METRIC_NAMES,
+  JUDGE_PRODUCERS,
   TOOL_ARGUMENTS_CRITERIA,
   TOOL_CORRECTNESS_CRITERIA,
   TOOL_INTEGRATION_CRITERIA,
@@ -79,7 +80,6 @@ import { reportHallucinationGaps } from './judge-hallucination-gaps.js';
 import { formatPostSummary, postRoutedRecords, routeEvaluationRecords, undeliveredCount, type RoutedRecord } from './post-evaluations.js';
 import { addPendingKeys, judgePendingFile, readPendingEvaluations, writePendingEvaluations } from './judge-pending.js';
 import {
-  PRODUCER,
   SCORE_PREVIEW_DECIMALS,
   SESSION_ID_PREVIEW_LEN,
   EVAL_SCORE_PRECISION,
@@ -200,7 +200,7 @@ export function createLLMJudge(llm: LLMProvider, batch = false, syncTimeoutMs: n
   return new LLMJudge(llm, {
     timeoutMs: batch ? BATCH_MODE_JUDGE_TIMEOUT_MS : syncTimeoutMs,
     maxRetries: batch ? BATCH_MODE_MAX_RETRIES : SYNC_MODE_MAX_RETRIES,
-    evaluator: PRODUCER,
+    evaluator: JUDGE_PRODUCERS.DASHBOARD,
     evaluatorType: LLM_EVALUATOR_TYPE,
     logger: {
       warn: (msg) => console.warn(`  [warn] ${msg}`),
@@ -242,7 +242,7 @@ export async function evaluateTurn(
   const judgeSpec = options.judge ?? DEFAULT_JUDGE_SPEC;
   const isJudged = (evalName: string): boolean => existingKeys.has(turnJudgedKey(turn, evalName, judgeSpec.model));
   const record = (evalName: string, value: number, reason: string): void => {
-    evals.push(judgeRecord(turn, PRODUCER, judgeSpec, { evaluationName: evalName, scoreValue: value, explanation: reason }));
+    evals.push(judgeRecord(turn, JUDGE_PRODUCERS.DASHBOARD, judgeSpec, { evaluationName: evalName, scoreValue: value, explanation: reason }));
   };
   const fail = (evalName: string, err: unknown): void => trackFailure(evalName, err, sessionPreview);
   const fallbackReason = (label: string, value: number): string =>
