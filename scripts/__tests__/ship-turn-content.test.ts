@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { startRecordingServer, inOrder, type RecordingServer } from './support/recording-server.js';
-import { disabledCategoriesByAccount, formatPreview, formatPrivacyStatus, planShipment, sendPlan, toTurnContentRecord, type ShipmentPlan } from '../ship-turn-content.js';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { clientLevelRefusal, disabledCategoriesByAccount, formatPreview, formatPrivacyStatus, planShipment, sendPlan, toTurnContentRecord, type ShipmentPlan } from '../ship-turn-content.js';
 import { CONTENT_LEVEL_POLICIES } from '../../../src/lib/privacy/content-level.js';
 import { DENIED_PATH_PLACEHOLDER, EMPTY_REDACTION_CLIENT_CONFIG, loadRedactionClientConfig } from '../../../src/lib/privacy/client-config.js';
 import { turnFromRecord, turnsFromCloudRows } from '../judge-cloud-source.js';
@@ -224,6 +227,18 @@ describe('what a user can see of the redaction applied', () => {
       expect(formatPrivacyStatus(ACCOUNT, PLANNED_TURNS, { error: 'HTTP 401' })).toContain('content level unknown (HTTP 401)');
     });
 
+    it('sends nothing when the client\'s own level is metadata, set in the environment or only in settings.json', () => {
+      const emptyDir = mkdtempSync(join(tmpdir(), 'claude-config-empty-'));
+      expect(clientLevelRefusal({ CLAUDE_CONFIG_DIR: emptyDir })).toBeUndefined();
+      expect(clientLevelRefusal({ CLAUDE_CONFIG_DIR: emptyDir, OBTOOL_CONTENT_LEVEL: 'redacted' })).toBeUndefined();
+      expect(clientLevelRefusal({ CLAUDE_CONFIG_DIR: emptyDir, OBTOOL_CONTENT_LEVEL: 'metadata' })).toContain("'metadata' (from environment)");
+      // A typo must not ship turns.
+      expect(clientLevelRefusal({ CLAUDE_CONFIG_DIR: emptyDir, OBTOOL_CONTENT_LEVEL: 'of' })).toContain("'of' names no level");
+
+      const configDir = mkdtempSync(join(tmpdir(), 'claude-config-'));
+      writeFileSync(join(configDir, 'settings.json'), JSON.stringify({ env: { OBTOOL_CONTENT_LEVEL: 'metadata' } }));
+      expect(clientLevelRefusal({ CLAUDE_CONFIG_DIR: configDir })).toContain(join(configDir, 'settings.json'));
+    });
   });
 });
 

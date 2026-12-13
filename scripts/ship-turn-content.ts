@@ -21,6 +21,8 @@
  * (redacted text only), and asks obtool-api (`GET /v1/privacy`) for each
  * account's content level, so a user sees what would leave before it does.
  * Needs OBTOOL_INGEST_URL, OBTOOL_API_URL and the OBTOOL_API_KEY* account keys.
+ * OBTOOL_CONTENT_LEVEL=metadata (environment, then settings.json `env`) sends
+ * no turns at all: at that level no prompt or model text leaves the machine.
  * OBTOOL_REDACTION_CONFIG may name a JSON file of extra redaction
  * (`customRules`, `pathDenylist`; src/lib/privacy/client-config.ts). A file
  * that cannot be read or fails a check stops the run before anything is sent.
@@ -36,7 +38,7 @@ import {
 } from '../../src/lib/core/obtool-contract.js';
 import { redactText, REDACTION_RULESET_VERSION, REDACTION_TRUNCATION_SENTINEL } from '../../src/lib/privacy/content-redaction.js';
 import { unredactedCategories, type RedactionCategory } from '../../src/lib/privacy/redaction-patterns.js';
-import { isDisableableCategory, type DisableableRedactionCategory } from '../../src/lib/privacy/content-level.js';
+import { CONTENT_LEVEL_ENV, CONTENT_LEVEL_POLICIES, isDisableableCategory, type DisableableRedactionCategory } from '../../src/lib/privacy/content-level.js';
 import {
   DENIED_PATH_PLACEHOLDER,
   EMPTY_REDACTION_CLIENT_CONFIG,
@@ -44,7 +46,7 @@ import {
   withholdDeniedPathResults,
   type RedactionClientConfig,
 } from '../../src/lib/privacy/client-config.js';
-import { fetchPrivacyStatus, readRedactionClientConfigFile } from '../../src/lib/privacy/privacy-status.js';
+import { fetchPrivacyStatus, readClientContentLevel, readRedactionClientConfigFile } from '../../src/lib/privacy/privacy-status.js';
 import { turnContentKey, type PrivacyStatus, type TurnContentRecord, type TurnToolPart } from '../../src/lib/validation/api-schemas.js';
 import { getAccountKey, getApiUrl } from '../../src/lib/core/constants.js';
 import { describeUnknown } from '../../src/lib/core/describe-unknown.js';
@@ -370,6 +372,19 @@ export function disabledCategoriesByAccount(statuses: ReadonlyMap<string, Accoun
   return result;
 }
 
+/**
+ * Why this machine sends no turns, or undefined when it may: the client's own
+ * content level (`OBTOOL_CONTENT_LEVEL`, environment then settings.json `env`,
+ * as the hooks read it) keeps turn text on the machine at `metadata`. A value
+ * naming no level counts as `metadata`.
+ */
+export function clientLevelRefusal(env: NodeJS.ProcessEnv): string | undefined {
+  const client = readClientContentLevel(env);
+  if (CONTENT_LEVEL_POLICIES[client.level].storesTurnText) return undefined;
+  const unrecognized = client.unrecognized === undefined ? '' : `; '${client.unrecognized}' names no level`;
+  return `${CONTENT_LEVEL_ENV} is '${client.level}' (from ${client.source}${unrecognized}): no turn text leaves this machine, nothing sent`;
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const { dryRun, previewLimit } = exitOnCliArgError(`${CLI_PREFIX} Error:`, () => {
@@ -389,6 +404,12 @@ async function main(): Promise<void> {
     // Not a soft exit: the run would ship without rules the user asked for, and only they can fix the file.
     console.error(`${CLI_PREFIX} ${REDACTION_CONFIG_ENV} refused, nothing sent: ${describeUnknown(err)}`);
     process.exitCode = 1;
+    return;
+  }
+
+  const clientLevel = clientLevelRefusal(env);
+  if (clientLevel !== undefined) {
+    console.log(`${CLI_PREFIX} ${clientLevel}`);
     return;
   }
 
