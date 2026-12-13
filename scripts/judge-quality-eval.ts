@@ -47,6 +47,7 @@ import { transcriptsForSessions } from './judge-cloud-source.js';
 
 export { turnKey };
 import { createLLMJudge, processBatch } from './judge-evaluations.js';
+import { JUDGE_SDK_MAX_RETRIES, judgeCallSlot } from './judge-call-slot.js';
 import {
   scoreCriterion,
   selectCriteria,
@@ -107,8 +108,8 @@ export const REFERENCE_MODEL = 'claude-opus-5';
 export const REFERENCE_EFFORT = 'high';
 /** Thinking counts against max_tokens; non-streaming stays under the SDK timeout at this size. */
 const REFERENCE_MAX_TOKENS = 16_000;
-/** The Anthropic SDK's own default request timeout, so the judge never cuts a reference call the client would still wait for. */
-const REFERENCE_TIMEOUT_MS = DURATION_MS.TEN_MINUTES;
+/** Each SDK attempt's timeout for a reference call: the SDK's own default, which a 16k-token Opus reply fits. */
+const REFERENCE_ATTEMPT_TIMEOUT_MS = DURATION_MS.TEN_MINUTES;
 export const REFERENCE_CONCURRENCY = 4;
 /**
  * Spend approved for this run on 2026-09-22 was $10. The measured cap is
@@ -348,18 +349,20 @@ export function closerConfiguration(
  * REFERENCE_MODEL as an LLMJudge. Sampling parameters are rejected on this
  * model, so options.temperature is dropped; every call gets REFERENCE_MAX_TOKENS
  * whatever `maxTokens` asks; thinking is adaptive and effort is pinned so the
- * reference is reproducible in configuration, if not in output.
+ * reference is reproducible in configuration, if not in output. Calls queue in the model's slot,
+ * so the judge retries nothing and its timeout covers the whole wait.
  */
 export async function createReferenceJudge(
   apiKey: string,
   onUsage: (usage: JudgeTokenUsage) => void,
   model: string = REFERENCE_MODEL,
 ): Promise<LLMJudge> {
-  const client = await createJudgeAnthropicClient({ apiKey });
+  const { slot, attemptTimeoutMs, budgetMs } = judgeCallSlot(model, REFERENCE_ATTEMPT_TIMEOUT_MS);
+  const client = await createJudgeAnthropicClient({ apiKey, maxRetries: JUDGE_SDK_MAX_RETRIES, timeout: attemptTimeoutMs });
   return createLLMJudge({
     retriesInternally: true,
     async generate(prompt: string, { jsonSchema, signal }: GenerateOptions = {}): Promise<GenerateResult> {
-      const response = await client.messages.create({
+      const response = await slot.run(async () => client.messages.create({
         model,
         max_tokens: REFERENCE_MAX_TOKENS,
         thinking: { type: 'adaptive' },
@@ -368,7 +371,7 @@ export async function createReferenceJudge(
           ...(jsonSchema && { format: jsonSchemaFormat(jsonSchema) }),
         },
         messages: [{ role: 'user', content: prompt }],
-      }, { ...(signal && { signal }) });
+      }, { ...(signal && { signal }) }), signal);
       const usage = toJudgeTokenUsage(response.usage);
       onUsage(usage);
       if (response.stop_reason === REFUSAL_STOP_REASON) {
@@ -380,7 +383,7 @@ export async function createReferenceJudge(
       const text = responseText(response.content);
       return { text, usage };
     },
-  }, false, REFERENCE_TIMEOUT_MS);
+  }, false, { timeoutMs: budgetMs, maxRetries: 0 });
 }
 
 /** The reference judge itself: built once, reused for every turn. */

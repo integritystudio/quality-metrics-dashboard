@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, beforeAll, afterAll, vi } from 'vites
 import {
   createAnthropicConsolidatedProvider,
   CONSOLIDATED_MAX_TOKENS,
+  CONSOLIDATED_TIMEOUT_MS,
   selectCriteria,
   buildConsolidatedSchema,
   buildConsolidatedPrompt,
@@ -21,6 +22,11 @@ import {
 import { evalFailures, failureClasses, PARSE_FAILURE_PATTERN, resetFailureTracking } from '../judge-failures.js';
 import { HAIKU_MODEL, JUDGE_MAX_TOKENS } from '../judge-criteria.js';
 import { createLLMJudge } from '../judge-evaluations.js';
+import { JUDGE_SLOT_QUEUE_LIMIT, judgeCallSlot } from '../judge-call-slot.js';
+import { JudgeBusyError } from 'observability-toolkit-judge-provider/judge-slot';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DEFAULT_JUDGE_SPEC } from '../judge-spec.js';
 import { toOTelRecord, type EvalRecord } from '../eval-record.js';
 import { evaluationId } from '../evaluation-delivery.js';
@@ -740,17 +746,26 @@ describe('createAnthropicConsolidatedProvider', () => {
   const API_KEY = 'test-key-value';
   const END_TURN_STOP_REASON = 'end_turn';
   const REPLY_TEXT = '{"relevance":{}}';
+  const EARLIER_TICKET = '000000000000001-000001';
   let server: RecordingServer | undefined;
+  let slotDir: string;
 
   beforeAll(async () => {
     server = await startRecordingServer({ tls: true });
     vi.stubEnv('ANTHROPIC_BASE_URL', server.url);
+    slotDir = mkdtempSync(join(tmpdir(), 'judge-slots-'));
   });
 
   afterAll(async () => {
     vi.unstubAllEnvs();
     await server?.close();
+    rmSync(slotDir, { recursive: true, force: true });
   });
+
+  /** The provider, its calls queued in a slot under a scratch directory. */
+  async function slotted(): Promise<LLMProvider> {
+    return createAnthropicConsolidatedProvider({ apiKey: API_KEY, slot: judgeCallSlot(HAIKU_MODEL, CONSOLIDATED_TIMEOUT_MS, slotDir) });
+  }
 
   function answerWith(stopReason: string): void {
     defined(server).respondWith(() => ({
@@ -771,7 +786,7 @@ describe('createAnthropicConsolidatedProvider', () => {
 
   it('returns the reply text when the response ends normally', async () => {
     answerWith(END_TURN_STOP_REASON);
-    const provider = await createAnthropicConsolidatedProvider({ apiKey: API_KEY });
+    const provider = await slotted();
 
     await expect(provider.generate('prompt')).resolves.toMatchObject({ text: REPLY_TEXT });
   });
@@ -779,7 +794,7 @@ describe('createAnthropicConsolidatedProvider', () => {
   it('sends the caller\'s output budget, else the per-criterion one', async () => {
     defined(server).reset();
     answerWith(END_TURN_STOP_REASON);
-    const provider = await createAnthropicConsolidatedProvider({ apiKey: API_KEY });
+    const provider = await slotted();
 
     await provider.generate('prompt');
     await provider.generate('prompt', { maxTokens: CONSOLIDATED_MAX_TOKENS });
@@ -788,20 +803,34 @@ describe('createAnthropicConsolidatedProvider', () => {
     expect(budgets).toEqual([JUDGE_MAX_TOKENS, CONSOLIDATED_MAX_TOKENS]);
   });
 
+  it('sends nothing and fails as busy when the model\'s slot queue is full', async () => {
+    defined(server).reset();
+    const queue = join(slotDir, HAIKU_MODEL, 'queue');
+    mkdirSync(queue, { recursive: true });
+    const others = Array.from({ length: JUDGE_SLOT_QUEUE_LIMIT }, (_unused, index) => join(queue, `${EARLIER_TICKET}.${process.pid}.other-${index}`));
+    for (const ticket of others) writeFileSync(ticket, '');
+    try {
+      await expect((await slotted()).generate('prompt')).rejects.toBeInstanceOf(JudgeBusyError);
+    } finally {
+      for (const ticket of others) rmSync(ticket, { force: true });
+    }
+    expect(defined(server).requests).toEqual([]);
+  });
+
   it('tells the judge it retries on its own', async () => {
-    expect((await createAnthropicConsolidatedProvider({ apiKey: API_KEY })).retriesInternally).toBe(true);
+    expect((await slotted()).retriesInternally).toBe(true);
   });
 
   it('rejects a response cut off at max_tokens rather than parsing a partial verdict', async () => {
     answerWith(MAX_TOKENS_STOP_REASON);
-    const provider = await createAnthropicConsolidatedProvider({ apiKey: API_KEY });
+    const provider = await slotted();
 
     await expect(provider.generate('prompt')).rejects.toThrow(`truncated at ${MAX_TOKENS_STOP_REASON}`);
   });
 
   it('hands the cut-off text over on the error, for the verdicts it completed', async () => {
     answerWith(MAX_TOKENS_STOP_REASON);
-    const provider = await createAnthropicConsolidatedProvider({ apiKey: API_KEY });
+    const provider = await slotted();
 
     const error: unknown = await provider.generate('prompt').catch((err: unknown) => err);
 

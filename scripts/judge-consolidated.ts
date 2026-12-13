@@ -53,6 +53,7 @@ import {
   MAX_TOKENS_STOP_REASON, createJudgeAnthropicClient, judgeRequestSettings, responseText, type JudgeReasoningSettings,
 } from './judge-anthropic-client.js';
 import { toJudgeTokenUsage, type JudgeTokenUsage } from './judge-usage.js';
+import { JUDGE_SDK_MAX_RETRIES, judgeCallSlot, type JudgeCallSlot } from './judge-call-slot.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -60,7 +61,7 @@ import { toJudgeTokenUsage, type JudgeTokenUsage } from './judge-usage.js';
 
 /** Output budget for one consolidated verdict: up to seven criteria, each with reasoning. */
 export const CONSOLIDATED_MAX_TOKENS = 8192;
-/** A synchronous consolidated call's budget, each attempt: the per-criterion one, scaled by the larger output budget. */
+/** A synchronous consolidated call's SDK attempt timeout: the per-criterion one, scaled by the larger output budget. */
 export const CONSOLIDATED_TIMEOUT_MS = JUDGE_TIMEOUT_MS * (CONSOLIDATED_MAX_TOKENS / JUDGE_MAX_TOKENS);
 
 export {
@@ -411,25 +412,38 @@ export type AnthropicConsolidatedProviderOptions = {
   reasoning?: JudgeReasoningSettings;
   /** Model every call names; defaults to DEFAULT_JUDGE_SPEC's. */
   model?: string;
+  /** The slot every call runs in; the model's own under the telemetry dir by default. */
+  slot?: JudgeCallSlot;
+}
+
+/** The model's consolidated-call slot: each SDK attempt up to CONSOLIDATED_TIMEOUT_MS. */
+export function consolidatedCallSlot(model: string = DEFAULT_JUDGE_SPEC.model): JudgeCallSlot {
+  return judgeCallSlot(model, CONSOLIDATED_TIMEOUT_MS);
 }
 
 /**
- * One `LLMProvider` the consolidated judge can run over: Anthropic's Messages API. A reply cut
- * off at max_tokens throws TruncatedReplyError with the text it had. The SDK client retries on
- * its own, so the provider says so and `LLMJudge` retries only its own timeout.
+ * One `LLMProvider` the consolidated judge can run over: Anthropic's Messages API. Each call runs
+ * in the model's slot, one at a time machine-wide, with the SDK's retries and attempt timeout
+ * inside it. A reply cut off at max_tokens throws TruncatedReplyError with the text it had.
  */
 export async function createAnthropicConsolidatedProvider(options: AnthropicConsolidatedProviderOptions = {}): Promise<LLMProvider> {
-  const client = await createJudgeAnthropicClient(options.apiKey ? { apiKey: options.apiKey } : {});
+  const model = options.model ?? DEFAULT_JUDGE_SPEC.model;
+  const { slot, attemptTimeoutMs } = options.slot ?? consolidatedCallSlot(model);
+  const client = await createJudgeAnthropicClient({
+    ...(options.apiKey && { apiKey: options.apiKey }),
+    maxRetries: JUDGE_SDK_MAX_RETRIES,
+    timeout: attemptTimeoutMs,
+  });
 
   return {
     retriesInternally: true,
     async generate(prompt: string, { jsonSchema, maxTokens, signal }: GenerateOptions = {}): Promise<GenerateResult> {
-      const response = await client.messages.create({
-        model: options.model ?? DEFAULT_JUDGE_SPEC.model,
+      const response = await slot.run(async () => client.messages.create({
+        model,
         max_tokens: maxTokens ?? JUDGE_MAX_TOKENS,
         messages: [{ role: 'user', content: prompt }],
         ...judgeRequestSettings(jsonSchema, options.reasoning),
-      }, { ...(signal && { signal }) });
+      }, { ...(signal && { signal }) }), signal);
 
       const usage = toJudgeTokenUsage(response.usage);
       options.onUsage?.(usage);
