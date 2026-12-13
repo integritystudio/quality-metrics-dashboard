@@ -72,7 +72,7 @@ import { createJudgeAnthropicClient, judgeRequestSettings, responseText } from '
 import { sleep } from './sleep.js';
 import { incrementIn } from './collections.js';
 import { discoverFromCloud, missingMetaEvals, turnsFromCloud, type MetaEvalCandidate } from './judge-cloud-source.js';
-import { CONSOLIDATED_TIMEOUT_MS, createAnthropicConsolidatedProvider, createConsolidatedTurnEvaluator, evaluateTurnsConsolidatedBatched, type AnthropicConsolidatedProviderOptions, type ConsolidatedCriteriaOptions } from './judge-consolidated.js';
+import { consolidatedCallSlot, createAnthropicConsolidatedProvider, createConsolidatedTurnEvaluator, evaluateTurnsConsolidatedBatched, type AnthropicConsolidatedProviderOptions, type ConsolidatedCriteriaOptions } from './judge-consolidated.js';
 import { metaEvalBacklog, metaEvaluateRecords, metaEvaluateRecordsBatched, type MetaEvalOriginal } from './judge-meta-eval.js';
 import { readScope, resolveDateScope } from './derive-evaluations.js';
 import { selectTurns, formatTurnSelection, type TurnSelection } from './judge-selection.js';
@@ -187,19 +187,27 @@ export function anthropicProviderFor(
   };
 }
 
-/** The consolidated path's synchronous LLMJudge over Anthropic, with the consolidated call's timeout. */
+/**
+ * The consolidated path's synchronous LLMJudge over Anthropic. Its calls queue in the model's slot,
+ * so the judge retries nothing and its timeout covers the whole wait: a call is never abandoned
+ * and asked again while the slot still holds it.
+ */
 export async function createAnthropicConsolidatedJudge(options: AnthropicConsolidatedProviderOptions): Promise<LLMJudge> {
-  return createLLMJudge(await createAnthropicConsolidatedProvider(options), false, CONSOLIDATED_TIMEOUT_MS);
+  const slot = options.slot ?? consolidatedCallSlot(options.model);
+  return createLLMJudge(await createAnthropicConsolidatedProvider({ ...options, slot }), false, { timeoutMs: slot.budgetMs, maxRetries: 0 });
 }
+
+/** A synchronous judge's timeout per attempt and its retries; the per-criterion settings by default. */
+export type SyncJudgeSettings = { timeoutMs?: number; maxRetries?: number };
 
 /**
  * The pipeline's LLMJudge, for either path. The one-shot evals build theirs here too, so their
- * config cannot drift from it. `syncTimeoutMs` is each synchronous attempt's budget.
+ * config cannot drift from it.
  */
-export function createLLMJudge(llm: LLMProvider, batch = false, syncTimeoutMs: number = JUDGE_TIMEOUT_MS): LLMJudge {
+export function createLLMJudge(llm: LLMProvider, batch = false, sync: SyncJudgeSettings = {}): LLMJudge {
   return new LLMJudge(llm, {
-    timeoutMs: batch ? BATCH_MODE_JUDGE_TIMEOUT_MS : syncTimeoutMs,
-    maxRetries: batch ? BATCH_MODE_MAX_RETRIES : SYNC_MODE_MAX_RETRIES,
+    timeoutMs: batch ? BATCH_MODE_JUDGE_TIMEOUT_MS : sync.timeoutMs ?? JUDGE_TIMEOUT_MS,
+    maxRetries: batch ? BATCH_MODE_MAX_RETRIES : sync.maxRetries ?? SYNC_MODE_MAX_RETRIES,
     evaluator: JUDGE_PRODUCERS.DASHBOARD,
     evaluatorType: LLM_EVALUATOR_TYPE,
     logger: {
