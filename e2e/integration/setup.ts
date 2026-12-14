@@ -4,7 +4,9 @@
  * the JWT + user metadata to a shared state file for tests and teardown.
  *
  * Requires Doppler env vars:
- *   VITE_AUTH0_DOMAIN, VITE_AUTH0_CLIENT_ID, VITE_AUTH0_AUDIENCE
+ *   VITE_AUTH0_DOMAIN, VITE_AUTH0_AUDIENCE
+ *   AUTH0_CLIENT_ID, AUTH0_CLIENT_SECRET (the dev tenant's integrity-dev-ropc app;
+ *   the dashboard SPA has no password grant)
  *   AUTH0_TEST_EMAIL, AUTH0_TEST_PASSWORD, AUTH0_TEST_USER_ID
  *   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, METRICS_API_URL
  *
@@ -52,6 +54,7 @@ function requireEnv(name: string): string {
 async function getAuth0Jwt(
   domain: string,
   clientId: string,
+  clientSecret: string,
   audience: string,
   email: string,
   password: string,
@@ -64,6 +67,7 @@ async function getAuth0Jwt(
       username: email,
       password,
       client_id: clientId,
+      client_secret: clientSecret,
       audience,
       scope: 'openid profile email',
     }),
@@ -103,7 +107,8 @@ async function ensureE2eRole(db: PostgrestClient, userId: string): Promise<void>
 
 async function setup(): Promise<void> {
   const auth0Domain = requireEnv('VITE_AUTH0_DOMAIN');
-  const auth0ClientId = requireEnv('VITE_AUTH0_CLIENT_ID');
+  const auth0ClientId = requireEnv('AUTH0_CLIENT_ID');
+  const auth0ClientSecret = requireEnv('AUTH0_CLIENT_SECRET');
   const auth0Audience = requireEnv('VITE_AUTH0_AUDIENCE');
   const testEmail = requireEnv('AUTH0_TEST_EMAIL');
   const testPassword = requireEnv('AUTH0_TEST_PASSWORD');
@@ -115,7 +120,7 @@ async function setup(): Promise<void> {
   const db = serviceClient(supabaseUrl, serviceKey, REQUEST_TIMEOUT_MS);
 
   // 1. Get real Auth0 JWT via ROPC
-  const jwt = await getAuth0Jwt(auth0Domain, auth0ClientId, auth0Audience, testEmail, testPassword);
+  const jwt = await getAuth0Jwt(auth0Domain, auth0ClientId, auth0ClientSecret, auth0Audience, testEmail, testPassword);
 
   // 2. Upsert test user into public.users
   const userId = await upsertPublicUser(db, testAuth0Id, testEmail);
