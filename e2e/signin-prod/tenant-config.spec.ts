@@ -22,6 +22,18 @@ const PUBLIC_CLIENT_AUTH_METHOD = 'none';
 const ROTATING_REFRESH_TOKENS = 'rotating';
 const LOGIN_ACTION_NAME = 'Provision User and Enrich Token';
 const CUSTOM_DOMAIN_READY = 'ready';
+const CLIENTS_PER_PAGE = 100;
+
+async function allClients(): Promise<Auth0Client[]> {
+  const clients: Auth0Client[] = [];
+  for (let page = 0; ; page += 1) {
+    const { clients: batch, total } = await management<{ clients: Auth0Client[]; total: number }>(
+      `/clients?fields=name,grant_types&include_totals=true&per_page=${CLIENTS_PER_PAGE}&page=${page}`,
+    );
+    clients.push(...batch);
+    if (batch.length === 0 || clients.length >= total) return clients;
+  }
+}
 
 test.describe('tenant configuration', () => {
   test('dashboard app: callbacks, grants and refresh-token rotation', async () => {
@@ -33,7 +45,7 @@ test.describe('tenant configuration', () => {
   });
 
   test('no app allows a grant that skips the login page', async () => {
-    const clients = await management<Auth0Client[]>('/clients?fields=name,grant_types');
+    const clients = await allClients();
     const offenders = clients
       .filter((client) => client.grant_types?.some((grant) => FORBIDDEN_GRANTS.includes(grant)))
       .map((client) => client.name);

@@ -3,10 +3,10 @@ name: Sign-in tests (production)
 # Real Chromium through Auth0's hosted login page on the production tenant, as the
 # dedicated test user (playwright.signin-prod.config.ts). Each signin-prod run is one
 # production login, so it runs after deploys and on a schedule, never on pull requests.
-# tenant-config only reads the tenant through the Management API, so it also runs on PRs.
+# Never on pull requests: every job runs with the prd Doppler config, which PR code must
+# not reach.
 
 on:
-  pull_request:
   workflow_run:
     workflows: [Deploy Workers]
     types: [completed]
@@ -36,8 +36,7 @@ env:
 jobs:
   tenant-config:
     if: >-
-      github.event_name == 'pull_request'
-      || (github.event_name == 'schedule' && github.event.schedule != '43 6 * * *')
+      (github.event_name == 'schedule' && github.event.schedule != '43 6 * * *')
       || (github.event_name == 'workflow_dispatch' && inputs.suite == 'tenant-config')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -78,9 +77,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: signin-prod-report
-          path: |
-            playwright-report-signin-prod/
-            test-results/
+          # Screenshots and error context only; traces are off and the HTML report is not
+          # uploaded, so no token or cookie leaves the runner.
+          path: test-results/**/*.png
           retention-days: 14
 
   signin-prod-daily:
@@ -106,13 +105,14 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: signin-prod-daily-report
-          path: |
-            playwright-report-signin-prod/
-            test-results/
+          # Screenshots and error context only; traces are off and the HTML report is not
+          # uploaded, so no token or cookie leaves the runner.
+          path: test-results/**/*.png
           retention-days: 14
 
-  # A scheduled failure alerts only when the previous scheduled run also failed, so one
-  # transient Auth0 or network error does not page anyone.
+  # A scheduled failure alerts only when the same job also failed in its previous scheduled
+  # run, so one transient Auth0 or network error does not page anyone. Hourly and daily
+  # jobs are compared only with themselves.
   alert:
     needs: [tenant-config, signin-prod, signin-prod-daily]
     if: always() && github.event_name == 'schedule' && contains(needs.*.result, 'failure')
@@ -124,22 +124,37 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       ALERT_TITLE: Production sign-in tests failing
       ALERT_LABEL: signin-prod
+      FAILED_JOBS: >-
+        ${{ join(fromJSON(format('["{0}","{1}","{2}"]',
+          needs.tenant-config.result == 'failure' && 'tenant-config' || '',
+          needs.signin-prod.result == 'failure' && 'signin-prod' || '',
+          needs.signin-prod-daily.result == 'failure' && 'signin-prod-daily' || '')), ' ') }}
     steps:
-      - name: Open or update the alert issue after two consecutive failures
+      - name: Open or update the alert issue after two consecutive failures of one job
         run: |
-          previous=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow signin-prod.yml --event schedule \
-            --status completed --limit 1 --json conclusion --jq '.[0].conclusion // ""')
-          if [ "$previous" != "failure" ]; then
-            echo "Previous scheduled run: ${previous:-none}; not alerting on a single failure."
+          previous_conclusion() {
+            for run_id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow signin-prod.yml --event schedule \
+                --status completed --limit 30 --json databaseId --jq '.[].databaseId'); do
+              conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" \
+                --jq ".jobs[] | select(.name == \"$1\" and .conclusion != \"skipped\") | .conclusion")
+              if [ -n "$conclusion" ]; then echo "$conclusion"; return; fi
+            done
+          }
+          repeated=""
+          for job in $FAILED_JOBS; do
+            [ "$(previous_conclusion "$job")" = "failure" ] && repeated="$repeated $job"
+          done
+          if [ -z "$repeated" ]; then
+            echo "Failed now:$FAILED_JOBS; none failed in its previous scheduled run. Not alerting."
             exit 0
           fi
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --label "$ALERT_LABEL" --state open \
             --json number --jq '.[0].number // ""')
           if [ -n "$issue" ]; then
-            gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body "Still failing: $run_url"
+            gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body "Still failing:$repeated. $run_url"
           else
             gh label create "$ALERT_LABEL" --repo "$GITHUB_REPOSITORY" --force >/dev/null
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$ALERT_TITLE" --label "$ALERT_LABEL" \
-              --body "Two consecutive scheduled runs failed. Latest: $run_url"
+              --body "Failed twice in a row:$repeated. Latest: $run_url"
           fi

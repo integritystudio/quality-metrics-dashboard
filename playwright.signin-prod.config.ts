@@ -18,7 +18,6 @@ import { STORAGE_STATE_PATH } from './e2e/signin-prod/constants.js';
 const BASE_URL = process.env.SIGNIN_PROD_BASE_URL;
 const TEST_TIMEOUT_MS = 60_000;
 const EXPECT_TIMEOUT_MS = 10_000;
-const CI_RETRIES = 1;
 const desktopChrome = devices['Desktop Chrome'];
 
 export default defineConfig({
@@ -26,23 +25,24 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   forbidOnly: !!process.env.CI,
-  // A retry repeats a production login; the log check then fails on any failed one,
-  // so a retried pass that hid a login failure still fails the run.
-  retries: process.env.CI ? CI_RETRIES : 0,
+  // No retries: each attempt is a production login, and a wrong password repeated every
+  // hour walks the test user into brute-force protection.
+  retries: 0,
   timeout: TEST_TIMEOUT_MS,
   expect: { timeout: EXPECT_TIMEOUT_MS },
   reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report-signin-prod' }]],
   use: {
     ...(BASE_URL ? { baseURL: BASE_URL } : {}),
-    trace: 'retain-on-failure',
+    // No traces: they would hold the typed password, tokens, the session cookie and
+    // authorization codes, and failed runs upload their results.
+    trace: 'off',
     screenshot: 'only-on-failure',
   },
   projects: [
     {
       name: 'signin-prod-setup',
       testMatch: /sign-in\.setup\.ts$/,
-      // The password is typed in this project; a trace would record it.
-      use: { ...desktopChrome, trace: 'off' },
+      use: { ...desktopChrome },
     },
     {
       name: 'signin-prod',
@@ -64,8 +64,7 @@ export default defineConfig({
     {
       name: 'signin-prod-daily',
       testMatch: /new-user\.daily\.ts$/,
-      // Throwaway users' passwords are typed here.
-      use: { ...desktopChrome, trace: 'off' },
+      use: { ...desktopChrome },
     },
     {
       name: 'tenant-config',

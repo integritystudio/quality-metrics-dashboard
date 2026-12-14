@@ -64,32 +64,52 @@ async function signInAsNewUser(browser: Browser, emailVerified: boolean): Promis
       verify_email: false,
     }),
   });
-  const context = await browser.newContext();
   try {
-    const page = await context.newPage();
-    const callback = page.waitForRequest(
-      (req) => new URL(req.url()).pathname === CALLBACK_PATH,
-      { timeout: TIMEOUT_MS.redirect },
-    );
-    await page.goto(ROUTE_PATHS.home);
-    await expect(page).toHaveURL(loginPageUrl(), { timeout: TIMEOUT_MS.redirect });
-    await submitLoginForm(page, user.email, password);
-    const params = new URL((await callback).url()).searchParams;
-    expect(params.get('error'), params.get('error_description') ?? '').toBeNull();
-    expect(params.get('code')).toBeTruthy();
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      const callback = page.waitForRequest(
+        (req) => new URL(req.url()).pathname === CALLBACK_PATH,
+        { timeout: TIMEOUT_MS.redirect },
+      );
+      await page.goto(ROUTE_PATHS.home);
+      await expect(page).toHaveURL(loginPageUrl(), { timeout: TIMEOUT_MS.redirect });
+      await submitLoginForm(page, user.email, password);
+      const params = new URL((await callback).url()).searchParams;
+      expect(params.get('error'), params.get('error_description') ?? '').toBeNull();
+      expect(params.get('code')).toBeTruthy();
+    } finally {
+      await context.close();
+    }
     return { user, row: await readUsersRow(user.user_id) };
   } catch (error) {
     await cleanUp(user.user_id);
     throw error;
-  } finally {
-    await context.close();
   }
 }
 
+/** Deletes the users row and the Auth0 user; both are attempted even if one fails. */
 async function cleanUp(auth0Id: string): Promise<void> {
-  await deleteUsersRow(auth0Id);
-  await management(`/users/${encodeURIComponent(auth0Id)}`, { method: 'DELETE' });
+  const results = await Promise.allSettled([
+    deleteUsersRow(auth0Id),
+    management(`/users/${encodeURIComponent(auth0Id)}`, { method: 'DELETE' }),
+  ]);
+  const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
+  if (failures.length > 0) {
+    throw new Error(`Cleanup of ${auth0Id} incomplete: ${failures.map((failure) => String(failure.reason)).join('; ')}`);
+  }
 }
+
+/** Removes throwaway users an interrupted run left behind (the job was cancelled mid-test). */
+async function sweepLeftoverUsers(): Promise<void> {
+  const q = encodeURIComponent(`email:${TEST_EMAIL_LOCAL_PREFIX.replace('+', '\\+')}*`);
+  const leftovers = await management<CreatedUser[]>(`/users?q=${q}&search_engine=v3&fields=user_id,email`);
+  for (const leftover of leftovers.filter((user) => user.email.startsWith(TEST_EMAIL_LOCAL_PREFIX))) {
+    await cleanUp(leftover.user_id);
+  }
+}
+
+test.beforeAll(sweepLeftoverUsers);
 
 test.describe('New user (daily)', () => {
   test('a verified first login creates its users row with the real address', async ({ browser }) => {
