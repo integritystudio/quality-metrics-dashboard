@@ -32,3 +32,5 @@ docs/.judge-agreement.started
 
 # Run lock for scripts/judge-quality-eval.ts; same refusal as the agreement lock above.
 docs/.judge-quality.started
+e2e/signin-prod/.auth/
+playwright-report-signin-prod/
