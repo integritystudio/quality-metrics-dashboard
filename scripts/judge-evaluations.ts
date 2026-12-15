@@ -55,7 +55,7 @@ import {
   JUDGE_EXIT_POST_FAILED, JUDGE_EXIT_DISCOVERY_FAILED, JUDGE_BATCH_FLAG, JUDGE_DEFAULT_DAYS, JUDGE_LIMIT_FLAG,
   JUDGE_PER_CRITERION_FLAG, JUDGE_PROVIDER_FLAG, JUDGE_MODEL_FLAG, DRY_RUN_FLAG, rejectRemovedFlags,
 } from './pipeline-stages.js';
-import { exitOnCliArgError, parseCli, positiveIntArg, type CliSpec } from './cli-args.js';
+import { CliArgError, exitOnCliArgError, parseCli, positiveIntArg, type CliSpec } from './cli-args.js';
 import { runIfMain } from './cli-main.js';
 import {
   createBatchProvider,
@@ -66,7 +66,7 @@ import {
   type BatchLLMProvider,
 } from './judge-batch-provider.js';
 import { toDateOnly } from '../src/api/api-constants.js';
-import { resolveWorkingJudgeApiKey, JUDGE_API_KEY_ENV, DEFAULT_API_KEY_ENV, type JudgeApiKey } from './judge-credentials.js';
+import { resolveWorkingJudgeApiKey, JUDGE_API_KEY_ENV, DEFAULT_API_KEY_ENV } from './judge-credentials.js';
 import type { AccountIndex } from './account-index.js';
 import { createJudgeAnthropicClient, judgeRequestSettings, responseText } from './judge-anthropic-client.js';
 import { sleep } from './sleep.js';
@@ -89,7 +89,8 @@ import {
 } from './eval-record.js';
 import { JUDGE_MAX_TOKENS, JUDGE_TIMEOUT_MS, QAG_MODE_RECORDS, perCriterionRecordName } from './judge-criteria.js';
 import { turnJudgedKey } from './judge-dedup.js';
-import { DEFAULT_JUDGE_SPEC, resolveJudgeSpec, type JudgeSpec } from './judge-spec.js';
+import { DEFAULT_JUDGE_SPEC, isSpecJudgeProvider, resolveJudgeSpec, type JudgeSpec } from './judge-spec.js';
+import { cliVendorApiKey, createVendorConsolidatedProvider, type JudgeKey, type VendorConsolidatedOptions } from './judge-vendor-provider.js';
 import {
   anchorTurns,
   fitContextForJudge,
@@ -196,6 +197,11 @@ export function anthropicProviderFor(
 export async function createAnthropicConsolidatedJudge(options: AnthropicConsolidatedProviderOptions): Promise<LLMJudge> {
   const slot = options.slot ?? consolidatedCallSlot(options.model);
   return createLLMJudge(await createAnthropicConsolidatedProvider({ ...options, slot }), false, { timeoutMs: SLOTTED_JUDGE_TIMEOUT_MS, maxRetries: 0 });
+}
+
+/** The consolidated path's synchronous LLMJudge over a spec vendor, under the same slot policy as Anthropic's. */
+export function createVendorConsolidatedJudge(options: VendorConsolidatedOptions): LLMJudge {
+  return createLLMJudge(createVendorConsolidatedProvider(options), false, { timeoutMs: SLOTTED_JUDGE_TIMEOUT_MS, maxRetries: 0 });
 }
 
 /** A synchronous judge's timeout per attempt and its retries; the per-criterion settings by default. */
@@ -561,7 +567,7 @@ type MetaEvalBacklog = { originals: MetaEvalOriginal[]; turns: readonly Turn[] }
 async function judgeTurns(
   allTurns: Turn[],
   existingKeys: Set<string>,
-  judgeKey: JudgeApiKey,
+  judgeKey: JudgeKey,
   { judgeSpec, consolidated, metaBacklog }: { judgeSpec: JudgeSpec; consolidated: boolean; metaBacklog: MetaEvalBacklog },
 ): Promise<EvalRecord[]> {
   const batch = judgeSpec.mode === 'batch';
@@ -576,16 +582,23 @@ async function judgeTurns(
       onUsage: (u) => addUsage(usage, u),
     })
     : undefined;
-  const llm = batchProvider ?? await createAnthropicProvider(judgeKey.apiKey, usage, undefined, judgeSpec.model);
-  const judge = createLLMJudge(llm, batchProvider !== undefined);
   // Consolidated (the default): one call per turn, judge-consolidated.ts, also
   // through an LLMJudge. Its synchronous provider gets the judge key and the
   // run's usage totals, so it bills and reports exactly as the per-criterion
   // path does; under --batch it rides the same batch provider (JCP3). The
-  // meta-eval asks through it too.
-  const consolidatedJudge = batchProvider
-    ? judge
-    : await createAnthropicConsolidatedJudge({ apiKey: judgeKey.apiKey, model: judgeSpec.model, onUsage: (u) => addUsage(usage, u) });
+  // meta-eval asks through it too. A spec vendor runs only this path, synchronously.
+  let judge: LLMJudge;
+  let consolidatedJudge: LLMJudge;
+  if (isSpecJudgeProvider(judgeSpec.provider)) {
+    consolidatedJudge = createVendorConsolidatedJudge({ vendor: judgeSpec.provider, model: judgeSpec.model, onUsage: (u) => addUsage(usage, u) });
+    judge = consolidatedJudge;
+  } else {
+    const llm = batchProvider ?? await createAnthropicProvider(judgeKey.apiKey, usage, undefined, judgeSpec.model);
+    judge = createLLMJudge(llm, batchProvider !== undefined);
+    consolidatedJudge = batchProvider
+      ? judge
+      : await createAnthropicConsolidatedJudge({ apiKey: judgeKey.apiKey, model: judgeSpec.model, onUsage: (u) => addUsage(usage, u) });
+  }
   let allEvals: EvalRecord[][];
   if (batchProvider) {
     allEvals = consolidated
@@ -656,6 +669,11 @@ async function main(): Promise<void> {
   const dryRun = cli.has(DRY_RUN_FLAG);
   // Consolidated is the default (JCP4); --per-criterion opts out.
   const consolidated = !cli.has(JUDGE_PER_CRITERION_FLAG);
+  exitOnCliArgError('Error:', () => {
+    if (!consolidated && isSpecJudgeProvider(judgeSpec.provider)) {
+      throw new CliArgError(`${JUDGE_PER_CRITERION_FLAG} runs on anthropic only; ${judgeSpec.provider} judges the consolidated path`);
+    }
+  });
   const limit = requestedLimit === undefined ? Infinity : Math.min(requestedLimit, MAX_TURN_LIMIT);
 
   const dateScope = readScope(resolveDateScope(args), JUDGE_DEFAULT_DAYS);
@@ -690,7 +708,10 @@ async function main(): Promise<void> {
   }
 
   // Validate the API key before anything is spent.
-  const judgeKey = await resolveWorkingJudgeApiKey();
+  const { provider } = judgeSpec;
+  const judgeKey = isSpecJudgeProvider(provider)
+    ? exitOnCliArgError('Error:', () => cliVendorApiKey(provider))
+    : await resolveWorkingJudgeApiKey();
   if (!judgeKey) {
     console.error(`Error: no working ${JUDGE_API_KEY_ENV} or ${DEFAULT_API_KEY_ENV}: unset, or rejected by Anthropic (use --dry-run to price a run without one)`);
     process.exit(1);

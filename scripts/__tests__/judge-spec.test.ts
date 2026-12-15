@@ -9,6 +9,7 @@ const UNPRICED_MODEL = 'no-such-model-0';
 const FAMILY_TYPO_MODEL = `${HAIKU_MODEL}-x`;
 /** An OpenAI row in MODEL_PRICING. */
 const OTHER_PROVIDER_MODEL = 'gpt-5.5';
+const LOCAL_MLX_MODEL = 'mlx/mlx-community/gemma-4-12B-it-qat-4bit';
 
 describe('resolveJudgeSpec', () => {
   it('is the default spec when nothing names a judge', () => {
@@ -34,7 +35,7 @@ describe('resolveJudgeSpec', () => {
 
   it('refuses a provider with no adapter before anything is spent', () => {
     expect(() => resolveJudgeSpec({ cli: { provider: 'workers-ai' }, env: {}, batch: false })).toThrow(CliArgError);
-    expect(() => resolveJudgeSpec({ cli: {}, env: { [JUDGE_PROVIDER_ENV]: 'openai' }, batch: false })).toThrow(/not supported/);
+    expect(() => resolveJudgeSpec({ cli: {}, env: { [JUDGE_PROVIDER_ENV]: 'google' }, batch: false })).toThrow(/not supported/);
   });
 
   it('refuses a model it cannot price, rather than reporting the run at $0', () => {
@@ -57,5 +58,19 @@ describe('resolveJudgeSpec', () => {
 
   it('refuses a model another provider prices, which every call to this provider would fail', () => {
     expect(() => resolveJudgeSpec({ cli: { model: OTHER_PROVIDER_MODEL }, env: {}, batch: false })).toThrow(/priced for openai, not anthropic/);
+  });
+
+  it('takes a shared vendor priced for it in the catalog', () => {
+    expect(resolveJudgeSpec({ cli: { provider: 'openai', model: OTHER_PROVIDER_MODEL }, env: {}, batch: false }))
+      .toMatchObject({ provider: 'openai', model: OTHER_PROVIDER_MODEL, mode: 'sync' });
+  });
+
+  it('takes a local runtime model unpriced, but only under its own runtime', () => {
+    expect(resolveJudgeSpec({ cli: { provider: 'mlx', model: LOCAL_MLX_MODEL }, env: {}, batch: false }).provider).toBe('mlx');
+    expect(() => resolveJudgeSpec({ cli: { provider: 'ollama', model: LOCAL_MLX_MODEL }, env: {}, batch: false })).toThrow(/not a ollama model/);
+  });
+
+  it('refuses --batch for a vendor with no batch API here', () => {
+    expect(() => resolveJudgeSpec({ cli: { provider: 'openai', model: OTHER_PROVIDER_MODEL }, env: {}, batch: true })).toThrow(/no batch API/);
   });
 });

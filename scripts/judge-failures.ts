@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { PERCENT_MULTIPLIER } from '../../src/lib/core/units.js';
 import { JUDGE_EXIT_BILLING, JUDGE_EXIT_NO_SCORES, JUDGE_EXIT_HIGH_FAILURE_RATE, JUDGE_EXIT_BATCH_WALL_CLOCK, isTransientNetworkFailure } from './pipeline-stages.js';
-import type { JudgeApiKeySource } from './judge-credentials.js';
 import { EVAL_SCORE_PRECISION } from './eval-record.js';
 import { getTelemetryDir } from './evaluation-constants.js';
 import { BATCH_PRICE_RATIO, judgePricing, tokenUsageCostUsd, type JudgeTokenUsage } from './judge-usage.js';
@@ -110,7 +109,8 @@ export type JudgeSpend = {
   /** What estimateJudgeRun said before the run spent anything. */
   estimatedUsd: number;
   /** Environment variable NAME the key came from — never the value. */
-  keySource: JudgeApiKeySource;
+  /** The NAME of the variable the key came from. */
+  keySource: string;
   /** The judge model the usage is priced at; defaults to judgePricing's. */
   model?: string;
   /** Whether the run went through Message Batches, billed at BATCH_PRICE_RATIO. */
@@ -127,7 +127,8 @@ export type JudgeRunSummary = {
   estimatedUsd: number;
   actualUsd: number;
   /** Environment variable NAME the key came from — never the value. */
-  keySource: JudgeApiKeySource;
+  /** The NAME of the variable the key came from. */
+  keySource: string;
   /** 0 when the run produced scores and saw no billing refusal. */
   exitCode: number;
   /** The one line the log gets, verdict included. */

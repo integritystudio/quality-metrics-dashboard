@@ -4,21 +4,43 @@
  * § Judge spec and resolution, Phase 0).
  */
 
+import { localVendorOf, LOCAL_JUDGE_VENDORS, REMOTE_JUDGE_VENDORS, type JudgeVendor, type LocalJudgeVendor } from 'observability-toolkit-judge-provider/vendors';
 import { normalizeModelId } from '../../src/lib/core/constants-models.js';
 import { listEffectiveModels } from '../../src/lib/cost/pricing-cache.js';
 import { CliArgError } from './cli-args.js';
 import { HAIKU_MODEL } from './judge-criteria.js';
 
-/** Providers a record may name. */
-export const JUDGE_PROVIDERS = ['anthropic', 'workers-ai'] as const;
-export type JudgeProvider = typeof JUDGE_PROVIDERS[number];
+const WORKERS_AI_PROVIDER = 'workers-ai';
+
+/** Providers a record may name: every shared judge vendor, and Workers AI. */
+export const JUDGE_PROVIDERS = [
+  ...Object.values(REMOTE_JUDGE_VENDORS),
+  ...Object.values(LOCAL_JUDGE_VENDORS),
+  WORKERS_AI_PROVIDER,
+] as const;
+export type JudgeProvider = JudgeVendor | typeof WORKERS_AI_PROVIDER;
 
 /**
- * Providers this CLI has an adapter for. `workers-ai` runs only behind the judge
- * route (the parent's `services/obtool-judge`); the OpenAI-compatible adapter
- * that would run it here is Phase 1.
+ * Providers this CLI has an adapter for: Anthropic through its SDK, the other shared
+ * vendors through their wire specs (`judge-vendor-provider.ts`). `workers-ai` runs only
+ * behind the judge route (the parent's `services/obtool-judge`).
  */
-const CLI_JUDGE_PROVIDERS: readonly JudgeProvider[] = ['anthropic'];
+const CLI_JUDGE_PROVIDERS: readonly JudgeProvider[] = JUDGE_PROVIDERS.filter((provider) => provider !== WORKERS_AI_PROVIDER);
+
+/** Message Batches are Anthropic's; every other vendor runs synchronously. */
+const BATCH_JUDGE_PROVIDERS: ReadonlySet<JudgeProvider> = new Set([REMOTE_JUDGE_VENDORS.ANTHROPIC]);
+
+/** The model catalog's name for a vendor, where it differs from `gen_ai.provider.name`. */
+const CATALOG_PROVIDER_NAMES: Readonly<Partial<Record<JudgeProvider, string>>> = { [REMOTE_JUDGE_VENDORS.XAI]: 'xai' };
+
+/** A provider the CLI reaches through the shared vendor specs rather than the Anthropic SDK. */
+export function isSpecJudgeProvider(provider: JudgeProvider): provider is Exclude<JudgeVendor, typeof REMOTE_JUDGE_VENDORS.ANTHROPIC> {
+  return provider !== REMOTE_JUDGE_VENDORS.ANTHROPIC && provider !== WORKERS_AI_PROVIDER;
+}
+
+function isLocalJudgeProvider(provider: JudgeProvider): provider is LocalJudgeVendor {
+  return (Object.values(LOCAL_JUDGE_VENDORS) as readonly string[]).includes(provider);
+}
 
 /** Workers AI names every model under this prefix. */
 const WORKERS_AI_MODEL_PREFIX = '@cf/';
@@ -78,7 +100,8 @@ function isCliJudgeProvider(value: string): value is JudgeProvider {
 }
 
 /**
- * Refuse a model the judge could not run or price exactly: one with no pricing row
+ * Refuse a model the judge could not run or price exactly (a local runtime's model is free, and
+ * needs only its runtime's prefix): one with no pricing row
  * of its own (the family-prefix fallback would price a typo at its family's rate),
  * or one whose row names another provider, which that provider's API would refuse
  * on every call. A dated snapshot counts as its row's own id: the model catalog folded
@@ -87,11 +110,16 @@ function isCliJudgeProvider(value: string): value is JudgeProvider {
  * a `[…]` tag, and an id carrying either is sent to the API as given, which refuses it.
  */
 function assertPricedForProvider(model: string, provider: JudgeProvider): void {
+  if (isLocalJudgeProvider(provider)) {
+    if (localVendorOf(model) !== provider) throw new CliArgError(`judge model "${model}" is not a ${provider} model (expected "${provider}/…")`);
+    return;
+  }
+  const catalogProvider = CATALOG_PROVIDER_NAMES[provider] ?? provider;
   const normalized = normalizeModelId(model);
   const ownRowId = model === normalized || model.startsWith(`${normalized}-`) ? normalized : model;
   const row = listEffectiveModels().find(entry => entry.model === model || entry.model === ownRowId);
   if (!row) throw new CliArgError(`judge model "${model}" has no pricing row of its own`);
-  if (row.provider !== provider) {
+  if (row.provider !== catalogProvider) {
     throw new CliArgError(`judge model "${model}" is priced for ${row.provider}, not ${provider}`);
   }
 }
@@ -112,6 +140,9 @@ export function resolveJudgeSpec({ cli, env = process.env, batch }: JudgeSpecInp
   const provider = cli.provider ?? envValue(env, JUDGE_PROVIDER_ENV) ?? DEFAULT_JUDGE_SPEC.provider;
   if (!isCliJudgeProvider(provider)) {
     throw new CliArgError(`judge provider "${provider}" is not supported (supported: ${CLI_JUDGE_PROVIDERS.join(', ')})`);
+  }
+  if (batch && !BATCH_JUDGE_PROVIDERS.has(provider)) {
+    throw new CliArgError(`judge provider "${provider}" has no batch API here; drop --batch`);
   }
   const model = cli.model ?? envValue(env, JUDGE_MODEL_ENV) ?? DEFAULT_JUDGE_SPEC.model;
   assertPricedForProvider(model, provider);
