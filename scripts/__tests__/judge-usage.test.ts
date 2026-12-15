@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { TOKENS_PER_MILLION, type ModelPricingEntry } from '../../../src/lib/core/constants-models.js';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { DEFAULT_CACHE_READ_MULTIPLIER, TOKENS_PER_MILLION, type ModelPricingEntry } from '../../../src/lib/core/constants-models.js';
 import {
   addCallUsage,
   charsToTokens,
@@ -11,11 +11,12 @@ import {
   tokenUsageCostUsd,
   totalChars,
   CACHE_CREATION_INPUT_PRICE_RATIO,
-  CACHE_READ_INPUT_PRICE_RATIO,
 } from '../judge-usage.js';
 
-const PRICING: ModelPricingEntry = { input: 2, output: 10, provider: 'anthropic' };
-const CACHE_PRICE = PRICING.input * (CACHE_READ_INPUT_PRICE_RATIO + CACHE_CREATION_INPUT_PRICE_RATIO);
+const CACHE_READ_MULTIPLIER = 0.25;
+const PRICING: ModelPricingEntry = { input: 2, output: 10, provider: 'xai', cacheReadMultiplier: CACHE_READ_MULTIPLIER };
+const CACHE_PRICE = PRICING.input * (CACHE_READ_MULTIPLIER + CACHE_CREATION_INPUT_PRICE_RATIO);
+const ONLY_CACHE_READS = { inputTokens: 0, outputTokens: 0, cacheCreationInputTokens: 0, cacheReadInputTokens: TOKENS_PER_MILLION };
 
 describe('tokenUsageCostUsd', () => {
   it('prices input and output per million at the model rate', () => {
@@ -23,9 +24,32 @@ describe('tokenUsageCostUsd', () => {
     expect(tokenUsageCostUsd(usage, PRICING)).toBeCloseTo(PRICING.input + PRICING.output);
   });
 
-  it('prices cache reads and writes at their input-rate ratios', () => {
+  it('prices cache reads at the row\'s cache-read price and writes at their input-rate ratio', () => {
     const usage = { inputTokens: 0, outputTokens: 0, cacheCreationInputTokens: TOKENS_PER_MILLION, cacheReadInputTokens: TOKENS_PER_MILLION };
     expect(tokenUsageCostUsd(usage, PRICING)).toBeCloseTo(CACHE_PRICE);
+  });
+
+  describe('a row with no cache-read price', () => {
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    it('logs an error once for the row and prices its reads at the catalog default', () => {
+      // stderr is the boundary the error crosses.
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const row: ModelPricingEntry = { input: 2, output: 10, provider: 'anthropic' };
+
+      expect(tokenUsageCostUsd(ONLY_CACHE_READS, row)).toBeCloseTo(row.input * DEFAULT_CACHE_READ_MULTIPLIER);
+      tokenUsageCostUsd(ONLY_CACHE_READS, row);
+
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(logged.mock.calls[0]?.[0]).toContain('anthropic price row (input 2 USD/M) has no cache-read price');
+    });
+
+    it('logs nothing when the usage has no cache reads', () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const row: ModelPricingEntry = { input: 2, output: 10, provider: 'anthropic' };
+      tokenUsageCostUsd({ ...ONLY_CACHE_READS, cacheReadInputTokens: 0, inputTokens: 1 }, row);
+      expect(logged).not.toHaveBeenCalled();
+    });
   });
 });
 

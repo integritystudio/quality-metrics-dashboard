@@ -1,14 +1,11 @@
 /** Token accounting, list pricing and pre-run cost estimates for the judge. */
 
 import { sum } from 'd3-array';
-import { batchMultiplierFor, TOKENS_PER_CHAR, TOKENS_PER_MILLION, type RequestPricing } from '../../src/lib/core/constants-models.js';
+import { batchMultiplierFor, DEFAULT_CACHE_READ_MULTIPLIER, TOKENS_PER_CHAR, TOKENS_PER_MILLION, type RequestPricing } from '../../src/lib/core/constants-models.js';
 import { getEffectivePricing, type PricingEntry } from '../../src/lib/cost/pricing-cache.js';
 import { META_EVAL_SAMPLE_RATE, turnCriteria } from 'observability-toolkit-judge-provider';
 import { HAIKU_MODEL, META_EVAL_ENABLED } from './judge-criteria.js';
 import { fitContextForJudge, type Turn } from './judge-turns.js';
-
-/** Cache reads bill at a tenth of the input rate. */
-export const CACHE_READ_INPUT_PRICE_RATIO = 0.1;
 
 /** Cache writes bill at 1.25x the input rate. */
 export const CACHE_CREATION_INPUT_PRICE_RATIO = 1.25;
@@ -82,15 +79,33 @@ export function judgePricing(model: string = HAIKU_MODEL): PricingEntry {
   return pricing;
 }
 
+/** Price rows already reported as having no cache-read price, so each is reported once per process. */
+const rowsWithoutCacheReadPrice = new WeakSet<RequestPricing>();
+
 /**
- * USD a usage implies at list rates: input and output as billed, cache reads
- * and writes at their ratios. The one place judge spend is priced.
+ * The row's cache-read price as a multiple of its input rate. A row with none is an error in the catalog: it is
+ * logged once, and its reads are priced at the catalog default so the run's spend is still counted.
+ */
+function cacheReadMultiplier(pricing: RequestPricing): number {
+  if (pricing.cacheReadMultiplier !== undefined) return pricing.cacheReadMultiplier;
+  if (!rowsWithoutCacheReadPrice.has(pricing)) {
+    rowsWithoutCacheReadPrice.add(pricing);
+    const provider = 'provider' in pricing && typeof pricing.provider === 'string' ? `${pricing.provider} ` : '';
+    console.error(`[judge-usage] the ${provider}price row (input ${pricing.input} USD/M) has no cache-read price; cache reads are priced at the default ${DEFAULT_CACHE_READ_MULTIPLIER} of input`);
+  }
+  return DEFAULT_CACHE_READ_MULTIPLIER;
+}
+
+/**
+ * USD a usage implies at list rates: input and output as billed, cache reads at the row's cache-read price, and
+ * writes at their ratio. The one place judge spend is priced.
  */
 export function tokenUsageCostUsd(usage: JudgeTokenUsage, pricing: RequestPricing): number {
   const perToken = (tokens: number, rate: number): number => (tokens / TOKENS_PER_MILLION) * rate;
+  const cacheReads = usage.cacheReadInputTokens > 0 ? perToken(usage.cacheReadInputTokens, pricing.input * cacheReadMultiplier(pricing)) : 0;
   return perToken(usage.inputTokens, pricing.input)
     + perToken(usage.outputTokens, pricing.output)
-    + perToken(usage.cacheReadInputTokens, pricing.input * CACHE_READ_INPUT_PRICE_RATIO)
+    + cacheReads
     + perToken(usage.cacheCreationInputTokens, pricing.input * CACHE_CREATION_INPUT_PRICE_RATIO);
 }
 
