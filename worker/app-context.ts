@@ -34,7 +34,10 @@ export type Bindings = {
   ORG_KV_FALLBACK_DISABLED?: string;
   // The parent's api-provisioning-receiver, which stores an org's judge key in AI Gateway.
   // Its base URL (a plaintext var), the key id it knows this worker's secret by, and that
-  // secret. Unset, /api/admin/judge saves and removals answer 503.
+  // secret. Unset, /api/admin/judge saves and removals answer 503. PROVISIONING_RECEIVER is a
+  // service binding to the same receiver, used in place of the URL's fetch when bound: a Worker
+  // cannot call another Worker on this account through its workers.dev URL.
+  PROVISIONING_RECEIVER?: Fetcher;
   PROVISIONING_RECEIVER_URL?: string;
   PROVISIONING_SIGNING_KEY_ID?: string;
   PROVISIONING_SIGNING_SECRET?: string;
