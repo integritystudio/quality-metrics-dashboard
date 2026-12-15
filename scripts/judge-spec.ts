@@ -4,8 +4,8 @@
  * § Judge spec and resolution, Phase 0).
  */
 
-import { isJudgeVendor, localVendorOf, vendorOfModel, WORKERS_AI_MODEL_PREFIX, LOCAL_JUDGE_VENDORS, REMOTE_JUDGE_VENDORS, VENDOR_CAPABILITIES, type JudgeVendor, type LocalJudgeVendor, type VendorCapabilities } from 'observability-toolkit-judge-provider/vendors';
-import { normalizeModelId } from '../../src/lib/core/constants-models.js';
+import { isJudgeVendor, vendorOfModel, WORKERS_AI_MODEL_PREFIX, LOCAL_JUDGE_VENDORS, REMOTE_JUDGE_VENDORS, VENDOR_CAPABILITIES, type JudgeVendor, type VendorCapabilities } from 'observability-toolkit-judge-provider/vendors';
+import { localProviderOf, normalizeModelId, providerTypeOf } from '../../src/lib/core/constants-models.js';
 import { listEffectiveModels } from '../../src/lib/cost/pricing-cache.js';
 import { CliArgError } from './cli-args.js';
 import { HAIKU_MODEL } from './judge-criteria.js';
@@ -42,11 +42,6 @@ const CATALOG_PROVIDER_NAMES: Readonly<Partial<Record<JudgeProvider, string>>> =
 export function isSpecJudgeProvider(provider: JudgeProvider): provider is Exclude<JudgeVendor, typeof REMOTE_JUDGE_VENDORS.ANTHROPIC> {
   return provider !== REMOTE_JUDGE_VENDORS.ANTHROPIC && provider !== WORKERS_AI_PROVIDER;
 }
-
-function isLocalJudgeProvider(provider: JudgeProvider): provider is LocalJudgeVendor {
-  return (Object.values(LOCAL_JUDGE_VENDORS) as readonly string[]).includes(provider);
-}
-
 
 /**
  * Who chose the model, not whose key pays. `hosted`: the toolkit's open-weight model on
@@ -113,8 +108,10 @@ function isCliJudgeProvider(value: string): value is JudgeProvider {
  * a `[…]` tag, and an id carrying either is sent to the API as given, which refuses it.
  */
 function assertPricedForProvider(model: string, provider: JudgeProvider): void {
-  if (isLocalJudgeProvider(provider)) {
-    if (localVendorOf(model) !== provider) throw new CliArgError(`judge model "${model}" is not a ${provider} model (expected "${provider}/…")`);
+  // A local runtime's model is free by rule (the catalog's `local` type), so it needs only its runtime's prefix.
+  const local = localProviderOf(model);
+  if (local) {
+    if (local !== provider) throw new CliArgError(`judge model "${model}" is not a ${provider} model (expected "${provider}/…")`);
     return;
   }
   const catalogProvider = CATALOG_PROVIDER_NAMES[provider] ?? provider;
@@ -164,7 +161,7 @@ export function routedJudgeSpec(model: string): JudgeSpec {
   const provider: JudgeProvider = hosted ? WORKERS_AI_PROVIDER : vendorOfModel(model) ?? DEFAULT_JUDGE_SPEC.provider;
   assertPricedForProvider(model, provider);
   return {
-    tier: hosted ? 'hosted' : DEFAULT_JUDGE_SPEC.tier,
+    tier: providerTypeOf(model) === 'host' ? 'hosted' : DEFAULT_JUDGE_SPEC.tier,
     provider,
     model,
     promptVersion: JUDGE_PROMPT_VERSION,

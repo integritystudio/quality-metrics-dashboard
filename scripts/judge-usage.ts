@@ -4,7 +4,6 @@ import { sum } from 'd3-array';
 import { batchMultiplierFor, TOKENS_PER_CHAR, TOKENS_PER_MILLION, type RequestPricing } from '../../src/lib/core/constants-models.js';
 import { getEffectivePricing, type PricingEntry } from '../../src/lib/cost/pricing-cache.js';
 import { META_EVAL_SAMPLE_RATE, turnCriteria } from 'observability-toolkit-judge-provider';
-import { localVendorOf } from 'observability-toolkit-judge-provider/vendors';
 import { HAIKU_MODEL, META_EVAL_ENABLED } from './judge-criteria.js';
 import { fitContextForJudge, type Turn } from './judge-turns.js';
 
@@ -77,12 +76,7 @@ export function addCallUsage(totals: CallUsageTotals, usage: JudgeTokenUsage): v
  * List pricing for `model` (the judge's by default), from the pricing cache when it
  * holds the model, else the static table by family; throws rather than pricing a run at $0.
  */
-/** A local runtime's model: nothing is billed. */
-const LOCAL_MODEL_PROVIDER = 'local';
-const LOCAL_MODEL_PRICING: PricingEntry = { input: 0, output: 0, provider: LOCAL_MODEL_PROVIDER };
-
 export function judgePricing(model: string = HAIKU_MODEL): PricingEntry {
-  if (localVendorOf(model)) return LOCAL_MODEL_PRICING;
   const pricing = getEffectivePricing(model);
   if (!pricing) throw new Error(`No pricing data for model ${model}`);
   return pricing;
