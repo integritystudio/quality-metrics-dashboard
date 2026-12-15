@@ -1,6 +1,6 @@
 /**
  * Batch provider for the judge's `--batch` runs: Anthropic's Message Batches, or another vendor's batch API through
- * its adapter in the shared registry (`VENDOR_REGISTRY[vendor].batchAdapter`: OpenAI's), whichever vendor the run's
+ * its adapter in the shared registry (`VENDOR_REGISTRY[vendor].batchAdapter`: OpenAI's or xAI's), whichever vendor the run's
  * judge is.
  *
  * The scheduled run has nobody waiting on it, so its calls go through the
@@ -62,8 +62,8 @@ export const BATCH_WALL_CLOCK_MS = DURATION_MS.THREE_HOURS;
  * the batch's results go unread and every open request is abandoned.
  */
 export const BATCH_CANCEL_GRACE_MS = DURATION_MS.TEN_MINUTES;
-/** Requests per batch each API accepts: Message Batches 100,000; OpenAI's Batch API 50,000. */
-const MAX_REQUESTS_PER_BATCH = { anthropic: 100_000, openai: 50_000 } as const;
+/** Requests per batch each API accepts: Message Batches 100,000; OpenAI's 50,000; xAI throttles a batch past 100,000. */
+const MAX_REQUESTS_PER_BATCH = { anthropic: 100_000, openai: 50_000, x_ai: 100_000 } as const;
 const CUSTOM_ID_PREFIX = 'judge';
 const LOG_PREFIX = '[judge-batch]';
 

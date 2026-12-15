@@ -74,7 +74,7 @@ describe('resolveJudgeSpec', () => {
 
   it('takes --batch for a vendor the registry says batches, and refuses it for one that does not', () => {
     expect(resolveJudgeSpec({ cli: { provider: 'openai', model: OTHER_PROVIDER_MODEL }, env: {}, batch: true }).mode).toBe('batch');
-    expect(() => resolveJudgeSpec({ cli: { provider: 'x_ai', model: XAI_MODEL }, env: {}, batch: true })).toThrow(/no batch API/);
+    expect(resolveJudgeSpec({ cli: { provider: 'x_ai', model: XAI_MODEL }, env: {}, batch: true }).mode).toBe('batch');
     expect(() => resolveJudgeSpec({ cli: { provider: 'mlx', model: LOCAL_MLX_MODEL }, env: {}, batch: true })).toThrow(/no batch API/);
   });
 });
