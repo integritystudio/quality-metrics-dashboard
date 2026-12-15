@@ -94,7 +94,8 @@ describe('metaEvaluateRecords', () => {
     expect(verdicts).toHaveLength(2);
     expect(verdicts.every(call => call.options?.jsonSchema === G_EVAL_SCORE_SCHEMA && call.options.maxTokens === CONSOLIDATED_MAX_TOKENS)).toBe(true);
     expect(verdicts[0]?.prompt).toContain(`Evaluation: ${JUDGE_METRIC_NAMES.RELEVANCE} (score: ${RELEVANCE_SCORE})\nOriginal input: ${turn.userText}`);
-    expect(verdicts[0]?.prompt).toContain(`Output: ${RELEVANCE_EXPLANATION}`);
+    // Every meta-eval prompt fences its parts (judge-provider `metaEvalTestCase`): the explanation sits between its own tags.
+    expect(verdicts[0]?.prompt).toContain(`Output:\n<output>\n${RELEVANCE_EXPLANATION}\n</output>`);
     expect(meta.map(record => record.metaOriginalEvaluation)).toEqual([JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE]);
   });
 
