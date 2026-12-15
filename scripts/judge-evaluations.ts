@@ -58,6 +58,7 @@ import {
 import { CliArgError, exitOnCliArgError, parseCli, positiveIntArg, type CliSpec } from './cli-args.js';
 import { runIfMain } from './cli-main.js';
 import {
+  batchVendorOptions,
   createBatchProvider,
   BATCH_CANCEL_GRACE_MS,
   BATCH_POLL_INTERVAL_MS,
@@ -90,7 +91,6 @@ import {
 import { JUDGE_MAX_TOKENS, JUDGE_TIMEOUT_MS, QAG_MODE_RECORDS, perCriterionRecordName } from './judge-criteria.js';
 import { turnJudgedKey } from './judge-dedup.js';
 import { DEFAULT_JUDGE_SPEC, isSpecJudgeProvider, resolveJudgeSpec, type JudgeSpec } from './judge-spec.js';
-import { REMOTE_JUDGE_VENDORS } from 'observability-toolkit-judge-provider/vendors';
 import { cliVendorApiKey, createVendorConsolidatedProvider, type JudgeKey, type VendorConsolidatedOptions } from './judge-vendor-provider.js';
 import {
   anchorTurns,
@@ -581,7 +581,7 @@ async function judgeTurns(
       model: judgeSpec.model,
       maxTokens: JUDGE_MAX_TOKENS,
       onUsage: (u) => addUsage(usage, u),
-      ...(judgeSpec.provider === REMOTE_JUDGE_VENDORS.OPENAI && { vendor: REMOTE_JUDGE_VENDORS.OPENAI, openAiClient: { apiKey: judgeKey.apiKey } }),
+      ...batchVendorOptions(judgeSpec.provider, judgeKey.apiKey),
     })
     : undefined;
   // Consolidated (the default): one call per turn, judge-consolidated.ts, also

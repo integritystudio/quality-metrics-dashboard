@@ -1,6 +1,7 @@
 /**
- * Batch provider for the judge's `--batch` runs: Anthropic's Message Batches, or OpenAI's Batch API, whichever
- * vendor the run's judge is (`VENDOR_CAPABILITIES[vendor].batches`).
+ * Batch provider for the judge's `--batch` runs: Anthropic's Message Batches, or another vendor's batch API through
+ * its adapter in the shared registry (`VENDOR_REGISTRY[vendor].batchAdapter`: OpenAI's), whichever vendor the run's
+ * judge is.
  *
  * The scheduled run has nobody waiting on it, so its calls go through the
  * vendor's batch API, at its catalog batch price. `generate()` queues a request and returns
@@ -28,8 +29,8 @@ import type {
   JudgeUsage,
 } from 'observability-toolkit-judge-provider';
 import {
-  cancelOpenAiBatch, createVendorSpecs, pollOpenAiBatch, queueOpenAiBatch, REMOTE_JUDGE_VENDORS,
-  type OpenAiBatchClient, type VendorSpec,
+  createVendorSpecs, REMOTE_JUDGE_VENDORS, VENDOR_REGISTRY,
+  type VendorBatchAdapter, type VendorBatchClient,
 } from 'observability-toolkit-judge-provider/vendors';
 import { toJudgeTokenUsage, type JudgeTokenUsage } from './judge-usage.js';
 import { TIME_MS, DURATION_MS } from '../../src/lib/core/units.js';
@@ -120,8 +121,17 @@ export type BatchClient = {
   cancel: (batchId: string) => Promise<MessageBatch>;
 }
 
-/** The vendors with a batch adapter (`VENDOR_CAPABILITIES`). */
+/** The vendors whose batches this provider runs (`VENDOR_REGISTRY` `batches`). */
 export type BatchVendor = keyof typeof MAX_REQUESTS_PER_BATCH;
+
+function isBatchVendor(vendor: string): vendor is BatchVendor {
+  return Object.hasOwn(MAX_REQUESTS_PER_BATCH, vendor);
+}
+
+/** A run's vendor and client options for `provider`'s judge: none for Anthropic, which batches through its SDK. */
+export function batchVendorOptions(provider: string, apiKey: string): Pick<BatchProviderOptions, 'vendor' | 'vendorClient'> {
+  return isBatchVendor(provider) && provider !== REMOTE_JUDGE_VENDORS.ANTHROPIC ? { vendor: provider, vendorClient: { apiKey } } : {};
+}
 
 export type BatchProviderOptions = {
   model: string;
@@ -130,8 +140,8 @@ export type BatchProviderOptions = {
   vendor?: BatchVendor;
   /** Anthropic's batch client; defaults to a real one built from the judge's API key. */
   client?: BatchClient;
-  /** OpenAI's: its key, and a fetch to send with. Required for an OpenAI run. */
-  openAiClient?: OpenAiBatchClient;
+  /** Any other vendor's: its key, and a fetch to send with. Required for a run on a vendor other than Anthropic. */
+  vendorClient?: VendorBatchClient;
   pollIntervalMs?: number;
   idleFlushMs?: number;
   wallClockMs?: number;
@@ -251,29 +261,25 @@ function withoutCache(usage: JudgeUsage): JudgeTokenUsage {
 }
 
 /**
- * OpenAI's Batch API through the shared adapter. Its results come back with the poll that sees the batch end, so
+ * A vendor's batch API through its registry adapter. Its results come back with the poll that sees the batch end, so
  * `retrieve` keeps them for `results`; each batch's custom ids are kept to map the adapter's indexes back. A reply's
  * schema is asked for in the prompt only (`enforcesReplySchema` false), and its cap is the call's `maxTokens`.
  */
-function openAiBackend(client: OpenAiBatchClient, options: BatchProviderOptions): BatchBackend<BatchStatus> {
-  const specs = new Map<number, VendorSpec>();
-  const specFor = (maxTokens: number): VendorSpec => {
-    let spec = specs.get(maxTokens);
-    if (!spec) {
-      spec = createVendorSpecs({ maxTokens, anthropicThinking: 'disabled' })[REMOTE_JUDGE_VENDORS.OPENAI];
-      specs.set(maxTokens, spec);
-    }
-    return spec;
-  };
+function adapterBackend(
+  vendor: Exclude<BatchVendor, typeof REMOTE_JUDGE_VENDORS.ANTHROPIC>,
+  adapter: VendorBatchAdapter,
+  client: VendorBatchClient,
+  options: BatchProviderOptions,
+): BatchBackend<BatchStatus> {
+  const spec = createVendorSpecs({ maxTokens: options.maxTokens, anthropicThinking: 'disabled' })[vendor];
   const customIds = new Map<string, readonly string[]>();
   const ended = new Map<string, BatchOutcome[]>();
   const unattributed = new Map<string, JudgeTokenUsage>();
   /** Batches this provider cancelled: a request one never answered was not run, as Anthropic's `canceled` line says. */
   const cancelledByUs = new Set<string>();
-  const parse = specFor(options.maxTokens).parse;
   const retrieve = async (batchId: string): Promise<BatchStatus> => {
     const ids = customIds.get(batchId) ?? [];
-    const state = await pollOpenAiBatch(client, batchId, ids.length, parse);
+    const state = await adapter.poll(client, batchId, ids.length, spec.parse);
     if (state.status === 'failed') {
       ended.set(batchId, ids.map((customId): BatchOutcome => ({ customId, failure: 'errored', detail: state.error })));
       return { id: batchId, ended: true };
@@ -296,10 +302,10 @@ function openAiBackend(client: OpenAiBatchClient, options: BatchProviderOptions)
     return { id: batchId, ended: true };
   };
   return {
-    maxRequests: MAX_REQUESTS_PER_BATCH.openai,
+    maxRequests: MAX_REQUESTS_PER_BATCH[vendor],
     create: async (calls): Promise<BatchStatus> => {
-      const bodies = calls.map(({ prompt, options: call }) => specFor(call?.maxTokens ?? options.maxTokens).body(options.model, prompt));
-      const batchId = await queueOpenAiBatch(client, bodies);
+      const bodies = calls.map(({ prompt, options: call }) => spec.body(spec.wireModel(options.model), prompt, { maxTokens: call?.maxTokens }));
+      const batchId = await adapter.queue(client, bodies);
       customIds.set(batchId, calls.map((call) => call.customId));
       return { id: batchId, ended: false };
     },
@@ -308,7 +314,7 @@ function openAiBackend(client: OpenAiBatchClient, options: BatchProviderOptions)
     results: (batchId) => ended.get(batchId) ?? [],
     unattributedUsage: (batchId) => unattributed.get(batchId),
     cancel: async (batchId): Promise<BatchStatus> => {
-      await cancelOpenAiBatch(client, batchId);
+      await adapter.cancel(client, batchId);
       cancelledByUs.add(batchId);
       return retrieve(batchId);
     },
@@ -574,9 +580,12 @@ async function createBatchClient(): Promise<BatchClient> {
 }
 
 export async function createBatchProvider(options: BatchProviderOptions): Promise<BatchLLMProvider> {
-  if (options.vendor === REMOTE_JUDGE_VENDORS.OPENAI) {
-    if (!options.openAiClient) throw new Error('an OpenAI batch run needs its client (key and fetch)');
-    return new VendorBatchProvider(openAiBackend(options.openAiClient, options), options);
+  const { vendor } = options;
+  if (vendor && vendor !== REMOTE_JUDGE_VENDORS.ANTHROPIC) {
+    const adapter = VENDOR_REGISTRY[vendor].batchAdapter;
+    if (!adapter) throw new Error(`${vendor} has no batch adapter`);
+    if (!options.vendorClient) throw new Error(`a ${vendor} batch run needs its client (key and fetch)`);
+    return new VendorBatchProvider(adapterBackend(vendor, adapter, options.vendorClient, options), options);
   }
   return new VendorBatchProvider(anthropicBackend(options.client ?? await createBatchClient(), options), options);
 }

@@ -4,7 +4,7 @@
  * § Judge spec and resolution, Phase 0).
  */
 
-import { isJudgeVendor, vendorOfModel, WORKERS_AI_MODEL_PREFIX, LOCAL_JUDGE_VENDORS, REMOTE_JUDGE_VENDORS, VENDOR_CAPABILITIES, type JudgeVendor, type VendorCapabilities } from 'observability-toolkit-judge-provider/vendors';
+import { isJudgeVendor, vendorOfModel, WORKERS_AI_MODEL_PREFIX, LOCAL_JUDGE_VENDORS, REMOTE_JUDGE_VENDORS, VENDOR_REGISTRY, type JudgeVendor, type VendorCapabilities } from 'observability-toolkit-judge-provider/vendors';
 import { localProviderOf, normalizeModelId, providerTypeOf } from '../../src/lib/core/constants-models.js';
 import { listEffectiveModels } from '../../src/lib/cost/pricing-cache.js';
 import { CliArgError } from './cli-args.js';
@@ -30,13 +30,10 @@ const CLI_JUDGE_PROVIDERS: readonly JudgeProvider[] = JUDGE_PROVIDERS.filter((pr
 /** Workers AI, which only the judge route runs: it batches there, and follows a schema only as best it can. */
 const WORKERS_AI_CAPABILITIES: VendorCapabilities = { enforcesReplySchema: false, batches: true };
 
-/** What `provider` can do: the shared vendor registry's entry (`VENDOR_CAPABILITIES`), or Workers AI's. */
+/** What `provider` can do: the shared vendor registry's entry (`VENDOR_REGISTRY`), or Workers AI's. */
 export function providerCapabilities(provider: JudgeProvider): VendorCapabilities {
-  return isJudgeVendor(provider) ? VENDOR_CAPABILITIES[provider] : WORKERS_AI_CAPABILITIES;
+  return isJudgeVendor(provider) ? VENDOR_REGISTRY[provider] : WORKERS_AI_CAPABILITIES;
 }
-
-/** The model catalog's name for a vendor, where it differs from `gen_ai.provider.name`. */
-const CATALOG_PROVIDER_NAMES: Readonly<Partial<Record<JudgeProvider, string>>> = { [REMOTE_JUDGE_VENDORS.XAI]: 'xai' };
 
 /** A provider the CLI reaches through the shared vendor specs rather than the Anthropic SDK. */
 export function isSpecJudgeProvider(provider: JudgeProvider): provider is Exclude<JudgeVendor, typeof REMOTE_JUDGE_VENDORS.ANTHROPIC> {
@@ -114,7 +111,7 @@ function assertPricedForProvider(model: string, provider: JudgeProvider): void {
     if (local !== provider) throw new CliArgError(`judge model "${model}" is not a ${provider} model (expected "${provider}/…")`);
     return;
   }
-  const catalogProvider = CATALOG_PROVIDER_NAMES[provider] ?? provider;
+  const catalogProvider = isJudgeVendor(provider) ? VENDOR_REGISTRY[provider].catalogProvider : provider;
   const normalized = normalizeModelId(model);
   const ownRowId = model === normalized || model.startsWith(`${normalized}-`) ? normalized : model;
   const row = listEffectiveModels().find(entry => entry.model === model || entry.model === ownRowId);

@@ -66,7 +66,7 @@ describe('createBatchProvider for OpenAI', () => {
   it('queues every call in one Batch API batch, each at its own cap, and settles each by its custom id', async () => {
     const { fetchImpl, inputs } = fakeOpenAi();
     const usages: JudgeTokenUsage[] = [];
-    const provider = await createBatchProvider({ ...BASE, openAiClient: { apiKey: 'sk-test', fetchImpl }, onUsage: (u) => usages.push(u) });
+    const provider = await createBatchProvider({ ...BASE, vendorClient: { apiKey: 'sk-test', fetchImpl }, onUsage: (u) => usages.push(u) });
 
     const steps = provider.generate('steps');
     const verdict = provider.generate('verdict', { maxTokens: VERDICT_MAX_TOKENS });
@@ -84,7 +84,7 @@ describe('createBatchProvider for OpenAI', () => {
   it('adds what the batch billed beyond its verdicts, a cut-off reply included, to the run\'s usage', async () => {
     const { fetchImpl } = fakeOpenAi({ cutOff: (prompt) => prompt === 'cut' });
     const usages: JudgeTokenUsage[] = [];
-    const provider = await createBatchProvider({ ...BASE, openAiClient: { apiKey: 'sk-test', fetchImpl }, onUsage: (u) => usages.push(u) });
+    const provider = await createBatchProvider({ ...BASE, vendorClient: { apiKey: 'sk-test', fetchImpl }, onUsage: (u) => usages.push(u) });
 
     const kept = provider.generate('kept');
     const cut = provider.generate('cut');
@@ -98,7 +98,7 @@ describe('createBatchProvider for OpenAI', () => {
 
   it('cancels a batch still running at the wall clock, keeps what it finished and abandons the rest', async () => {
     const { fetchImpl, cancelled } = fakeOpenAi({ pollsBeforeEnd: Number.POSITIVE_INFINITY, answers: (prompt) => prompt === 'kept' });
-    const provider = await createBatchProvider({ ...BASE, wallClockMs: FAST_MS, cancelGraceMs: CANCEL_GRACE_MS, openAiClient: { apiKey: 'sk-test', fetchImpl } });
+    const provider = await createBatchProvider({ ...BASE, wallClockMs: FAST_MS, cancelGraceMs: CANCEL_GRACE_MS, vendorClient: { apiKey: 'sk-test', fetchImpl } });
 
     const kept = provider.generate('kept');
     const lost = provider.generate('lost');
@@ -110,7 +110,7 @@ describe('createBatchProvider for OpenAI', () => {
     expect(result).toMatchObject({ settled: 1, abandoned: 1 });
   });
 
-  it('needs a client for an OpenAI run', async () => {
-    await expect(createBatchProvider(BASE)).rejects.toThrow(/OpenAI batch run needs its client/);
+  it('needs a client for a run on a vendor other than Anthropic', async () => {
+    await expect(createBatchProvider(BASE)).rejects.toThrow(/openai batch run needs its client/);
   });
 });
