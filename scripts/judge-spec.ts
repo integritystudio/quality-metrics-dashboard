@@ -4,7 +4,7 @@
  * § Judge spec and resolution, Phase 0).
  */
 
-import { isJudgeVendor, localVendorOf, LOCAL_JUDGE_VENDORS, REMOTE_JUDGE_VENDORS, VENDOR_CAPABILITIES, type JudgeVendor, type LocalJudgeVendor, type VendorCapabilities } from 'observability-toolkit-judge-provider/vendors';
+import { isJudgeVendor, localVendorOf, vendorOfModel, WORKERS_AI_MODEL_PREFIX, LOCAL_JUDGE_VENDORS, REMOTE_JUDGE_VENDORS, VENDOR_CAPABILITIES, type JudgeVendor, type LocalJudgeVendor, type VendorCapabilities } from 'observability-toolkit-judge-provider/vendors';
 import { normalizeModelId } from '../../src/lib/core/constants-models.js';
 import { listEffectiveModels } from '../../src/lib/cost/pricing-cache.js';
 import { CliArgError } from './cli-args.js';
@@ -47,8 +47,6 @@ function isLocalJudgeProvider(provider: JudgeProvider): provider is LocalJudgeVe
   return (Object.values(LOCAL_JUDGE_VENDORS) as readonly string[]).includes(provider);
 }
 
-/** Workers AI names every model under this prefix. */
-const WORKERS_AI_MODEL_PREFIX = '@cf/';
 
 /**
  * Who chose the model, not whose key pays. `hosted`: the toolkit's open-weight model on
@@ -154,12 +152,6 @@ export function resolveJudgeSpec({ cli, env = process.env, batch }: JudgeSpecInp
   return { ...DEFAULT_JUDGE_SPEC, provider, model, mode: batch ? 'batch' : 'sync' };
 }
 
-/** The judge route's providers by model prefix (`services/obtool-judge` `providerFor`); Claude otherwise. */
-const ROUTED_PROVIDER_PREFIXES: ReadonlyArray<readonly [prefix: string, provider: JudgeProvider]> = [
-  [WORKERS_AI_MODEL_PREFIX, WORKERS_AI_PROVIDER],
-  ['gpt-', REMOTE_JUDGE_VENDORS.OPENAI],
-];
-
 /**
  * The judge a batch through the judge route is: the hosted open-weight model on
  * Workers AI, or the org's named Claude or OpenAI model on the key the route holds
@@ -168,7 +160,8 @@ const ROUTED_PROVIDER_PREFIXES: ReadonlyArray<readonly [prefix: string, provider
  */
 export function routedJudgeSpec(model: string): JudgeSpec {
   const hosted = model.startsWith(WORKERS_AI_MODEL_PREFIX);
-  const provider = ROUTED_PROVIDER_PREFIXES.find(([prefix]) => model.startsWith(prefix))?.[1] ?? DEFAULT_JUDGE_SPEC.provider;
+  // The shared prefix table (`vendorOfModel`); an id it does not know is taken for Claude, as before any table.
+  const provider: JudgeProvider = hosted ? WORKERS_AI_PROVIDER : vendorOfModel(model) ?? DEFAULT_JUDGE_SPEC.provider;
   assertPricedForProvider(model, provider);
   return {
     tier: hosted ? 'hosted' : DEFAULT_JUDGE_SPEC.tier,
