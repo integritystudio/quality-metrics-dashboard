@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 
 import { CliArgError } from '../cli-args.js';
 import { HAIKU_MODEL, LEGACY_HAIKU_MODEL } from '../judge-criteria.js';
-import { DEFAULT_JUDGE_SPEC, JUDGE_MODEL_ENV, JUDGE_PROVIDER_ENV, resolveJudgeSpec } from '../judge-spec.js';
+import { DEFAULT_JUDGE_SPEC, JUDGE_MODEL_ENV, JUDGE_PROVIDER_ENV, resolveJudgeSpec, routedJudgeSpec } from '../judge-spec.js';
 
 const UNPRICED_MODEL = 'no-such-model-0';
 /** Priced only through the family-prefix fallback, at claude-haiku-5-5's rate. */
@@ -72,5 +72,12 @@ describe('resolveJudgeSpec', () => {
 
   it('refuses --batch for a vendor with no batch API here', () => {
     expect(() => resolveJudgeSpec({ cli: { provider: 'openai', model: OTHER_PROVIDER_MODEL }, env: {}, batch: true })).toThrow(/no batch API/);
+  });
+});
+
+describe('routedJudgeSpec', () => {
+  it('names the route\'s provider by model prefix, batched', () => {
+    expect(routedJudgeSpec(OTHER_PROVIDER_MODEL)).toMatchObject({ provider: 'openai', tier: 'specified', mode: 'batch' });
+    expect(routedJudgeSpec(HAIKU_MODEL)).toMatchObject({ provider: 'anthropic', mode: 'batch' });
   });
 });

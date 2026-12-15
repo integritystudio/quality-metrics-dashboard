@@ -149,15 +149,21 @@ export function resolveJudgeSpec({ cli, env = process.env, batch }: JudgeSpecInp
   return { ...DEFAULT_JUDGE_SPEC, provider, model, mode: batch ? 'batch' : 'sync' };
 }
 
+/** The judge route's providers by model prefix (`services/obtool-judge` `providerFor`); Claude otherwise. */
+const ROUTED_PROVIDER_PREFIXES: ReadonlyArray<readonly [prefix: string, provider: JudgeProvider]> = [
+  [WORKERS_AI_MODEL_PREFIX, WORKERS_AI_PROVIDER],
+  ['gpt-', REMOTE_JUDGE_VENDORS.OPENAI],
+];
+
 /**
  * The judge a batch through the judge route is: the hosted open-weight model on
- * Workers AI, or the org's named Claude model on the key the route holds for it.
- * A model without an exact pricing row for its provider is refused, as in
+ * Workers AI, or the org's named Claude or OpenAI model on the key the route holds
+ * for it. A model without an exact pricing row for its provider is refused, as in
  * `resolveJudgeSpec`.
  */
 export function routedJudgeSpec(model: string): JudgeSpec {
   const hosted = model.startsWith(WORKERS_AI_MODEL_PREFIX);
-  const provider: JudgeProvider = hosted ? 'workers-ai' : DEFAULT_JUDGE_SPEC.provider;
+  const provider = ROUTED_PROVIDER_PREFIXES.find(([prefix]) => model.startsWith(prefix))?.[1] ?? DEFAULT_JUDGE_SPEC.provider;
   assertPricedForProvider(model, provider);
   return {
     tier: hosted ? 'hosted' : DEFAULT_JUDGE_SPEC.tier,
