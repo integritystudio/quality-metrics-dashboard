@@ -79,8 +79,8 @@ export function judgePricing(model: string = HAIKU_MODEL): PricingEntry {
   return pricing;
 }
 
-/** Price rows already reported as having no cache-read price, so each is reported once per process. */
-const rowsWithoutCacheReadPrice = new WeakSet<RequestPricing>();
+/** Price rows (provider, input and output rates) already reported as having no cache-read price: each once per process. */
+const rowsWithoutCacheReadPrice = new Set<string>();
 
 /**
  * The row's cache-read price as a multiple of its input rate. A row with none is an error in the catalog: it is
@@ -88,10 +88,14 @@ const rowsWithoutCacheReadPrice = new WeakSet<RequestPricing>();
  */
 function cacheReadMultiplier(pricing: RequestPricing): number {
   if (pricing.cacheReadMultiplier !== undefined) return pricing.cacheReadMultiplier;
-  if (!rowsWithoutCacheReadPrice.has(pricing)) {
-    rowsWithoutCacheReadPrice.add(pricing);
-    const provider = 'provider' in pricing && typeof pricing.provider === 'string' ? `${pricing.provider} ` : '';
-    console.error(`[judge-usage] the ${provider}price row (input ${pricing.input} USD/M) has no cache-read price; cache reads are priced at the default ${DEFAULT_CACHE_READ_MULTIPLIER} of input`);
+  // A free row (a local runtime) costs nothing to read from cache, whatever the multiple.
+  if (pricing.input === 0) return DEFAULT_CACHE_READ_MULTIPLIER;
+  const provider = 'provider' in pricing && typeof pricing.provider === 'string' ? pricing.provider : '';
+  // Keyed by what the row says, not its identity: the catalog builds a fresh row on some lookups.
+  const row = `${provider}:${pricing.input}:${pricing.output}`;
+  if (!rowsWithoutCacheReadPrice.has(row)) {
+    rowsWithoutCacheReadPrice.add(row);
+    console.error(`[judge-usage] the ${provider ? `${provider} ` : ''}price row (input ${pricing.input} USD/M) has no cache-read price; cache reads are priced at the default ${DEFAULT_CACHE_READ_MULTIPLIER} of input`);
   }
   return DEFAULT_CACHE_READ_MULTIPLIER;
 }

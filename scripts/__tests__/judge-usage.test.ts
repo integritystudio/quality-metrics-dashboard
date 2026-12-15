@@ -32,16 +32,24 @@ describe('tokenUsageCostUsd', () => {
   describe('a row with no cache-read price', () => {
     afterEach(() => { vi.restoreAllMocks(); });
 
-    it('logs an error once for the row and prices its reads at the catalog default', () => {
+    it('logs an error once for the row, however often the catalog rebuilds it, and prices its reads at the default', () => {
       // stderr is the boundary the error crosses.
       const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-      const row: ModelPricingEntry = { input: 2, output: 10, provider: 'anthropic' };
+      const row = (): ModelPricingEntry => ({ input: 2, output: 10, provider: 'anthropic' });
 
-      expect(tokenUsageCostUsd(ONLY_CACHE_READS, row)).toBeCloseTo(row.input * DEFAULT_CACHE_READ_MULTIPLIER);
-      tokenUsageCostUsd(ONLY_CACHE_READS, row);
+      expect(tokenUsageCostUsd(ONLY_CACHE_READS, row())).toBeCloseTo(row().input * DEFAULT_CACHE_READ_MULTIPLIER);
+      tokenUsageCostUsd(ONLY_CACHE_READS, row());
 
       expect(logged).toHaveBeenCalledTimes(1);
       expect(logged.mock.calls[0]?.[0]).toContain('anthropic price row (input 2 USD/M) has no cache-read price');
+    });
+
+    it('logs nothing for a free row, a local runtime\'s', () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const localRow: ModelPricingEntry = { input: 0, output: 0, provider: 'mlx' };
+
+      expect(tokenUsageCostUsd(ONLY_CACHE_READS, localRow)).toBe(0);
+      expect(logged).not.toHaveBeenCalled();
     });
 
     it('logs nothing when the usage has no cache reads', () => {
