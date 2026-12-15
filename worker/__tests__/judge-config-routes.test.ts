@@ -2,7 +2,7 @@
  * /api/admin/judge: the org's specified judge. Reads come from Supabase; saves and removals go,
  * signed, to the provisioning receiver, which is the network boundary stood in for here.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import app from '../index.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../src/lib/http-constants.js';
 import { JUDGE_CONFIG_API_PATH } from '../../src/lib/validation/judge-config-schemas.js';
@@ -154,6 +154,36 @@ describe(`PUT ${JUDGE_CONFIG_API_PATH}`, () => {
     serve({ receiverStatus });
 
     expect((await request('PUT', SAVE)).status).toBe(expected);
+  });
+
+  it('calls a bound receiver through its service binding, never the global fetch', async () => {
+    const { receiverCalls } = serve({ configRows: [STORED_ROW] });
+    const bound: ReceiverCall[] = [];
+    const binding = { fetch: vi.fn((input: string, init?: RequestInit) => {
+      bound.push({ url: input, headers: new Headers(init?.headers), body: JSON.parse(typeof init?.body === 'string' ? init.body : 'null') as Record<string, unknown> });
+      return Promise.resolve(json({ ok: true }));
+    }) };
+
+    const res = await request('PUT', SAVE, env({ PROVISIONING_RECEIVER: binding }));
+
+    expect(res.status).toBe(HttpStatus.Ok);
+    expect(receiverCalls).toEqual([]);
+    expect(bound).toHaveLength(1);
+    expect(bound[0]?.url).toBe(`${RECEIVER_URL}/inbox`);
+    expect(bound[0]?.body).toMatchObject({ action: 'set_judge_config', organization_id: ORG_ID });
+    expect(bound[0]?.headers.get(RECEIVER_HEADER.KEY_ID)).toBe(SIGNING_KEY_ID);
+  });
+
+  it('answers 502, logged, when the bound receiver cannot be reached', async () => {
+    serve();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const binding = { fetch: vi.fn(() => Promise.reject(new Error('binding down'))) };
+
+    const res = await request('PUT', SAVE, env({ PROVISIONING_RECEIVER: binding }));
+
+    expect(res.status).toBe(HttpStatus.BadGateway);
+    expect(errors.mock.calls.flat().join(' ')).toContain('binding down');
+    errors.mockRestore();
   });
 
   it('answers 503 and sends nothing when the receiver is not configured', async () => {

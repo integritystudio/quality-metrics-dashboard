@@ -112,6 +112,17 @@ directory = "./dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
 
+# The provisioning receiver, called by /api/admin/judge saves and removals (worker/receiver-client.ts).
+# A service binding, because a Worker's fetch to another Worker on this account through its
+# workers.dev URL never arrives (measured 2026-12-15: the dashboard got a transport failure, 502,
+# and the receiver's tail saw no request). PROVISIONING_RECEIVER_URL, PROVISIONING_SIGNING_KEY_ID
+# and PROVISIONING_SIGNING_SECRET are secrets on this Worker (Doppler `dev`; key `dashboard-dev1`
+# in the receiver's SIGNING_KEYS). The production Workers bind no receiver yet
+# (RECEIVER-JUDGE-CONFIG-UNAVAILABLE in the parent's docs/BACKLOG.md).
+[[env.dev.services]]
+binding = "PROVISIONING_RECEIVER"
+service = "api-provisioning-receiver-dev"
+
 # NOTE: ALLOW_TEST_BYPASS is absent here on purpose. The dev Worker authenticates
 # real dev-tenant JWTs; a bypass would make every dashboard-auth assertion vacuous.
 
