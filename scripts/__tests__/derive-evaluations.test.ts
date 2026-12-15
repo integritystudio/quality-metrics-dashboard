@@ -319,9 +319,10 @@ describe('resolvePostDays', () => {
 
 describe('deriveAll', () => {
   it('stamps each record with the account of the span it scores', () => {
-    // 1797206414 = 2026-12-14T00:00:14Z, after TOOL_CORRECTNESS_CUTOFF_MS, so tool_correctness is scored.
+    // After TOOL_CORRECTNESS_CUTOFF_MS, so tool_correctness is scored.
+    const startSec = Date.parse('2026-12-14T00:00:14Z') / TIME_MS.SECOND;
     const toolCall = (spanId: string): TraceSpan =>
-      makeSpan({ spanId, startTime: [1797206414, 0], endTime: [1797206415, 0], attributes: { [GENAI_TOOL_ATTRIBUTES.TOOL_NAME]: 'Read', [TOOL_ATTRIBUTES.SUCCESS]: true } });
+      makeSpan({ spanId, startTime: [startSec, 0], endTime: [startSec + 1, 0], attributes: { [GENAI_TOOL_ATTRIBUTES.TOOL_NAME]: 'Read', [TOOL_ATTRIBUTES.SUCCESS]: true } });
     const accounts = new Map([['span-a', 'OBTOOL_API_KEY'], ['span-b', 'OBTOOL_API_KEY_TEAM']]);
 
     const records = deriveAll({ spans: [toolCall('span-a'), toolCall('span-b')], accounts })

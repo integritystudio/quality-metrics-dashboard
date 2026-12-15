@@ -95,8 +95,8 @@ describe('scoring a read split by day', () => {
 });
 
 describe('deriveToolCorrectness cutoff and failure spans', () => {
-  const AFTER_CUTOFF_SEC = TOOL_CORRECTNESS_CUTOFF_MS / TIME_MS.SECOND + 60;
-  const BEFORE_CUTOFF_SEC = TOOL_CORRECTNESS_CUTOFF_MS / TIME_MS.SECOND - 60;
+  const AFTER_CUTOFF_SEC = (TOOL_CORRECTNESS_CUTOFF_MS + TIME_MS.MINUTE) / TIME_MS.SECOND;
+  const BEFORE_CUTOFF_SEC = (TOOL_CORRECTNESS_CUTOFF_MS - TIME_MS.MINUTE) / TIME_MS.SECOND;
 
   function toolSpan(startSec: number, attrs: Record<string, unknown> = {}): ReturnType<typeof makeSpan> {
     return makeSpan({ startTime: [startSec, 0], endTime: [startSec + 1, 0], duration: [1, 0], attributes: attrs });
