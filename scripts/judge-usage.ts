@@ -1,8 +1,8 @@
 /** Token accounting, list pricing and pre-run cost estimates for the judge. */
 
 import { sum } from 'd3-array';
-import { TOKENS_PER_CHAR, TOKENS_PER_MILLION, type RequestPricing } from '../../src/lib/core/constants-models.js';
-import { getEffectivePricing } from '../../src/lib/cost/pricing-cache.js';
+import { batchMultiplierFor, TOKENS_PER_CHAR, TOKENS_PER_MILLION, type RequestPricing } from '../../src/lib/core/constants-models.js';
+import { getEffectivePricing, type PricingEntry } from '../../src/lib/cost/pricing-cache.js';
 import { META_EVAL_SAMPLE_RATE, turnCriteria } from 'observability-toolkit-judge-provider';
 import { localVendorOf } from 'observability-toolkit-judge-provider/vendors';
 import { HAIKU_MODEL, META_EVAL_ENABLED } from './judge-criteria.js';
@@ -14,8 +14,10 @@ export const CACHE_READ_INPUT_PRICE_RATIO = 0.1;
 /** Cache writes bill at 1.25x the input rate. */
 export const CACHE_CREATION_INPUT_PRICE_RATIO = 1.25;
 
-/** Message Batches API bills at half the synchronous rate. */
-export const BATCH_PRICE_RATIO = 0.5;
+/** What `batch` multiplies a run's list price by on `pricing`: the catalog's batch multiplier, or 1 for synchronous calls. */
+export function runPriceMultiplier(pricing: PricingEntry, batch: boolean): number {
+  return batchMultiplierFor(pricing, batch ? 'batch' : 'call');
+}
 
 /** The `usage` of one Messages API response; cache counts are null on models without caching. */
 export type ProviderUsage = {
@@ -76,9 +78,10 @@ export function addCallUsage(totals: CallUsageTotals, usage: JudgeTokenUsage): v
  * holds the model, else the static table by family; throws rather than pricing a run at $0.
  */
 /** A local runtime's model: nothing is billed. */
-const LOCAL_MODEL_PRICING: RequestPricing = { input: 0, output: 0 };
+const LOCAL_MODEL_PROVIDER = 'local';
+const LOCAL_MODEL_PRICING: PricingEntry = { input: 0, output: 0, provider: LOCAL_MODEL_PROVIDER };
 
-export function judgePricing(model: string = HAIKU_MODEL): RequestPricing {
+export function judgePricing(model: string = HAIKU_MODEL): PricingEntry {
   if (localVendorOf(model)) return LOCAL_MODEL_PRICING;
   const pricing = getEffectivePricing(model);
   if (!pricing) throw new Error(`No pricing data for model ${model}`);
@@ -119,8 +122,8 @@ export function estimateTurnTokens(turn: Turn): number {
 
 /** List cost of an estimate's tokens at `model`'s rates, at the batch rate when `batch`. */
 function estimateCostUsd(inputTokens: number, outputTokens: number, batch: boolean, model: string): number {
-  const listUsd = listCostUsd(inputTokens, outputTokens, judgePricing(model));
-  return batch ? listUsd * BATCH_PRICE_RATIO : listUsd;
+  const pricing = judgePricing(model);
+  return listCostUsd(inputTokens, outputTokens, pricing) * runPriceMultiplier(pricing, batch);
 }
 
 /**
@@ -156,8 +159,8 @@ export type JudgeRunEstimate = {
  * What the run's verdicts should cost before it spends anything, priced from
  * content length (TOKENS_PER_CHAR). The dry-run prints it; a real run prints it
  * beside the usage the API reported, which can run well above it. Pass
- * `batch: true` when `--batch` is set — Message Batches bill at
- * BATCH_PRICE_RATIO (half list rates). Pass `consolidated: true` for the
+ * `batch: true` when `--batch` is set — a batch bills at the model's
+ * catalog batch multiplier (`runPriceMultiplier`). Pass `consolidated: true` for the
  * default mode, which sends each turn's content once and answers every
  * criterion in that one call. {@link estimateJudgeRunWithMetaEval} adds the
  * meta-evaluation round.
