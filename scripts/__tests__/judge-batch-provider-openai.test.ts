@@ -21,10 +21,12 @@ type InputLine = { custom_id: string; body: { messages: Array<{ content: string 
  * OpenAI's Files and Batch APIs, the network boundary: the batch ends on the poll after `pollsBeforeEnd`, or never,
  * and answers each request whose prompt `answers` accepts by echoing it.
  */
-function fakeOpenAi({ pollsBeforeEnd = 1, endStatus = 'completed', answers = (): boolean => true }: {
+function fakeOpenAi({ pollsBeforeEnd = 1, endStatus = 'completed', answers = (): boolean => true, cutOff = (): boolean => false }: {
   pollsBeforeEnd?: number;
   endStatus?: string;
   answers?: (prompt: string) => boolean;
+  /** Prompts whose reply stops at the token limit. */
+  cutOff?: (prompt: string) => boolean;
 } = {}): { fetchImpl: typeof fetch; inputs: InputLine[]; cancelled: () => boolean } {
   const inputs: InputLine[] = [];
   let polls = 0;
@@ -51,7 +53,7 @@ function fakeOpenAi({ pollsBeforeEnd = 1, endStatus = 'completed', answers = ():
         .filter((line) => answers(line.body.messages[0]?.content ?? ''))
         .map((line) => JSON.stringify({
           custom_id: line.custom_id,
-          response: { status_code: 200, body: { choices: [{ message: { content: `echo ${line.body.messages[0]?.content ?? ''}` }, finish_reason: 'stop' }], usage: USAGE } },
+          response: { status_code: 200, body: { choices: [{ message: { content: `echo ${line.body.messages[0]?.content ?? ''}` }, finish_reason: cutOff(line.body.messages[0]?.content ?? '') ? 'length' : 'stop' }], usage: USAGE } },
         }));
       return new Response(lines.join('\n'));
     }
@@ -77,6 +79,21 @@ describe('createBatchProvider for OpenAI', () => {
       { inputTokens: 10, outputTokens: 3, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
       { inputTokens: 10, outputTokens: 3, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
     ]);
+  });
+
+  it('adds what the batch billed beyond its verdicts, a cut-off reply included, to the run\'s usage', async () => {
+    const { fetchImpl } = fakeOpenAi({ cutOff: (prompt) => prompt === 'cut' });
+    const usages: JudgeTokenUsage[] = [];
+    const provider = await createBatchProvider({ ...BASE, openAiClient: { apiKey: 'sk-test', fetchImpl }, onUsage: (u) => usages.push(u) });
+
+    const kept = provider.generate('kept');
+    const cut = provider.generate('cut');
+    await provider.flush();
+
+    await expect(kept).resolves.toEqual({ text: 'echo kept' });
+    await expect(cut).rejects.toThrow(/cut off/);
+    const total = usages.reduce((sum, u) => ({ input: sum.input + u.inputTokens, output: sum.output + u.outputTokens }), { input: 0, output: 0 });
+    expect(total).toEqual({ input: 2 * USAGE.prompt_tokens, output: 2 * USAGE.completion_tokens });
   });
 
   it('cancels a batch still running at the wall clock, keeps what it finished and abandons the rest', async () => {

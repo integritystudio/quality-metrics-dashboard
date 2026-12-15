@@ -207,6 +207,11 @@ type BatchBackend<TBatch> = {
   retrieve: (batchId: string) => Promise<TBatch>;
   /** Read once the batch has ended; may throw while it is iterated. */
   results: (batchId: string) => Iterable<BatchOutcome> | AsyncIterable<BatchOutcome>;
+  /**
+   * What the ended batch billed beyond its outcomes' own usage (cut-off, empty or failed replies), for the run's
+   * totals; absent where every billed request reports its own (Anthropic's).
+   */
+  unattributedUsage?: (batchId: string) => JudgeTokenUsage | undefined;
   cancel: (batchId: string) => Promise<TBatch>;
 };
 
@@ -262,6 +267,7 @@ function openAiBackend(client: OpenAiBatchClient, options: BatchProviderOptions)
   };
   const customIds = new Map<string, readonly string[]>();
   const ended = new Map<string, BatchOutcome[]>();
+  const unattributed = new Map<string, JudgeTokenUsage>();
   /** Batches this provider cancelled: a request one never answered was not run, as Anthropic's `canceled` line says. */
   const cancelledByUs = new Set<string>();
   const parse = specFor(options.maxTokens).parse;
@@ -278,6 +284,15 @@ function openAiBackend(client: OpenAiBatchClient, options: BatchProviderOptions)
       if ('error' in result) return { customId, failure: cancelledByUs.has(batchId) ? 'canceled' : 'errored', detail: result.error };
       return { customId, text: result.text, ...(result.usage && { usage: withoutCache(result.usage) }) };
     }));
+    const attributed = state.results.reduce((total, result) => ({
+      inputTokens: total.inputTokens + ('text' in result ? result.usage?.inputTokens ?? 0 : 0),
+      outputTokens: total.outputTokens + ('text' in result ? result.usage?.outputTokens ?? 0 : 0),
+    }), { inputTokens: 0, outputTokens: 0 });
+    const rest = {
+      inputTokens: Math.max(0, state.usage.inputTokens - attributed.inputTokens),
+      outputTokens: Math.max(0, state.usage.outputTokens - attributed.outputTokens),
+    };
+    if (rest.inputTokens + rest.outputTokens > 0) unattributed.set(batchId, withoutCache(rest));
     return { id: batchId, ended: true };
   };
   return {
@@ -291,6 +306,7 @@ function openAiBackend(client: OpenAiBatchClient, options: BatchProviderOptions)
     statusOf: (batch) => batch,
     retrieve,
     results: (batchId) => ended.get(batchId) ?? [],
+    unattributedUsage: (batchId) => unattributed.get(batchId),
     cancel: async (batchId): Promise<BatchStatus> => {
       await cancelOpenAiBatch(client, batchId);
       cancelledByUs.add(batchId);
@@ -398,6 +414,7 @@ class VendorBatchProvider<TBatch> implements BatchLLMProvider {
       for await (const outcome of this.backend.results(batch.id)) {
         this.settleOne(outcome);
       }
+      this.reportUnattributed(batch.id);
     } catch (error) {
       this.rejectAll(requests, toError(error));
       return undefined;
@@ -424,6 +441,12 @@ class VendorBatchProvider<TBatch> implements BatchLLMProvider {
     } catch (err) {
       pending.reject(err instanceof Error ? err : new Error(String(err)));
     }
+  }
+
+  /** Adds what the batch billed beyond its settled replies to the run's totals. */
+  private reportUnattributed(batchId: string): void {
+    const usage = this.backend.unattributedUsage?.(batchId);
+    if (usage) this.options.onUsage?.(usage);
   }
 
   /** One polling interval, then the batch as the API now reports it. */
@@ -497,6 +520,7 @@ class VendorBatchProvider<TBatch> implements BatchLLMProvider {
       for await (const outcome of this.backend.results(batchId)) {
         if (!('failure' in outcome) || outcome.failure === 'errored') this.settleOne(outcome);
       }
+      this.reportUnattributed(batchId);
     } catch (error) {
       console.warn(`${LOG_PREFIX} results of ${batchId} could not be read: ${toError(error).message}`);
     }
