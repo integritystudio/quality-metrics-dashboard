@@ -4,7 +4,7 @@
  * § Judge spec and resolution, Phase 0).
  */
 
-import { localVendorOf, LOCAL_JUDGE_VENDORS, REMOTE_JUDGE_VENDORS, type JudgeVendor, type LocalJudgeVendor } from 'observability-toolkit-judge-provider/vendors';
+import { isJudgeVendor, localVendorOf, LOCAL_JUDGE_VENDORS, REMOTE_JUDGE_VENDORS, VENDOR_CAPABILITIES, type JudgeVendor, type LocalJudgeVendor, type VendorCapabilities } from 'observability-toolkit-judge-provider/vendors';
 import { normalizeModelId } from '../../src/lib/core/constants-models.js';
 import { listEffectiveModels } from '../../src/lib/cost/pricing-cache.js';
 import { CliArgError } from './cli-args.js';
@@ -27,8 +27,13 @@ export type JudgeProvider = JudgeVendor | typeof WORKERS_AI_PROVIDER;
  */
 const CLI_JUDGE_PROVIDERS: readonly JudgeProvider[] = JUDGE_PROVIDERS.filter((provider) => provider !== WORKERS_AI_PROVIDER);
 
-/** Message Batches are Anthropic's; every other vendor runs synchronously. */
-const BATCH_JUDGE_PROVIDERS: ReadonlySet<JudgeProvider> = new Set([REMOTE_JUDGE_VENDORS.ANTHROPIC]);
+/** Workers AI, which only the judge route runs: it batches there, and follows a schema only as best it can. */
+const WORKERS_AI_CAPABILITIES: VendorCapabilities = { enforcesReplySchema: false, batches: true };
+
+/** What `provider` can do: the shared vendor registry's entry (`VENDOR_CAPABILITIES`), or Workers AI's. */
+export function providerCapabilities(provider: JudgeProvider): VendorCapabilities {
+  return isJudgeVendor(provider) ? VENDOR_CAPABILITIES[provider] : WORKERS_AI_CAPABILITIES;
+}
 
 /** The model catalog's name for a vendor, where it differs from `gen_ai.provider.name`. */
 const CATALOG_PROVIDER_NAMES: Readonly<Partial<Record<JudgeProvider, string>>> = { [REMOTE_JUDGE_VENDORS.XAI]: 'xai' };
@@ -141,7 +146,7 @@ export function resolveJudgeSpec({ cli, env = process.env, batch }: JudgeSpecInp
   if (!isCliJudgeProvider(provider)) {
     throw new CliArgError(`judge provider "${provider}" is not supported (supported: ${CLI_JUDGE_PROVIDERS.join(', ')})`);
   }
-  if (batch && !BATCH_JUDGE_PROVIDERS.has(provider)) {
+  if (batch && !providerCapabilities(provider).batches) {
     throw new CliArgError(`judge provider "${provider}" has no batch API here; drop --batch`);
   }
   const model = cli.model ?? envValue(env, JUDGE_MODEL_ENV) ?? DEFAULT_JUDGE_SPEC.model;

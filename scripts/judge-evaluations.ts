@@ -90,6 +90,7 @@ import {
 import { JUDGE_MAX_TOKENS, JUDGE_TIMEOUT_MS, QAG_MODE_RECORDS, perCriterionRecordName } from './judge-criteria.js';
 import { turnJudgedKey } from './judge-dedup.js';
 import { DEFAULT_JUDGE_SPEC, isSpecJudgeProvider, resolveJudgeSpec, type JudgeSpec } from './judge-spec.js';
+import { REMOTE_JUDGE_VENDORS } from 'observability-toolkit-judge-provider/vendors';
 import { cliVendorApiKey, createVendorConsolidatedProvider, type JudgeKey, type VendorConsolidatedOptions } from './judge-vendor-provider.js';
 import {
   anchorTurns,
@@ -580,24 +581,26 @@ async function judgeTurns(
       model: judgeSpec.model,
       maxTokens: JUDGE_MAX_TOKENS,
       onUsage: (u) => addUsage(usage, u),
+      ...(judgeSpec.provider === REMOTE_JUDGE_VENDORS.OPENAI && { vendor: REMOTE_JUDGE_VENDORS.OPENAI, openAiClient: { apiKey: judgeKey.apiKey } }),
     })
     : undefined;
   // Consolidated (the default): one call per turn, judge-consolidated.ts, also
   // through an LLMJudge. Its synchronous provider gets the judge key and the
   // run's usage totals, so it bills and reports exactly as the per-criterion
-  // path does; under --batch it rides the same batch provider (JCP3). The
-  // meta-eval asks through it too. A spec vendor runs only this path, synchronously.
+  // path does; under --batch it rides the same batch provider (JCP3), whichever
+  // vendor batches it. The meta-eval asks through it too. A spec vendor runs
+  // only the consolidated path.
   let judge: LLMJudge;
   let consolidatedJudge: LLMJudge;
-  if (isSpecJudgeProvider(judgeSpec.provider)) {
+  if (batchProvider) {
+    judge = createLLMJudge(batchProvider, true);
+    consolidatedJudge = judge;
+  } else if (isSpecJudgeProvider(judgeSpec.provider)) {
     consolidatedJudge = createVendorConsolidatedJudge({ vendor: judgeSpec.provider, model: judgeSpec.model, onUsage: (u) => addUsage(usage, u) });
     judge = consolidatedJudge;
   } else {
-    const llm = batchProvider ?? await createAnthropicProvider(judgeKey.apiKey, usage, undefined, judgeSpec.model);
-    judge = createLLMJudge(llm, batchProvider !== undefined);
-    consolidatedJudge = batchProvider
-      ? judge
-      : await createAnthropicConsolidatedJudge({ apiKey: judgeKey.apiKey, model: judgeSpec.model, onUsage: (u) => addUsage(usage, u) });
+    judge = createLLMJudge(await createAnthropicProvider(judgeKey.apiKey, usage, undefined, judgeSpec.model));
+    consolidatedJudge = await createAnthropicConsolidatedJudge({ apiKey: judgeKey.apiKey, model: judgeSpec.model, onUsage: (u) => addUsage(usage, u) });
   }
   let allEvals: EvalRecord[][];
   if (batchProvider) {

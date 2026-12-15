@@ -10,6 +10,8 @@ const FAMILY_TYPO_MODEL = `${HAIKU_MODEL}-x`;
 /** An OpenAI row in MODEL_PRICING. */
 const OTHER_PROVIDER_MODEL = 'gpt-5.5';
 const LOCAL_MLX_MODEL = 'mlx/mlx-community/gemma-4-12B-it-qat-4bit';
+/** An xAI row in MODEL_PRICING: xAI has no batch adapter yet. */
+const XAI_MODEL = 'grok-4.3';
 
 describe('resolveJudgeSpec', () => {
   it('is the default spec when nothing names a judge', () => {
@@ -70,8 +72,10 @@ describe('resolveJudgeSpec', () => {
     expect(() => resolveJudgeSpec({ cli: { provider: 'ollama', model: LOCAL_MLX_MODEL }, env: {}, batch: false })).toThrow(/not a ollama model/);
   });
 
-  it('refuses --batch for a vendor with no batch API here', () => {
-    expect(() => resolveJudgeSpec({ cli: { provider: 'openai', model: OTHER_PROVIDER_MODEL }, env: {}, batch: true })).toThrow(/no batch API/);
+  it('takes --batch for a vendor the registry says batches, and refuses it for one that does not', () => {
+    expect(resolveJudgeSpec({ cli: { provider: 'openai', model: OTHER_PROVIDER_MODEL }, env: {}, batch: true }).mode).toBe('batch');
+    expect(() => resolveJudgeSpec({ cli: { provider: 'x_ai', model: XAI_MODEL }, env: {}, batch: true })).toThrow(/no batch API/);
+    expect(() => resolveJudgeSpec({ cli: { provider: 'mlx', model: LOCAL_MLX_MODEL }, env: {}, batch: true })).toThrow(/no batch API/);
   });
 });
 
