@@ -18,7 +18,13 @@ import * as hookAttributes from '../../src/lib/hook-attributes.js';
  * `TOOL_ATTRIBUTES` and `MCP_ATTRIBUTES`), and a spread would drop one key per
  * collision silently.
  */
-const ALL_KEYS = Object.values(hookAttributes).flatMap(group => Object.values(group));
+// Only the key groups: the module also exports SCORED_ROUTER_CATEGORIES, a Set of attribute
+// *values*, which a key-spelling check must skip. `Object.values<unknown>` because a bare
+// Object.values() on a module namespace picks the `{}` overload and returns any[].
+function isKeyGroup(value: unknown): value is Readonly<Record<string, string>> {
+  return typeof value === 'object' && value !== null && !(value instanceof Set);
+}
+const ALL_KEYS: string[] = Object.values<unknown>(hookAttributes).filter(isKeyGroup).flatMap(group => Object.values(group));
 const VENDOR_PREFIX = 'integritystudio.';
 /** OTel semconv keys the hooks emit as-is (`~/.claude/hooks/lib/survival/code-survival.ts`). */
 const OTEL_SEMCONV_KEYS = new Set(['vcs.change.id']);
