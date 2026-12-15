@@ -76,7 +76,11 @@ export default defineConfig({
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
-      testIgnore: /integration\//,
+      // integration/ runs in its own project below; signin-prod/ only under
+      // playwright.signin-prod.config.ts (the Sign-in tests (production) workflow), since it
+      // needs the production tenant's settings (SIGNIN_PROD_BASE_URL, VITE_AUTH0_*), which this
+      // run never has.
+      testIgnore: /(integration|signin-prod)\//,
     },
     {
       name: 'integration',
