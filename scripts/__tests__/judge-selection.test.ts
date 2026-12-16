@@ -2,7 +2,7 @@ import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { describe, it, expect } from 'vitest';
 
 import { selectTurns, turnSkip, WEBHOOK_SECRET_ENV } from '../judge-selection.js';
-import { turnKeyOf } from '../judge-dedup.js';
+import { turnKeyOf } from 'observability-toolkit-judge-provider/evaluation-record';
 import { type Turn } from '../judge-turns.js';
 import { DEFAULT_JUDGE_SPEC } from '../judge-spec.js';
 import { perCriterionRecordName } from '../judge-criteria.js';

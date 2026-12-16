@@ -13,7 +13,7 @@ import { estimateJudgeRun, judgePricing, runPriceMultiplier } from '../judge-usa
 
 const BATCH_PRICE_RATIO = runPriceMultiplier(judgePricing(), true);
 import { resetFailureTracking } from '../judge-failures.js';
-import { judgedByKey, TIMESTAMP_TURN_KEY_LEN } from '../judge-dedup.js';
+import { turnJudgedKey } from 'observability-toolkit-judge-provider/evaluation-record';
 import { HAIKU_MODEL, JUDGE_EFFORT } from '../judge-criteria.js';
 import { type Turn } from '../judge-turns.js';
 import { G_EVAL_MIN_SCORE, G_EVAL_SCORE_RANGE } from '../../../src/lib/judge/llm-judge-constants.js';
@@ -144,7 +144,7 @@ describe('evaluateTurnsConsolidatedBatched', () => {
     const { client, submitted } = fakeClient();
     const batch = await createBatchProvider({ ...BASE, client });
     const turn = makeTurn();
-    const existing = new Set([judgedByKey(turn.sessionId, JUDGE_METRIC_NAMES.RELEVANCE, turn.timestamp.slice(0, TIMESTAMP_TURN_KEY_LEN), HAIKU_MODEL)]);
+    const existing = new Set([turnJudgedKey(turn, JUDGE_METRIC_NAMES.RELEVANCE, HAIKU_MODEL)]);
 
     const [records] = await judgeBatched(batch, [turn], existing);
 

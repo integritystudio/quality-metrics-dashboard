@@ -43,6 +43,7 @@ import {
   type GenerateResult,
   type LLMProvider,
 } from 'observability-toolkit-judge-provider';
+import { JUDGE_METHODS, turnJudgedKey } from 'observability-toolkit-judge-provider/evaluation-record';
 import { readFileSync, writeFileSync, unlinkSync, linkSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import type AnthropicSdk from '@anthropic-ai/sdk';
@@ -75,7 +76,7 @@ import { incrementIn } from './collections.js';
 import { discoverFromCloud, missingMetaEvals, turnsFromCloud, type MetaEvalCandidate } from './judge-cloud-source.js';
 import { SLOTTED_JUDGE_TIMEOUT_MS } from './judge-call-slot.js';
 import { consolidatedCallSlot, createAnthropicConsolidatedProvider, createConsolidatedTurnEvaluator, evaluateTurnsConsolidatedBatched, type AnthropicConsolidatedProviderOptions, type ConsolidatedCriteriaOptions } from './judge-consolidated.js';
-import { metaEvalBacklog, metaEvaluateRecords, metaEvaluateRecordsBatched, type MetaEvalOriginal } from './judge-meta-eval.js';
+import { metaEvalBacklog, metaEvalOriginal, metaEvaluateRecords, metaEvaluateRecordsBatched, type MetaEvalOriginal } from './judge-meta-eval.js';
 import { readScope, resolveDateScope } from './derive-evaluations.js';
 import { selectTurns, formatTurnSelection, type TurnSelection } from './judge-selection.js';
 import { reportHallucinationGaps } from './judge-hallucination-gaps.js';
@@ -89,8 +90,7 @@ import {
   type EvalRecord,
 } from './eval-record.js';
 import { JUDGE_MAX_TOKENS, JUDGE_TIMEOUT_MS, QAG_MODE_RECORDS, perCriterionRecordName } from './judge-criteria.js';
-import { turnJudgedKey } from './judge-dedup.js';
-import { DEFAULT_JUDGE_SPEC, isSpecJudgeProvider, resolveJudgeSpec, type JudgeSpec } from './judge-spec.js';
+import { DEFAULT_JUDGE_SPEC, isSpecJudgeProvider, resolveJudgeSpec, withMethod, type JudgeSpec } from './judge-spec.js';
 import { cliVendorApiKey, createVendorConsolidatedProvider, type JudgeKey, type VendorConsolidatedOptions } from './judge-vendor-provider.js';
 import {
   anchorTurns,
@@ -233,7 +233,7 @@ export type EvaluateTurnOptions = {
    * cannot ship until the second is queued.
    */
   concurrent?: boolean;
-  /** The judge the dedup keys and records name; defaults to DEFAULT_JUDGE_SPEC. */
+  /** The judge the dedup keys and records name, its method aside: this path is per-criterion. Defaults to DEFAULT_JUDGE_SPEC. */
   judge?: JudgeSpec;
 }
 
@@ -255,10 +255,10 @@ export async function evaluateTurn(
     return Promise.resolve();
   };
 
-  const judgeSpec = options.judge ?? DEFAULT_JUDGE_SPEC;
+  const judgeSpec = withMethod(options.judge ?? DEFAULT_JUDGE_SPEC, JUDGE_METHODS.PER_CRITERION);
   const isJudged = (evalName: string): boolean => existingKeys.has(turnJudgedKey(turn, evalName, judgeSpec.model));
   const record = (evalName: string, value: number, reason: string): void => {
-    evals.push(judgeRecord(turn, JUDGE_PRODUCERS.DASHBOARD, judgeSpec, { evaluationName: evalName, scoreValue: value, explanation: reason }));
+    evals.push(judgeRecord(turn, JUDGE_PRODUCERS.DASHBOARD, judgeSpec, { evaluationName: evalName, scoreValue: value, explanation: reason, judgedAtMs: Date.now() }));
   };
   const fail = (evalName: string, err: unknown): void => trackFailure(evalName, err, sessionPreview);
   const fallbackReason = (label: string, value: number): string =>
@@ -536,8 +536,9 @@ export async function processBatch<T, R>(
 }
 
 /** --dry-run: what a run over `allTurns` would cost, and where its turns come from. */
-function printDryRun(allTurns: Turn[], judgeSpec: JudgeSpec, consolidated: boolean): void {
+function printDryRun(allTurns: Turn[], judgeSpec: JudgeSpec): void {
   const batch = judgeSpec.mode === 'batch';
+  const consolidated = judgeSpec.method === JUDGE_METHODS.CONSOLIDATED;
   const est = estimateJudgeRunWithMetaEval(allTurns, batch, consolidated, judgeSpec.model);
 
   console.log(`[dry-run] ${allTurns.length} turns → ${est.evals} ${consolidated ? 'consolidated calls' : 'evals'}, meta-evaluation included`);
@@ -569,9 +570,10 @@ async function judgeTurns(
   allTurns: Turn[],
   existingKeys: Set<string>,
   judgeKey: JudgeKey,
-  { judgeSpec, consolidated, metaBacklog }: { judgeSpec: JudgeSpec; consolidated: boolean; metaBacklog: MetaEvalBacklog },
+  { judgeSpec, metaBacklog }: { judgeSpec: JudgeSpec; metaBacklog: MetaEvalBacklog },
 ): Promise<EvalRecord[]> {
   const batch = judgeSpec.mode === 'batch';
+  const consolidated = judgeSpec.method === JUDGE_METHODS.CONSOLIDATED;
   const estimatedUsd = estimateJudgeRunWithMetaEval(allTurns, batch, consolidated, judgeSpec.model).costUsd;
   const usage = createUsageTotals();
   const hallucinationGaps: Turn[] = [];
@@ -617,7 +619,7 @@ async function judgeTurns(
   const verdicts = allEvals.flat();
   reportHallucinationGaps(hallucinationGaps, judgeSpec.model);
   // After every verdict is in, so the sample is drawn from the run's whole set of scores.
-  const originals = [...verdicts, ...metaBacklog.originals];
+  const originals = [...verdicts.map(record => metaEvalOriginal(record)), ...metaBacklog.originals];
   const metaTurns = [...allTurns, ...metaBacklog.turns];
   const metaEvals = batchProvider
     ? await metaEvaluateRecordsBatched({ batch: batchProvider, judge: consolidatedJudge }, originals, metaTurns, { judge: judgeSpec })
@@ -665,13 +667,14 @@ async function main(): Promise<void> {
       judgeSpec: resolveJudgeSpec({
         cli: { provider: parsed.value(JUDGE_PROVIDER_FLAG), model: parsed.value(JUDGE_MODEL_FLAG) },
         batch: parsed.has(JUDGE_BATCH_FLAG),
+        // Consolidated is the default (JCP4); --per-criterion opts out.
+        method: parsed.has(JUDGE_PER_CRITERION_FLAG) ? JUDGE_METHODS.PER_CRITERION : JUDGE_METHODS.CONSOLIDATED,
       }),
     };
   });
-  console.log(`[judge] judge: ${judgeSpec.provider}/${judgeSpec.model} tier=${judgeSpec.tier} prompt=${judgeSpec.promptVersion} mode=${judgeSpec.mode}`);
+  console.log(`[judge] judge: ${judgeSpec.provider}/${judgeSpec.model} tier=${judgeSpec.tier} method=${judgeSpec.method} prompt=${judgeSpec.promptVersion} mode=${judgeSpec.mode}`);
   const dryRun = cli.has(DRY_RUN_FLAG);
-  // Consolidated is the default (JCP4); --per-criterion opts out.
-  const consolidated = !cli.has(JUDGE_PER_CRITERION_FLAG);
+  const consolidated = judgeSpec.method === JUDGE_METHODS.CONSOLIDATED;
   exitOnCliArgError('Error:', () => {
     if (!consolidated && isSpecJudgeProvider(judgeSpec.provider)) {
       throw new CliArgError(`${JUDGE_PER_CRITERION_FLAG} runs on anthropic only; ${judgeSpec.provider} judges the consolidated path`);
@@ -706,7 +709,7 @@ async function main(): Promise<void> {
   if (dryRun) {
     const selection = select(existingKeys);
     console.log(`[dry-run] turns: ${formatTurnSelection(selection)}`);
-    printDryRun(selection.selected, judgeSpec, consolidated);
+    printDryRun(selection.selected, judgeSpec);
     return;
   }
 
@@ -730,7 +733,7 @@ async function main(): Promise<void> {
 
     resetFailureTracking();
 
-    const flatEvals = await judgeTurns(allTurns, existingKeys, judgeKey, { judgeSpec, consolidated, metaBacklog });
+    const flatEvals = await judgeTurns(allTurns, existingKeys, judgeKey, { judgeSpec, metaBacklog });
     if (flatEvals.length > 0 || pending.length > 0) await deliverEvaluations(flatEvals, pending, accounts);
   } finally {
     releaseLock(lockFile);

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 
 import { CliArgError } from '../cli-args.js';
 import { HAIKU_MODEL, LEGACY_HAIKU_MODEL } from '../judge-criteria.js';
+import { JUDGE_METHODS, JUDGE_PROMPT_VERSIONS } from 'observability-toolkit-judge-provider/evaluation-record';
 import { DEFAULT_JUDGE_SPEC, JUDGE_MODEL_ENV, JUDGE_PROVIDER_ENV, resolveJudgeSpec, routedJudgeSpec } from '../judge-spec.js';
 
 const UNPRICED_MODEL = 'no-such-model-0';
@@ -20,6 +21,12 @@ describe('resolveJudgeSpec', () => {
 
   it('takes its mode from --batch', () => {
     expect(resolveJudgeSpec({ cli: {}, env: {}, batch: true }).mode).toBe('batch');
+  });
+
+  it('carries the prompt version of the method the run asks by, consolidated unless told', () => {
+    expect(resolveJudgeSpec({ cli: {}, env: {}, batch: false })).toMatchObject({ method: JUDGE_METHODS.CONSOLIDATED, promptVersion: JUDGE_PROMPT_VERSIONS.consolidated });
+    expect(resolveJudgeSpec({ cli: {}, env: {}, batch: false, method: JUDGE_METHODS.PER_CRITERION }))
+      .toMatchObject({ method: JUDGE_METHODS.PER_CRITERION, promptVersion: JUDGE_PROMPT_VERSIONS.per_criterion });
   });
 
   it('prefers the flag over the environment, and the environment over the default', () => {

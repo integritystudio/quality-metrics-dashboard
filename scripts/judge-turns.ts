@@ -5,6 +5,7 @@
  */
 
 import { group } from 'd3-array';
+import { evaluationContentHash, JUDGE_PROVIDER_VERSION, stableEvaluationKey, type ExplainedEvaluation } from 'observability-toolkit-judge-provider/evaluation-record';
 import { MAX_TEXT_LENGTH, MAX_CONTEXT_ITEMS } from '../../src/lib/judge/llm-judge-constants.js';
 import { turnAccount, turnSpan, type AccountIndex, type AccountRef } from './account-index.js';
 import {
@@ -14,7 +15,6 @@ import {
   normalizeScore,
   type EvalRecord,
 } from './eval-record.js';
-import { turnJudgedKey } from './judge-dedup.js';
 import type { JudgeSpec } from './judge-spec.js';
 import { scoreLabelForMetric } from '../../src/lib/quality/qfe-label-ordinals.js';
 import { turnContentKey, type TurnToolPart } from '../../src/lib/validation/api-schemas.js';
@@ -66,40 +66,51 @@ export type Turn = {
 
 /**
  * What a record built from a turn carries to link it to that turn: its span
- * (Phase 2), the response id when no span is known, and its account stamp
+ * (Phase 2), the judged completion's response id, and its account stamp
  * (Phase 1).
  *
  * Spread, not assigned: an unstamped turn must yield a record with no
  * `identityKeyRef` key at all, which routing reads as "use the span's stamp, else the webhook";
- * `null` is a real stamp (unmapped account, withheld). The response id follows
- * the semconv rule literally — it is set only "when span id is not available".
+ * `null` is a real stamp (unmapped account, withheld). The response id goes with
+ * a known span too: that span is the turn's first, not the completion itself.
  */
 export function turnSourceFields(turn: Turn): Pick<EvalRecord, 'identityKeyRef' | 'spanId' | 'responseId'> {
   return {
-    ...(turn.spanId ? { spanId: turn.spanId } : turn.responseId ? { responseId: turn.responseId } : {}),
+    ...(turn.spanId && { spanId: turn.spanId }),
+    ...(turn.responseId && { responseId: turn.responseId }),
     ...(turn.identityKeyRef !== undefined && { identityKeyRef: turn.identityKeyRef }),
   };
 }
 
 /** One judge criterion's result on a turn: the raw score, before normalisation. */
-export type ScoredCriterion = { evaluationName: string; scoreValue: number; explanation: string };
+export type ScoredCriterion = {
+  evaluationName: string;
+  scoreValue: number;
+  explanation: string;
+  /** When the judge's answer was read: for a batch, when its results were. */
+  judgedAtMs: number;
+  /** On a meta-evaluation, the score whose explanation it judges. */
+  explains?: ExplainedEvaluation;
+};
 
 /**
- * The record a judge path writes for one criterion on one turn; `producer` (the record's `evaluator`) is the
- * only difference between the per-criterion and consolidated paths. Field order is part of a record's
+ * The record a judge path writes for one criterion on one turn; `producer` (the record's `evaluator`) and the
+ * judge's method are the only differences between the per-criterion and consolidated paths. Field order is part of a record's
  * identity when it has no `stableEvaluationKey` (`eval-record.ts`), so keep it.
  */
 export function judgeRecord(
   turn: Turn,
   producer: string,
   judge: JudgeSpec,
-  { evaluationName, scoreValue, explanation }: ScoredCriterion,
+  { evaluationName, scoreValue, explanation, judgedAtMs, explains }: ScoredCriterion,
 ): EvalRecord {
+  const score = normalizeScore(scoreValue);
+  const label = scoreLabelForMetric(evaluationName, scoreValue);
   return {
     timestamp: turn.timestamp,
     evaluationName,
-    scoreValue: normalizeScore(scoreValue),
-    scoreLabel: scoreLabelForMetric(evaluationName, scoreValue),
+    scoreValue: score,
+    scoreLabel: label,
     explanation,
     evaluator: producer,
     ...legacyEvaluatorTypeField(LLM_EVALUATOR_KIND),
@@ -108,9 +119,14 @@ export function judgeRecord(
     judgeModel: judge.model,
     judgeProvider: judge.provider,
     judgeTier: judge.tier,
-    judgePromptVersion: judge.promptVersion,
+    judgeMethod: judge.method,
+    judgePromptVersion: String(judge.promptVersion),
     judgeMode: judge.mode,
-    stableEvaluationKey: turnJudgedKey(turn, evaluationName, judge.model),
+    judgeCompletedAt: new Date(judgedAtMs).toISOString(),
+    contentHash: evaluationContentHash({ score, label, explanation }),
+    writerVersion: JUDGE_PROVIDER_VERSION,
+    ...(explains && { metaOriginalEvaluation: explains.name }),
+    stableEvaluationKey: stableEvaluationKey({ turn, evaluationName, judge, ...(explains && { explains }) }),
     traceId: turn.traceId,
     sessionId: turn.sessionId,
     ...turnSourceFields(turn),

@@ -7,18 +7,21 @@ import { resolve } from 'node:path';
 import { createHmac } from 'node:crypto';
 
 import { evaluationId, INGEST_URL_ENV, keyedRequest, mapRecord, resolveSendConfig, sendBatch, WEBHOOK_DESTINATION, webhookRequest, type EvaluationPayload } from '../evaluation-delivery.js';
-import { EVALUATION_ATTRS, EVALUATION_RESULT_EVENT, LEGACY_EVALUATOR_TYPE_ATTR, toOTelRecord } from '../eval-record.js';
+import { EVALUATION_ID_LENGTH, EVALUATION_RESULT_EVENT, JUDGE_RECORD_ATTRS } from 'observability-toolkit-judge-provider/evaluation-record';
+import { LEGACY_EVALUATOR_TYPE_ATTR, toOTelRecord } from '../eval-record.js';
 import { GENAI_EVALUATION_ATTRIBUTES } from '../../../src/lib/otel/genai-attributes.js';
 import { SESSION_ATTRIBUTES } from '../../../src/lib/otel/constants-otel.js';
-import { INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES } from '../../../src/lib/core/shared-schemas.js';
-import { WEBHOOK_MAX_EXPLANATION_LENGTH, WEBHOOK_SIGNATURE_HEADER, WEBHOOK_TIMESTAMP_HEADER } from '../../../src/lib/core/obtool-contract.js';
+import { WEBHOOK_MAX_EXPLANATION_LENGTH, WEBHOOK_MAX_NAME_LENGTH, WEBHOOK_SIGNATURE_HEADER, WEBHOOK_TIMESTAMP_HEADER } from '../../../src/lib/core/obtool-contract.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../src/lib/http-constants.js';
 
 const OVER_LONG_EXPLANATION_LENGTH = 5000;
 /** Together past MAX_EVALUATION_BYTES before the explanation is truncated. */
 const OVERSIZED_FIELD_LENGTHS = { name: 500, explanation: 9000 };
 const MAX_EVALUATION_BYTES = 10_000;
-const EVALUATION_ID_LENGTH = 32;
+/** JSON writes it as six bytes. */
+const CONTROL_CHARACTER = '\u0001';
+/** Escaped, close enough to MAX_EVALUATION_BYTES that the judge attributes pass it. */
+const NEAR_CAP_EXPLANATION_LENGTH = 1_500;
 const STAMPED_EVALUATION_ID = 'f'.repeat(EVALUATION_ID_LENGTH);
 
 function record(attrs: Record<string, unknown>, extra: Record<string, unknown> = {}): unknown {
@@ -37,9 +40,9 @@ function record(attrs: Record<string, unknown>, extra: Record<string, unknown> =
 describe('mapRecord', () => {
   it('maps a quality-evaluation hook record, never reading the judge-span attributes as its trace/span', () => {
     const { payload, skip } = mapRecord(record({
-      [EVALUATION_ATTRS.PRODUCER]: 'hook:stop-quality-evaluation',
-      [EVALUATION_ATTRS.EVALUATOR_KIND]: 'llm',
-      [EVALUATION_ATTRS.COHORT]: 'normal',
+      [JUDGE_RECORD_ATTRS.PRODUCER]: 'hook:stop-quality-evaluation',
+      [JUDGE_RECORD_ATTRS.EVALUATOR_KIND]: 'llm',
+      [JUDGE_RECORD_ATTRS.COHORT]: 'normal',
       [SESSION_ATTRIBUTES.ID]: 'sess-1',
       'trace.id': 'judge-trace',
       'span.id': 'judge-span',
@@ -63,31 +66,27 @@ describe('mapRecord', () => {
   });
 
   it('does not send a cohort outside the webhook enum, which would reject the batch', () => {
-    const { payload } = mapRecord(record({ [EVALUATION_ATTRS.COHORT]: 'production' }));
+    const { payload } = mapRecord(record({ [JUDGE_RECORD_ATTRS.COHORT]: 'production' }));
 
     expect(payload).toBeDefined();
     expect(payload).not.toHaveProperty('cohort');
     expect(payload?.metadata).not.toHaveProperty('cohort');
   });
 
-  it('carries a stamped schema URL to the row as metadata.schemaUrl', () => {
+  it('carries a stamped schema URL under its canonical key, and none for a record without the stamp', () => {
     const schemaUrl = 'https://integritystudio.ai/schemas/evaluation/1.0.0';
     const { payload } = mapRecord(record({ [SESSION_ATTRIBUTES.ID]: 'sess-1' }, { schemaUrl }));
+    const { payload: unstamped } = mapRecord(record({ [SESSION_ATTRIBUTES.ID]: 'sess-1' }));
 
-    expect(payload?.metadata).toMatchObject({ schemaUrl });
-    expect(payload).not.toHaveProperty('schemaUrl');
-  });
-
-  it('writes no metadata.schemaUrl for a record written before the stamp existed', () => {
-    const { payload } = mapRecord(record({ [SESSION_ATTRIBUTES.ID]: 'sess-1' }));
-
+    expect(payload?.[JUDGE_RECORD_ATTRS.SCHEMA_URL]).toBe(schemaUrl);
     expect(payload?.metadata).not.toHaveProperty('schemaUrl');
+    expect(Object.keys(unstamped ?? {})).not.toContain(JUDGE_RECORD_ATTRS.SCHEMA_URL);
   });
 
   it('sends the judge model as its own field, not inside metadata', () => {
     const { payload } = mapRecord(record({
-      [EVALUATION_ATTRS.EVALUATOR_KIND]: 'llm',
-      [EVALUATION_ATTRS.JUDGE_MODEL]: 'claude-haiku-4-5-20251001',
+      [JUDGE_RECORD_ATTRS.EVALUATOR_KIND]: 'llm',
+      [JUDGE_RECORD_ATTRS.JUDGE_MODEL]: 'claude-haiku-4-5-20251001',
       [SESSION_ATTRIBUTES.ID]: 'sess-1',
     }));
 
@@ -95,18 +94,19 @@ describe('mapRecord', () => {
     expect(payload?.metadata).not.toHaveProperty('judgeModel');
   });
 
-  it('sends the rest of the judge identity in metadata, and none for a record without it', () => {
-    const { payload } = mapRecord(record({
-      [EVALUATION_ATTRS.JUDGE_MODEL]: 'claude-haiku-5-5',
-      [EVALUATION_ATTRS.JUDGE_PROVIDER]: 'anthropic',
-      [EVALUATION_ATTRS.JUDGE_TIER]: 'specified',
-      [EVALUATION_ATTRS.JUDGE_PROMPT_VERSION]: '1',
-      [EVALUATION_ATTRS.JUDGE_MODE]: 'batch',
-    }));
+  it('sends the rest of the judge identity top-level under canonical keys, and none for a record without it', () => {
+    const identity = {
+      [JUDGE_RECORD_ATTRS.JUDGE_PROVIDER]: 'anthropic',
+      [JUDGE_RECORD_ATTRS.JUDGE_TIER]: 'specified',
+      [JUDGE_RECORD_ATTRS.JUDGE_PROMPT_VERSION]: '1',
+      [JUDGE_RECORD_ATTRS.JUDGE_MODE]: 'batch',
+    };
+    const { payload } = mapRecord(record({ [JUDGE_RECORD_ATTRS.JUDGE_MODEL]: 'claude-haiku-5-5', ...identity }));
     const { payload: unjudged } = mapRecord(record({}));
 
-    expect(payload?.metadata).toMatchObject({ judgeProvider: 'anthropic', judgeTier: 'specified', judgePromptVersion: '1', judgeMode: 'batch' });
-    expect(Object.keys(unjudged?.metadata ?? {}).filter(key => key.startsWith('judge'))).toEqual([]);
+    expect(payload).toMatchObject(identity);
+    expect(Object.keys(payload?.metadata ?? {})).toEqual(['evaluatedAt']);
+    expect(Object.keys(unjudged ?? {}).filter(key => key.startsWith('integritystudio.'))).toEqual([]);
   });
 
   it('maps a derive record that carries only the legacy overloaded evaluator.type', () => {
@@ -157,15 +157,15 @@ describe('mapRecord', () => {
 
   it('skips a record the hooks stamped with an evaluation id: it already shipped as a log event (RSR3)', () => {
     const stamped = record({
-      [EVALUATION_ATTRS.PRODUCER]: 'hook:stop-quality-evaluation',
-      [EVALUATION_ATTRS.COHORT]: 'canary',
-      [INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES.ID]: STAMPED_EVALUATION_ID,
+      [JUDGE_RECORD_ATTRS.PRODUCER]: 'hook:stop-quality-evaluation',
+      [JUDGE_RECORD_ATTRS.COHORT]: 'canary',
+      [JUDGE_RECORD_ATTRS.ID]: STAMPED_EVALUATION_ID,
     });
     expect(mapRecord(stamped).skip).toBe('shipped-as-event');
   });
 
   it('still maps a record whose id stamp is malformed, since no event carried it under that id', () => {
-    const malformed = record({ [INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES.ID]: 'not-an-id' });
+    const malformed = record({ [JUDGE_RECORD_ATTRS.ID]: 'not-an-id' });
     expect(mapRecord(malformed).skip).toBeUndefined();
   });
 
@@ -198,6 +198,26 @@ describe('mapRecord', () => {
       }),
     );
     expect(skip).toBeUndefined();
+    expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThanOrEqual(MAX_EVALUATION_BYTES);
+  });
+
+  it('counts the judge attributes toward the byte cap, dropping the explanation but never them', () => {
+    const explanation = CONTROL_CHARACTER.repeat(NEAR_CAP_EXPLANATION_LENGTH);
+    const contentHash = 'a'.repeat(EVALUATION_ID_LENGTH);
+    const judged = record({
+      [GENAI_EVALUATION_ATTRIBUTES.EXPLANATION]: explanation,
+      [JUDGE_RECORD_ATTRS.JUDGE_PROVIDER]: 'p'.repeat(WEBHOOK_MAX_NAME_LENGTH),
+      [JUDGE_RECORD_ATTRS.JUDGE_MODE]: 'm'.repeat(WEBHOOK_MAX_NAME_LENGTH),
+      [JUDGE_RECORD_ATTRS.JUDGE_TIER]: 't'.repeat(WEBHOOK_MAX_NAME_LENGTH),
+      [JUDGE_RECORD_ATTRS.JUDGE_METHOD]: 'c'.repeat(WEBHOOK_MAX_NAME_LENGTH),
+      [JUDGE_RECORD_ATTRS.CONTENT_HASH]: contentHash,
+    });
+
+    expect(mapRecord(record({ [GENAI_EVALUATION_ATTRIBUTES.EXPLANATION]: explanation })).payload?.explanation).toBe(explanation);
+    const { payload, skip } = mapRecord(judged);
+    expect(skip).toBeUndefined();
+    expect(payload).not.toHaveProperty('explanation');
+    expect(payload?.[JUDGE_RECORD_ATTRS.CONTENT_HASH]).toBe(contentHash);
     expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThanOrEqual(MAX_EVALUATION_BYTES);
   });
 });
@@ -242,13 +262,13 @@ describe('evaluationId', () => {
   });
 
   it('keeps the id the hooks stamped on the record, whatever else changes (HDF12)', () => {
-    const stamped = { ...base, attributes: { ...base.attributes, [INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES.ID]: STAMPED_EVALUATION_ID } };
+    const stamped = { ...base, attributes: { ...base.attributes, [JUDGE_RECORD_ATTRS.ID]: STAMPED_EVALUATION_ID } };
     expect(evaluationId(stamped)).toBe(STAMPED_EVALUATION_ID);
     expect(evaluationId({ ...stamped, spanId: 'span-b', identityKeyRef: 'OBTOOL_API_KEY' })).toBe(STAMPED_EVALUATION_ID);
   });
 
   it('ignores a stamp that is not 32 hex characters, so a bad producer cannot collapse rows', () => {
-    const malformed = { ...base, attributes: { ...base.attributes, [INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES.ID]: 'not-an-id' } };
+    const malformed = { ...base, attributes: { ...base.attributes, [JUDGE_RECORD_ATTRS.ID]: 'not-an-id' } };
     expect(evaluationId(malformed)).toMatch(/^[0-9a-f]{32}$/);
     expect(evaluationId(malformed)).not.toBe('not-an-id');
   });

@@ -8,8 +8,8 @@
 import { describe, it, expect } from 'vitest';
 import { deriveAll } from '../derive-rule-metrics.js';
 import { evaluateTurn } from '../judge-evaluations.js';
-import { EVALUATION_ATTRS, toOTelRecord, type EvalRecord } from '../eval-record.js';
-import { turnKeyOf } from '../judge-dedup.js';
+import { JUDGE_RECORD_ATTRS, turnKeyOf } from 'observability-toolkit-judge-provider/evaluation-record';
+import { toOTelRecord, type EvalRecord } from '../eval-record.js';
 import { evaluatorKindSchema, evaluationCohortSchema } from '../../../src/lib/core/shared-schemas.js';
 import { GENAI_EVALUATION_ATTRIBUTES } from '../../../src/lib/otel/genai-attributes.js';
 import { SESSION_ATTRIBUTES } from '../../../src/lib/otel/constants-otel.js';
@@ -49,9 +49,9 @@ describe('pipeline contract: derive → OTel', () => {
     expect(wire.attributes).toMatchObject({
       [GENAI_EVALUATION_ATTRIBUTES.NAME]: 'task_completion',
       [GENAI_EVALUATION_ATTRIBUTES.SCORE_VALUE]: 1,
-      [EVALUATION_ATTRS.PRODUCER]: 'rule',
-      [EVALUATION_ATTRS.EVALUATOR_KIND]: 'rule',
-      [EVALUATION_ATTRS.COHORT]: 'normal',
+      [JUDGE_RECORD_ATTRS.PRODUCER]: 'rule',
+      [JUDGE_RECORD_ATTRS.EVALUATOR_KIND]: 'rule',
+      [JUDGE_RECORD_ATTRS.COHORT]: 'normal',
       [SESSION_ATTRIBUTES.ID]: SPAN_SESSION,
     });
     expect(typeof wire.attributes[GENAI_EVALUATION_ATTRIBUTES.EXPLANATION]).toBe('string');
@@ -68,7 +68,7 @@ describe('pipeline contract: derive + judge → sync', () => {
     expect(attributes.map(a => a[GENAI_EVALUATION_ATTRIBUTES.NAME]))
       .toEqual(['task_completion', ...PER_CRITERION_TOOL_TURN_RECORDS]);
     expect(attributes.filter(a => !isUnitScore(a[GENAI_EVALUATION_ATTRIBUTES.SCORE_VALUE]))).toEqual([]);
-    expect(attributes.filter(a => !evaluatorKindSchema.safeParse(a[EVALUATION_ATTRS.EVALUATOR_KIND]).success)).toEqual([]);
-    expect(attributes.filter(a => !evaluationCohortSchema.safeParse(a[EVALUATION_ATTRS.COHORT]).success)).toEqual([]);
+    expect(attributes.filter(a => !evaluatorKindSchema.safeParse(a[JUDGE_RECORD_ATTRS.EVALUATOR_KIND]).success)).toEqual([]);
+    expect(attributes.filter(a => !evaluationCohortSchema.safeParse(a[JUDGE_RECORD_ATTRS.COHORT]).success)).toEqual([]);
   });
 });

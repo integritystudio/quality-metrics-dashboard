@@ -33,6 +33,7 @@
  */
 
 import { buildConsolidatedSchema, buildMultiCriterionPrompt, buildStepsPrompt, EVERY_TURN_CRITERIA, JUDGE_METRIC_NAMES, JUDGE_PRODUCERS, parseConsolidatedResponse, requireEvaluationSteps, TOOL_CORRECTNESS_CRITERIA, TOOL_SUB_CRITERIA, TOOL_TURN_CRITERIA, toNormalizedScore, toStoredScore, VERDICT_PARSE_FAILURE, VerdictParseError, type GenerateOptions, type GenerateResult, type JudgeCriterion, type LLMProvider, type ParsedConsolidatedResponse, type PreparedCriterion, type ResponseJsonSchema } from 'observability-toolkit-judge-provider';
+import { turnJudgedKey } from 'observability-toolkit-judge-provider/evaluation-record';
 import { settleBatchedTurns, type BatchLLMProvider } from './judge-batch-provider.js';
 import type { LLMJudge } from '../../src/lib/judge/llm-judge-config.js';
 import { sanitizeForPrompt, sanitizeContextArray } from '../../src/lib/judge/llm-as-judge.js';
@@ -47,7 +48,6 @@ import {
 } from './eval-record.js';
 import { JUDGE_MAX_TOKENS, JUDGE_TIMEOUT_MS } from './judge-criteria.js';
 import { DEFAULT_JUDGE_SPEC, type JudgeSpec } from './judge-spec.js';
-import { turnJudgedKey } from './judge-dedup.js';
 import { trackFailure } from './judge-failures.js';
 import {
   MAX_TOKENS_STOP_REASON, createJudgeAnthropicClient, judgeRequestSettings, responseText, type JudgeReasoningSettings,
@@ -272,6 +272,9 @@ async function prepareCriteria(
   return prepared;
 }
 
+/** The judge of a reply, and when the reply was read. */
+export type JudgedBy = { judge: JudgeSpec; judgedAtMs: number };
+
 /**
  * One record per wanted criterion whose verdict parsed, and the names of the
  * rest. Touches no run state, so the parent's judge Workflow builds its records
@@ -281,7 +284,7 @@ export function verdictRecords(
   turn: Turn,
   wanted: readonly string[],
   parsed: ParsedConsolidatedResponse,
-  judge: JudgeSpec,
+  { judge, judgedAtMs }: JudgedBy,
 ): { records: EvalRecord[]; missing: string[] } {
   const sessionPreview = turn.sessionId.slice(0, SESSION_ID_PREVIEW_LEN);
   const records: EvalRecord[] = [];
@@ -295,7 +298,7 @@ export function verdictRecords(
     const score = toStoredScore(name, toNormalizedScore(verdict.score));
     const explanation = verdict.reasoning.trim()
       || `${name}: ${score.toFixed(SCORE_PREVIEW_DECIMALS)} for session ${sessionPreview}`;
-    records.push(judgeRecord(turn, JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED, judge, { evaluationName: name, scoreValue: score, explanation }));
+    records.push(judgeRecord(turn, JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED, judge, { evaluationName: name, scoreValue: score, explanation, judgedAtMs }));
   }
   return { records, missing };
 }
@@ -305,9 +308,9 @@ function recordsFromVerdicts(
   turn: Turn,
   wanted: readonly string[],
   parsed: ParsedConsolidatedResponse,
-  ctx: { sessionPreview: string; judge: JudgeSpec },
+  ctx: JudgedBy & { sessionPreview: string },
 ): EvalRecord[] {
-  const { records, missing } = verdictRecords(turn, wanted, parsed, ctx.judge);
+  const { records, missing } = verdictRecords(turn, wanted, parsed, ctx);
   for (const name of missing) {
     trackFailure(name, parsed.failures.get(name) ?? new Error(`Could not parse verdict for ${name}`), ctx.sessionPreview);
   }
@@ -377,7 +380,7 @@ export async function evaluateTurnConsolidated(
     return [];
   }
 
-  const records = recordsFromVerdicts(turn, wanted, parsed, { sessionPreview, judge: judgeOf(options) });
+  const records = recordsFromVerdicts(turn, wanted, parsed, { sessionPreview, judge: judgeOf(options), judgedAtMs: Date.now() });
   if (leavesHallucinationBlank(selection.recordNames, records)) options.onHallucinationGap?.(turn);
   return records;
 }

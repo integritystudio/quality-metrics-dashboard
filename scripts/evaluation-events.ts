@@ -19,66 +19,36 @@
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES } from '../../src/lib/core/shared-schemas.js';
-import { NANOSECONDS_PER_SECOND, TIME_MS } from '../../src/lib/core/units.js';
-import { severityCodec, type OtelLogSeverity } from '../../src/lib/otel/constants-otel.js';
+import { evaluationEventLine, JUDGE_RECORD_ATTRS, type EvaluationAttributes, type EvaluationEventLine } from 'observability-toolkit-judge-provider/evaluation-record';
 import { toDateOnly } from '../src/api/api-constants.js';
 import { IDENTITY_KEY_REF_FIELD } from './account-index.js';
-import { EVALUATION_RESULT_EVENT } from './eval-record.js';
 import { getTelemetryDir } from './evaluation-constants.js';
 import { LOGS_FILE_PREFIX, datedJsonlName } from './telemetry-files.js';
 import type { RoutedRecord } from './post-evaluations.js';
 import { EVALUATION_SERVICE_NAME } from './evaluation-delivery.js';
 
-export type HrTime = [seconds: number, nanoseconds: number];
-
-/** The hooks' `ExportedLog` fields this writer sets (`hooks/lib/otel/file-exporters.ts`). */
-export type EvaluationEventLine = {
-  timestamp: HrTime;
-  observedTimestamp: HrTime;
-  severityNumber: number;
-  severityText: OtelLogSeverity;
-  eventName: typeof EVALUATION_RESULT_EVENT;
-  attributes: Record<string, unknown>;
-  traceId?: string;
-  spanId?: string;
-  resource: { serviceName: string };
-  [IDENTITY_KEY_REF_FIELD]: string;
-};
-
-const EVENT_SEVERITY: OtelLogSeverity = 'INFO';
-const NANOSECONDS_PER_MILLISECOND = NANOSECONDS_PER_SECOND / TIME_MS.SECOND;
-
-export function toHrTime(epochMs: number): HrTime {
-  return [Math.floor(epochMs / TIME_MS.SECOND), (epochMs % TIME_MS.SECOND) * NANOSECONDS_PER_MILLISECOND];
-}
+/** An event line and the account whose key the shipper sends it under. */
+export type RoutedEventLine = EvaluationEventLine & { [IDENTITY_KEY_REF_FIELD]: string };
 
 /**
  * The event line for one routed record, or undefined when it must not ship:
  * unmappable, undated, withheld, or headed for the webhook.
  */
-export function toEvaluationEventLine(entry: RoutedRecord, observedMs: number): EvaluationEventLine | undefined {
+export function toEvaluationEventLine(entry: RoutedRecord, observedMs: number): RoutedEventLine | undefined {
   if (entry.skip) return undefined;
   const { record, payload, route } = entry;
   const { evaluatedAtMs, traceId, spanId, evaluationId } = payload;
   if (evaluatedAtMs === undefined || evaluationId === undefined || route.kind !== 'keyed') return undefined;
 
-  return {
-    timestamp: toHrTime(evaluatedAtMs),
-    observedTimestamp: toHrTime(observedMs),
-    severityNumber: severityCodec.encode(EVENT_SEVERITY),
-    severityText: EVENT_SEVERITY,
-    eventName: EVALUATION_RESULT_EVENT,
-    // The id the post sends, so whichever copy arrives second is dropped.
-    attributes: {
-      ...(record.attributes as Record<string, unknown>),
-      [INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES.ID]: evaluationId,
-    },
-    ...(traceId && { traceId }),
-    ...(spanId && { spanId }),
+  // The id the post sends, so whichever copy arrives second is dropped.
+  const attributes = { ...(record.attributes as EvaluationAttributes), [JUDGE_RECORD_ATTRS.ID]: evaluationId };
+  const line = evaluationEventLine(attributes, {
+    eventTimeMs: evaluatedAtMs,
+    observedMs,
     resource: { serviceName: EVALUATION_SERVICE_NAME },
-    [IDENTITY_KEY_REF_FIELD]: route.ref,
-  };
+    ...(traceId && { evaluated: { traceId, ...(spanId && { spanId }) } }),
+  });
+  return { ...line, [IDENTITY_KEY_REF_FIELD]: route.ref };
 }
 
 export type EventBackup = {

@@ -22,6 +22,7 @@
  */
 
 import { DASHBOARD_JUDGE_PRODUCERS, inMetaEvalSample, isMetaEvalTarget, JUDGE_METRIC_NAMES, JUDGED_SET_PRODUCERS, META_EVAL_ORIGINAL_EVALUATION_ATTR } from 'observability-toolkit-judge-provider';
+import { judgedByKey, metaEvaluationKeyName, turnKeyOf } from 'observability-toolkit-judge-provider/evaluation-record';
 import type { EvaluationResult } from '../../src/backends/index.js';
 import type { CloudTurn } from '../../src/backends/cloud.js';
 import type { TurnContentRecord } from '../../src/lib/validation/api-schemas.js';
@@ -32,13 +33,13 @@ import { toDateOnly } from '../src/api/api-constants.js';
 import { NORMAL_COHORT, type EvalRecord } from './eval-record.js';
 import type { EvaluationPayload } from './evaluation-delivery.js';
 import { META_EVAL_ENABLED } from './judge-criteria.js';
-import { turnKeyOf, addJudgedKey, judgedByKey, metaEvaluationKeyName, sessionTurnKey } from './judge-dedup.js';
+import { addJudgedKey, sessionTurnKey } from './judge-dedup.js';
 import { type Turn } from './judge-turns.js';
 import { TRANSCRIPT_DIRS, scanTranscriptDirs, type TranscriptInfo } from './transcript-turns.js';
 
 const META_EVAL_TARGET_PRODUCERS: ReadonlySet<string> = new Set(DASHBOARD_JUDGE_PRODUCERS);
 
-/** Where a webhook row keeps the fields with no column of their own, and the one naming the evaluation a meta-evaluation explains. */
+/** Where a webhook row sent before the canonical keys names the evaluation a meta-evaluation explains. */
 const WEBHOOK_METADATA_FIELD = 'metadata' satisfies keyof EvaluationPayload;
 const META_ORIGINAL_METADATA_KEY = 'metaOriginalEvaluation' satisfies keyof EvalRecord;
 
@@ -88,19 +89,19 @@ function evaluationEventMs(row: EvaluationResult): number {
   return typeof legacy === 'number' ? legacy : nsToMs(row.timestamp);
 }
 
-/** The evaluation an `explanation_quality` row explains: a projected event's attribute, or the webhook's metadata field. */
+/** The evaluation an `explanation_quality` row explains: its canonical attribute, or the metadata field older webhook rows keep it in. */
 function metaOriginalOf(row: EvaluationResult): string | undefined {
-  const fromEvent = row.attributes?.[META_EVAL_ORIGINAL_EVALUATION_ATTR];
-  if (typeof fromEvent === 'string') return fromEvent;
+  const canonical = row.attributes?.[META_EVAL_ORIGINAL_EVALUATION_ATTR];
+  if (typeof canonical === 'string') return canonical;
   const metadata = row.attributes?.[WEBHOOK_METADATA_FIELD];
-  const fromWebhook = typeof metadata === 'object' && metadata !== null ? (metadata as Record<string, unknown>)[META_ORIGINAL_METADATA_KEY] : undefined;
-  return typeof fromWebhook === 'string' ? fromWebhook : undefined;
+  const nested = typeof metadata === 'object' && metadata !== null ? (metadata as Record<string, unknown>)[META_ORIGINAL_METADATA_KEY] : undefined;
+  return typeof nested === 'string' ? nested : undefined;
 }
 
 /**
  * Dedup keys in `judgedByKey`'s shape; a row without a session scores no
  * transcript turn. An `explanation_quality` row is also keyed by the score it
- * explains (`metaEvaluationKeyName`), as its `stableEvaluationKey` is.
+ * explains (`metaEvaluationKeyName`).
  */
 export function judgedKeys(rows: Iterable<EvaluationResult>): Set<string> {
   const keys = new Set<string>();
@@ -116,6 +117,8 @@ export function judgedKeys(rows: Iterable<EvaluationResult>): Set<string> {
 
 /** A stored score of this judge's in the meta-evaluation sample: what a later round explains it from when its `explanation_quality` row is missing. */
 export type MetaEvalCandidate = {
+  /** The row's own id: what a meta-evaluation's id names from prompt version 4 on. */
+  evaluationId: string;
   sessionId: string;
   /** The scored turn's time, cut to the second as dedup keys it. */
   turnKey: string;
@@ -126,7 +129,7 @@ export type MetaEvalCandidate = {
   explanation: string;
 }
 
-/** The score's own key, the same as the record's `stableEvaluationKey`: what the sample is drawn by. */
+/** The score's already-judged key, which the sample is drawn by whatever the prompt version. */
 export function metaEvalCandidateKey(candidate: Pick<MetaEvalCandidate, 'sessionId' | 'turnKey' | 'evaluationName' | 'judgeModel'>): string {
   return judgedByKey(candidate.sessionId, candidate.evaluationName, candidate.turnKey, candidate.judgeModel);
 }
@@ -143,9 +146,10 @@ export function metaEvalCandidateTurn(candidate: Pick<MetaEvalCandidate, 'sessio
 
 /**
  * The real-data scores of this judge's producers in `rows` that the
- * meta-evaluation samples, by `inMetaEvalSample` over the record's stable key.
+ * meta-evaluation samples, by `inMetaEvalSample` over the already-judged key.
  * A score whose row kept no explanation (an org storing metadata only) has
- * nothing to explain; none while META_EVAL_ENABLED is off.
+ * nothing to explain, and one without an id cannot be named; none while
+ * META_EVAL_ENABLED is off.
  */
 export function metaEvalCandidates(rows: Iterable<EvaluationResult>): MetaEvalCandidate[] {
   if (!META_EVAL_ENABLED) return [];
@@ -159,10 +163,10 @@ export function metaEvalCandidates(rows: Iterable<EvaluationResult>): MetaEvalCa
 
 /** A real-data score of this judge's producers with an explanation to judge, or undefined for any other row. */
 function explainableScore(row: EvaluationResult): MetaEvalCandidate | undefined {
-  const { sessionId, evaluator, judgeModel, scoreValue, explanation, cohort } = row;
-  if (!sessionId || !judgeModel || !explanation || scoreValue === undefined || evaluator === undefined) return undefined;
+  const { evaluationId, sessionId, evaluator, judgeModel, scoreValue, explanation, cohort } = row;
+  if (!evaluationId || !sessionId || !judgeModel || !explanation || scoreValue === undefined || evaluator === undefined) return undefined;
   const targeted = META_EVAL_TARGET_PRODUCERS.has(evaluator) && isMetaEvalTarget(row.evaluationName) && (cohort === undefined || cohort === NORMAL_COHORT);
-  return targeted ? { sessionId, turnKey: turnKeyOf(evaluationEventMs(row)), evaluationName: row.evaluationName, evaluator, judgeModel, scoreValue, explanation } : undefined;
+  return targeted ? { evaluationId, sessionId, turnKey: turnKeyOf(evaluationEventMs(row)), evaluationName: row.evaluationName, evaluator, judgeModel, scoreValue, explanation } : undefined;
 }
 
 /**

@@ -4,10 +4,9 @@
  * writes records does not load the judge.
  */
 
-import { META_EVAL_ORIGINAL_EVALUATION_ATTR } from 'observability-toolkit-judge-provider';
-import type { EvaluatorType, EvaluatorKind, EvaluationCohort } from '../../src/lib/core/shared-schemas.js';
-import { GENAI_EVALUATION_ATTRIBUTES, GENAI_RESPONSE_ATTRIBUTES } from '../../src/lib/otel/genai-attributes.js';
-import { SESSION_ATTRIBUTES } from '../../src/lib/otel/constants-otel.js';
+import { EVALUATION_RESULT_EVENT, EVALUATION_SCHEMA_URL, JUDGE_RECORD_ATTRS, type JudgeMethod } from 'observability-toolkit-judge-provider/evaluation-record';
+import { INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES, type EvaluatorType, type EvaluatorKind, type EvaluationCohort } from '../../src/lib/core/shared-schemas.js';
+import { GENAI_EVALUATION_ATTRIBUTES } from '../../src/lib/otel/genai-attributes.js';
 import { knownLabelSchema, type KnownLabel } from '../../src/lib/quality/qfe-label-ordinals.js';
 import { IDENTITY_KEY_REF_FIELD, type AccountRef } from './account-index.js';
 import { RULE_EVALUATOR_TYPE as _RULE_EVALUATOR_TYPE, SCORE_ROUND_FACTOR } from '../src/api/api-constants.js';
@@ -44,58 +43,9 @@ export const SEED_COHORT: EvaluationCohort = 'seed';
 
 export const BACKFILL_COHORT: EvaluationCohort = 'backfill';
 
-/**
- * On-disk attribute keys. **Every key the hooks also write must stay identical
- * to their `EVALUATION_ATTRS` (`hooks/lib/evaluation-attrs.ts`, re-exported by
- * `quality-signals.ts`)** — both writers' records land in the same D1
- * `evaluations` table, so a divergence splits the corpus into two shapes that
- * no single reader handles.
- *
- * Two optional keys here have no hooks counterpart, on purpose:
- * - `SCORE_UNIT`: the hooks dropped theirs (OBP20) because all their scores are
- *   `ratio_0_1`, but derive's `evaluation_latency` is in `seconds`.
- * - `JUDGE_MODEL`: the hooks dropped theirs (OBP22) because their records link to
- *   a judge span that carries `gen_ai.request.model`; this judge records no span.
- *
- * Custom keys live under `integritystudio.*`: OTel semconv defines none of them
- * and advises against inventing keys under a namespace it owns.
- */
-export const EVALUATION_ATTRS = {
-  NAME: GENAI_EVALUATION_ATTRIBUTES.NAME,
-  SCORE_VALUE: GENAI_EVALUATION_ATTRIBUTES.SCORE_VALUE,
-  SCORE_LABEL: GENAI_EVALUATION_ATTRIBUTES.SCORE_LABEL,
-  SCORE_UNIT: 'integritystudio.evaluation.score.unit',
-  EXPLANATION: GENAI_EVALUATION_ATTRIBUTES.EXPLANATION,
-  EVALUATOR_KIND: 'integritystudio.evaluation.evaluator.kind',
-  COHORT: 'integritystudio.evaluation.cohort',
-  PRODUCER: 'integritystudio.evaluation.producer',
-  JUDGE_MODEL: 'integritystudio.evaluation.judge.model',
-  /** The rest of the judge's identity (judge-spec.ts), written beside JUDGE_MODEL. */
-  JUDGE_PROVIDER: 'integritystudio.evaluation.judge.provider',
-  JUDGE_TIER: 'integritystudio.evaluation.judge.tier',
-  JUDGE_PROMPT_VERSION: 'integritystudio.evaluation.judge.prompt_version',
-  JUDGE_MODE: 'integritystudio.evaluation.judge.mode',
-  /** On an `explanation_quality` record: the evaluation whose explanation it scores. */
-  META_ORIGINAL_EVALUATION: META_EVAL_ORIGINAL_EVALUATION_ATTR,
-  SESSION_ID: SESSION_ATTRIBUTES.ID,
-  /** Semconv fallback link to the scored response when no span id is known (TKR8 Phase 2). */
-  RESPONSE_ID: GENAI_RESPONSE_ATTRIBUTES.ID,
-} as const;
-
 /** Legacy overloaded key, read-only — still present on every pre-OBP16 record. */
 // eslint-disable-next-line @typescript-eslint/no-deprecated -- the legacy key is what pre-OBP16 records carry
 export const LEGACY_EVALUATOR_TYPE_ATTR = GENAI_EVALUATION_ATTRIBUTES.EVALUATOR_TYPE;
-
-export const EVALUATION_RESULT_EVENT = 'gen_ai.evaluation.result';
-
-/**
- * Schema URL stamped on every record `toOTelRecord` writes. Mirrors
- * `EVALUATION_SCHEMA_URL` in the hooks' `evaluation-attrs.ts` (the canonical
- * copy); the two must bump together. A record-level field rather than an
- * attribute, because the evaluations JSONL has no scope envelope. The file it
- * names is served by the IntegrityLandingPage site.
- */
-export const EVALUATION_SCHEMA_URL = 'https://integritystudio.ai/schemas/evaluation/1.0.0';
 
 export function normalizeScore(score: number): number {
   return Math.round(score * SCORE_ROUND_FACTOR) / SCORE_ROUND_FACTOR;
@@ -129,8 +79,15 @@ export type EvalRecord = {
   /** The rest of the judge's `JudgeSpec`, set with `judgeModel`. */
   judgeProvider?: string;
   judgeTier?: string;
+  judgeMethod?: JudgeMethod;
   judgePromptVersion?: string;
   judgeMode?: string;
+  /** When the judge's answer was read (ISO 8601); the record's `timestamp` is the judged turn's. */
+  judgeCompletedAt?: string;
+  /** `evaluationContentHash` of the whole score, taken before any sender cuts the explanation. */
+  contentHash?: string;
+  /** The judge-provider version that built the record, kept when a later run posts it. */
+  writerVersion?: string;
   /** Set on a meta-evaluation: the name of the evaluation whose explanation it scores. */
   metaOriginalEvaluation?: string;
   traceId: string;
@@ -147,41 +104,50 @@ export type EvalRecord = {
    * an OTel log record's span context, so the evaluation is parented to it.
    */
   spanId?: string;
-  /** The scored response's id, set only when `spanId` is unknown (semconv fallback). */
+  /** The judged completion's id, never the judge's own. */
   responseId?: string;
   /**
    * When set, `evaluationId()` hashes only this string rather than the full
    * record, so the server-side dedup key survives what changes between runs:
    * derive's session-level span anchor (AGENT-HEURISTIC-INPROGRESS-DUPLICATES),
    * and the judge's score and explanation when it judges a turn again before
-   * its first records reach the cloud (`turnJudgedKey`).
+   * its first records reach the cloud (the package's `stableEvaluationKey`).
    */
   stableEvaluationKey?: string;
 }
 
-/** A meta-evaluation's link to the evaluation it explains; nothing on any other record. */
-function metaEvalAttributes(ev: EvalRecord): Record<string, string> {
-  return ev.metaOriginalEvaluation ? { [EVALUATION_ATTRS.META_ORIGINAL_EVALUATION]: ev.metaOriginalEvaluation } : {};
-}
+/** The attribute each judge field of a record is written under, when the record carries it. */
+const JUDGE_FIELD_ATTRS = {
+  judgeModel: JUDGE_RECORD_ATTRS.JUDGE_MODEL,
+  judgeProvider: JUDGE_RECORD_ATTRS.JUDGE_PROVIDER,
+  judgeTier: JUDGE_RECORD_ATTRS.JUDGE_TIER,
+  judgeMethod: JUDGE_RECORD_ATTRS.JUDGE_METHOD,
+  judgePromptVersion: JUDGE_RECORD_ATTRS.JUDGE_PROMPT_VERSION,
+  judgeMode: JUDGE_RECORD_ATTRS.JUDGE_MODE,
+  judgeCompletedAt: JUDGE_RECORD_ATTRS.JUDGE_COMPLETED_AT,
+  contentHash: JUDGE_RECORD_ATTRS.CONTENT_HASH,
+  writerVersion: JUDGE_RECORD_ATTRS.WRITER_VERSION,
+  metaOriginalEvaluation: JUDGE_RECORD_ATTRS.META_ORIGINAL_EVALUATION,
+} as const satisfies Partial<Record<keyof EvalRecord, string>>;
 
-/** The judge's identity attributes, each present only when the record carries it. */
+/** What a judge's record says of its judge and turn; nothing on a score no model produced. */
 function judgeAttributes(ev: EvalRecord): Record<string, string> {
-  return {
-    ...(ev.judgeModel && { [EVALUATION_ATTRS.JUDGE_MODEL]: ev.judgeModel }),
-    ...(ev.judgeProvider && { [EVALUATION_ATTRS.JUDGE_PROVIDER]: ev.judgeProvider }),
-    ...(ev.judgeTier && { [EVALUATION_ATTRS.JUDGE_TIER]: ev.judgeTier }),
-    ...(ev.judgePromptVersion && { [EVALUATION_ATTRS.JUDGE_PROMPT_VERSION]: ev.judgePromptVersion }),
-    ...(ev.judgeMode && { [EVALUATION_ATTRS.JUDGE_MODE]: ev.judgeMode }),
-  };
+  if (!ev.judgeModel) return {};
+  const attrs: Record<string, string> = { [JUDGE_RECORD_ATTRS.TURN_TIMESTAMP]: ev.timestamp };
+  for (const [field, attr] of Object.entries(JUDGE_FIELD_ATTRS) as Array<[keyof typeof JUDGE_FIELD_ATTRS, string]>) {
+    const value = ev[field];
+    if (value) attrs[attr] = value;
+  }
+  return attrs;
 }
 
 /** Score unit and label plus the response and session the score belongs to, each when set. */
 function scoreContextAttributes(ev: EvalRecord): Record<string, unknown> {
   const attrs: Record<string, unknown> = {};
-  if (ev.scoreUnit) attrs[EVALUATION_ATTRS.SCORE_UNIT] = ev.scoreUnit;
-  if (ev.scoreLabel) attrs[EVALUATION_ATTRS.SCORE_LABEL] = knownLabelSchema.parse(ev.scoreLabel);
-  if (ev.responseId) attrs[EVALUATION_ATTRS.RESPONSE_ID] = ev.responseId;
-  if (ev.sessionId) attrs[EVALUATION_ATTRS.SESSION_ID] = ev.sessionId;
+  if (ev.scoreUnit) attrs[INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES.SCORE_UNIT] = ev.scoreUnit;
+  if (ev.scoreLabel) attrs[JUDGE_RECORD_ATTRS.SCORE_LABEL] = knownLabelSchema.parse(ev.scoreLabel);
+  if (ev.responseId) attrs[JUDGE_RECORD_ATTRS.RESPONSE_ID] = ev.responseId;
+  if (ev.sessionId) attrs[JUDGE_RECORD_ATTRS.SESSION_ID] = ev.sessionId;
   return attrs;
 }
 
@@ -206,14 +172,13 @@ function envelopeContextFields(ev: EvalRecord): Record<string, unknown> {
 
 export function toOTelRecord(ev: EvalRecord): object {
   const attrs: Record<string, unknown> = {
-    [EVALUATION_ATTRS.NAME]: ev.evaluationName,
-    [EVALUATION_ATTRS.SCORE_VALUE]: ev.scoreValue,
-    [EVALUATION_ATTRS.EXPLANATION]: ev.explanation,
-    [EVALUATION_ATTRS.EVALUATOR_KIND]: ev.evaluatorKind,
-    [EVALUATION_ATTRS.COHORT]: ev.cohort,
-    [EVALUATION_ATTRS.PRODUCER]: ev.evaluator,
+    [JUDGE_RECORD_ATTRS.NAME]: ev.evaluationName,
+    [JUDGE_RECORD_ATTRS.SCORE_VALUE]: ev.scoreValue,
+    [JUDGE_RECORD_ATTRS.EXPLANATION]: ev.explanation,
+    [JUDGE_RECORD_ATTRS.EVALUATOR_KIND]: ev.evaluatorKind,
+    [JUDGE_RECORD_ATTRS.COHORT]: ev.cohort,
+    [JUDGE_RECORD_ATTRS.PRODUCER]: ev.evaluator,
     ...judgeAttributes(ev),
-    ...metaEvalAttributes(ev),
     ...scoreContextAttributes(ev),
   };
   return {

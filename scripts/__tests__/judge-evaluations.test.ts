@@ -28,10 +28,11 @@ import {
   acquireLock,
   type JudgeMessagesClient,
 } from '../judge-evaluations.js';
+import { JUDGE_RECORD_ATTRS } from 'observability-toolkit-judge-provider/evaluation-record';
+import { INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES } from '../../../src/lib/core/shared-schemas.js';
 import {
   normalizeScore,
   toOTelRecord,
-  EVALUATION_ATTRS,
   EVAL_SCORE_PRECISION,
   LEGACY_EVALUATOR_TYPE_ATTR,
   legacyEvaluatorTypeField,
@@ -356,10 +357,10 @@ describe('toOTelRecord', () => {
       [GENAI_EVALUATION_ATTRIBUTES.NAME]: JUDGE_METRIC_NAMES.RELEVANCE,
       [GENAI_EVALUATION_ATTRIBUTES.SCORE_VALUE]: DEFAULT_SCORE,
       [GENAI_EVALUATION_ATTRIBUTES.EXPLANATION]: 'Test explanation',
-      [EVALUATION_ATTRS.PRODUCER]: JUDGE_PRODUCERS.DASHBOARD,
-      [EVALUATION_ATTRS.EVALUATOR_KIND]: 'llm',
-      [EVALUATION_ATTRS.COHORT]: 'normal',
-      [EVALUATION_ATTRS.JUDGE_MODEL]: HAIKU_MODEL,
+      [JUDGE_RECORD_ATTRS.PRODUCER]: JUDGE_PRODUCERS.DASHBOARD,
+      [JUDGE_RECORD_ATTRS.EVALUATOR_KIND]: 'llm',
+      [JUDGE_RECORD_ATTRS.COHORT]: 'normal',
+      [JUDGE_RECORD_ATTRS.JUDGE_MODEL]: HAIKU_MODEL,
       [SESSION_ATTRIBUTES.ID]: 'abc12345-session',
     });
   });
@@ -385,7 +386,7 @@ describe('toOTelRecord', () => {
   it('writes the score unit under integritystudio.*, not gen_ai.*', () => {
     const attrs = attributesOf(makeEvalRecord({ scoreUnit: 'seconds' }));
 
-    expect(attrs[EVALUATION_ATTRS.SCORE_UNIT]).toBe('seconds');
+    expect(attrs[INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES.SCORE_UNIT]).toBe('seconds');
     // eslint-disable-next-line @typescript-eslint/no-deprecated -- asserting the retired key stays unwritten
     expect(attrs[GENAI_EVALUATION_ATTRIBUTES.SCORE_UNIT]).toBeUndefined();
   });
@@ -393,7 +394,7 @@ describe('toOTelRecord', () => {
   it('omits the judge model for a score no model produced', () => {
     const { judgeModel: _noModel, ...unjudged } = makeEvalRecord({ evaluatorKind: 'rule' });
 
-    expect(attributesOf(unjudged)[EVALUATION_ATTRS.JUDGE_MODEL]).toBeUndefined();
+    expect(attributesOf(unjudged)[JUDGE_RECORD_ATTRS.JUDGE_MODEL]).toBeUndefined();
   });
 });
 
@@ -467,11 +468,12 @@ describe('evaluateTurn', () => {
       ({ evaluationName, evaluatorKind: 'llm', cohort: 'normal', judgeModel: HAIKU_MODEL })));
   });
 
-  it('keys each record by its turn, criterion and model, so a turn judged again posts under the same id', async () => {
+  it('keys each record by its turn, criterion and instrument, so a turn judged again posts under the same id', async () => {
     const turn = makeTurn();
     const evals = await evaluateTurn(judgeOver(createMockLLM()), turn, new Set());
 
-    expect(evals.map(e => e.stableEvaluationKey)).toEqual([...judgedKeys(turn, PLAIN_CRITERIA)]);
+    expect(evals.map(e => e.stableEvaluationKey)).toEqual([...judgedKeys(turn, PLAIN_CRITERIA)].map(key => `v2:${key}#per_criterion/4`));
+    expect(evals.map(e => [e.judgeMethod, e.judgePromptVersion])).toEqual(PLAIN_CRITERIA.map(() => ['per_criterion', '4']));
   });
 
   it('skips criteria this model already judged', async () => {

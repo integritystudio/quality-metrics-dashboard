@@ -4,10 +4,9 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { appendEvaluationEvents, toEvaluationEventLine } from '../evaluation-events.js';
 import { emptyAccountIndex, routeEvaluationRecords, type RoutedRecord } from '../post-evaluations.js';
-import { EVALUATION_ATTRS, EVALUATION_RESULT_EVENT } from '../eval-record.js';
+import { EVALUATION_RESULT_EVENT, EVALUATION_SCHEMA_URL, EVALUATION_SCOPE_NAME, JUDGE_PROVIDER_VERSION, JUDGE_RECORD_ATTRS } from 'observability-toolkit-judge-provider/evaluation-record';
 import { EVALUATION_SERVICE_NAME, evaluationId } from '../evaluation-delivery.js';
 import { GENAI_EVALUATION_ATTRIBUTES } from '../../../src/lib/otel/genai-attributes.js';
-import { INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES } from '../../../src/lib/core/shared-schemas.js';
 import { TIME_MS } from '../../../src/lib/core/units.js';
 import { assertDefined, defined } from '../../src/__tests__/support/defined.js';
 import type { AccountIndex } from '../account-index.js';
@@ -28,7 +27,7 @@ function record(extra: Record<string, unknown> = {}): Record<string, unknown> {
     attributes: {
       [GENAI_EVALUATION_ATTRIBUTES.NAME]: 'relevance',
       [GENAI_EVALUATION_ATTRIBUTES.SCORE_VALUE]: 0.8,
-      [EVALUATION_ATTRS.PRODUCER]: 'dashboard:judge-consolidated',
+      [JUDGE_RECORD_ATTRS.PRODUCER]: 'dashboard:judge-consolidated',
     },
     ...extra,
   };
@@ -74,9 +73,10 @@ describe('toEvaluationEventLine', () => {
       eventName: EVALUATION_RESULT_EVENT,
       traceId: 'trace-1',
       resource: { serviceName: EVALUATION_SERVICE_NAME },
+      instrumentationScope: { name: EVALUATION_SCOPE_NAME, version: JUDGE_PROVIDER_VERSION, schemaUrl: EVALUATION_SCHEMA_URL },
       identityKeyRef: KEY_REF,
     });
-    expect(line.attributes[INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES.ID]).toBe(evaluationId(r));
+    expect(line.attributes[JUDGE_RECORD_ATTRS.ID]).toBe(evaluationId(r));
     expect(line.attributes[GENAI_EVALUATION_ATTRIBUTES.NAME]).toBe('relevance');
   });
 

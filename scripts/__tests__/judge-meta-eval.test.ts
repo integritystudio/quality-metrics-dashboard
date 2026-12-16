@@ -1,4 +1,5 @@
 import { EXPLANATION_QUALITY_CRITERIA, G_EVAL_SCORE_SCHEMA, JUDGE_METRIC_NAMES, JUDGE_PRODUCERS, META_EVAL_ORIGINAL_EVALUATION_ATTR, META_EVAL_SAMPLE_RATE, type GenerateOptions } from 'observability-toolkit-judge-provider';
+import { evaluationIdOf, JUDGE_METHODS } from 'observability-toolkit-judge-provider/evaluation-record';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Readable } from 'node:stream';
 import type Anthropic from '@anthropic-ai/sdk';
@@ -7,11 +8,12 @@ import { CONSOLIDATED_MAX_TOKENS } from '../judge-consolidated.js';
 import { createLLMJudge } from '../judge-evaluations.js';
 import type { LLMJudge } from '../../../src/lib/judge/llm-judge-config.js';
 import { toOTelRecord, type EvalRecord } from '../eval-record.js';
+import { recordEvaluationId } from '../evaluation-delivery.js';
 import { evalFailures, resetFailureTracking } from '../judge-failures.js';
-import { metaEvalBacklog, metaEvalSample, metaEvaluateRecords, metaEvaluateRecordsBatched } from '../judge-meta-eval.js';
+import { metaEvalBacklog, metaEvalOriginal, metaEvalSample, metaEvaluateRecords, metaEvaluateRecordsBatched, type MetaEvalOriginal } from '../judge-meta-eval.js';
 import { judgedKeys, metaEvalCandidates, missingMetaEvals } from '../judge-cloud-source.js';
 import type { EvaluationResult } from '../../../src/backends/index.js';
-import { DEFAULT_JUDGE_SPEC } from '../judge-spec.js';
+import { DEFAULT_JUDGE_SPEC, withMethod, type JudgeSpec } from '../judge-spec.js';
 import { judgeRecord, type Turn } from '../judge-turns.js';
 import { makeToolTurn, makeTurn } from './support/fixtures.js';
 import { defined } from '../../src/__tests__/support/defined.js';
@@ -27,18 +29,23 @@ const META_SCORE_NORMALIZED = 0.25;
 const META_REASONING = 'The explanation names no passage of the output.';
 const RELEVANCE_SCORE = 0.75;
 const RELEVANCE_EXPLANATION = 'The answer addresses the question about the config.';
+const JUDGED_AT_MS = Date.parse('2026-02-09T06:00:00.000Z');
 /** A judge model no record here was written by. */
 const OTHER_JUDGE_MODEL = 'claude-other-model';
 
 const verdict = JSON.stringify({ reasoning: META_REASONING, score: META_SCORE });
 
-function baseRecords(turn: Turn): EvalRecord[] {
-  return [JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE].map(evaluationName => judgeRecord(turn, JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED, DEFAULT_JUDGE_SPEC, {
+function baseRecords(turn: Turn, judge: JudgeSpec = DEFAULT_JUDGE_SPEC): EvalRecord[] {
+  return [JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE].map(evaluationName => judgeRecord(turn, JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED, judge, {
     evaluationName,
     scoreValue: RELEVANCE_SCORE,
     explanation: RELEVANCE_EXPLANATION,
+    judgedAtMs: JUDGED_AT_MS,
   }));
 }
+
+/** The records as their meta-evaluation reads them. */
+const originalsOf = (turn: Turn): MetaEvalOriginal[] => baseRecords(turn).map(record => metaEvalOriginal(record));
 
 type Call = { prompt: string; options: GenerateOptions | undefined };
 
@@ -74,6 +81,14 @@ describe('metaEvalSample', () => {
     expect(Math.abs(first.length / records.length - META_EVAL_SAMPLE_RATE)).toBeLessThan(SHARE_TOLERANCE);
   });
 
+  it('samples the same scores whatever the method and prompt version', () => {
+    const perCriterion = turns.flatMap(turn => baseRecords(turn, withMethod(DEFAULT_JUDGE_SPEC, JUDGE_METHODS.PER_CRITERION)));
+    const scored = (sample: readonly EvalRecord[]): string[] => sample.map(record => `${record.sessionId}:${record.evaluationName}`);
+
+    expect(perCriterion.map(record => record.stableEvaluationKey)).not.toEqual(records.map(record => record.stableEvaluationKey));
+    expect(scored(metaEvalSample(perCriterion))).toEqual(scored(metaEvalSample(records)));
+  });
+
   it('takes every base score at rate 1 and none at rate 0, and never a meta-evaluation', () => {
     const meta = { ...defined(records[0]), evaluationName: META };
 
@@ -87,7 +102,7 @@ describe('metaEvaluateRecords', () => {
     const turn = makeToolTurn();
     const { judge, calls } = fakeJudge();
 
-    const meta = await metaEvaluateRecords(judge, baseRecords(turn), [turn], { judge: DEFAULT_JUDGE_SPEC, rate: ALL });
+    const meta = await metaEvaluateRecords(judge, originalsOf(turn), [turn], { judge: DEFAULT_JUDGE_SPEC, rate: ALL });
 
     const [steps, ...verdicts] = calls;
     expect(steps?.prompt).toContain(EXPLANATION_QUALITY_CRITERIA.criteria);
@@ -102,7 +117,7 @@ describe('metaEvaluateRecords', () => {
   it('records explanation_quality on the scored turn, by the original\'s producer, naming the evaluation it explains', async () => {
     const turn = makeTurn();
 
-    const [meta] = await metaEvaluateRecords(fakeJudge().judge, baseRecords(turn).slice(0, 1), [turn], { judge: DEFAULT_JUDGE_SPEC, rate: ALL });
+    const [meta] = await metaEvaluateRecords(fakeJudge().judge, originalsOf(turn).slice(0, 1), [turn], { judge: DEFAULT_JUDGE_SPEC, rate: ALL });
 
     expect(meta).toMatchObject({
       evaluationName: META,
@@ -120,7 +135,7 @@ describe('metaEvaluateRecords', () => {
   it('keys each turn\'s meta-evaluations apart by the evaluation they explain', async () => {
     const turn = makeTurn();
 
-    const meta = await metaEvaluateRecords(fakeJudge().judge, baseRecords(turn), [turn], { judge: DEFAULT_JUDGE_SPEC, rate: ALL });
+    const meta = await metaEvaluateRecords(fakeJudge().judge, originalsOf(turn), [turn], { judge: DEFAULT_JUDGE_SPEC, rate: ALL });
 
     expect(new Set(meta.map(record => record.stableEvaluationKey)).size).toBe(meta.length);
   });
@@ -128,7 +143,7 @@ describe('metaEvaluateRecords', () => {
   it('counts a reply with no score as an explanation_quality failure and records nothing for it', async () => {
     const turn = makeTurn();
 
-    const meta = await metaEvaluateRecords(fakeJudge('I cannot say.').judge, baseRecords(turn), [turn], { judge: DEFAULT_JUDGE_SPEC, rate: ALL });
+    const meta = await metaEvaluateRecords(fakeJudge('I cannot say.').judge, originalsOf(turn), [turn], { judge: DEFAULT_JUDGE_SPEC, rate: ALL });
 
     expect(meta).toEqual([]);
     expect(evalFailures[META]).toBe(2);
@@ -138,7 +153,7 @@ describe('metaEvaluateRecords', () => {
     const turn = makeTurn();
     const { judge, calls } = fakeJudge();
 
-    expect(await metaEvaluateRecords(judge, baseRecords(turn), [turn], { judge: DEFAULT_JUDGE_SPEC, rate: NONE })).toEqual([]);
+    expect(await metaEvaluateRecords(judge, originalsOf(turn), [turn], { judge: DEFAULT_JUDGE_SPEC, rate: NONE })).toEqual([]);
     expect(calls).toEqual([]);
   });
 });
@@ -184,7 +199,7 @@ describe('metaEvaluateRecordsBatched', () => {
     const { client, submitted } = fakeBatchClient();
     const batch = await createBatchProvider({ model: DEFAULT_JUDGE_SPEC.model, maxTokens: PROVIDER_MAX_TOKENS, pollIntervalMs: FAST_MS, idleFlushMs: FAST_MS, client });
 
-    const meta = await metaEvaluateRecordsBatched({ batch, judge: createLLMJudge(batch, true) }, baseRecords(turn), [turn], { judge: DEFAULT_JUDGE_SPEC, rate: ALL });
+    const meta = await metaEvaluateRecordsBatched({ batch, judge: createLLMJudge(batch, true) }, originalsOf(turn), [turn], { judge: DEFAULT_JUDGE_SPEC, rate: ALL });
 
     expect(submitted.map(requests => requests.length)).toEqual([1, 2]);
     expect(meta.map(record => [record.evaluationName, record.scoreValue])).toEqual([[META, META_SCORE_NORMALIZED], [META, META_SCORE_NORMALIZED]]);
@@ -199,12 +214,13 @@ describe('a meta-evaluation re-derived from stored rows', () => {
   const turns = Array.from({ length: TURNS }, (_, n) => makeTurn({ timestamp: new Date(FIRST_TURN_MS + n * TURN_SPACING_MS).toISOString() }));
   const records = turns.flatMap(turn => baseRecords(turn));
 
-  /** A record as D1 serves it back; a meta-evaluation names what it explains in the webhook's metadata, or as a projected event's attribute. */
-  function stored(record: EvalRecord, shape: 'webhook' | 'event' = 'webhook'): EvaluationResult {
+  /** A record as D1 serves it back; a meta-evaluation names what it explains by its canonical attribute, or in the metadata of an older webhook row. */
+  function stored(record: EvalRecord, shape: 'canonical' | 'nested' = 'canonical'): EvaluationResult {
     const original = record.metaOriginalEvaluation;
-    const attributes = original === undefined ? {} : shape === 'webhook' ? { metadata: { metaOriginalEvaluation: original } } : { [META_EVAL_ORIGINAL_EVALUATION_ATTR]: original };
+    const attributes = original === undefined ? {} : shape === 'nested' ? { metadata: { metaOriginalEvaluation: original } } : { [META_EVAL_ORIGINAL_EVALUATION_ATTR]: original };
     return {
       timestamp: BigInt(Date.parse(record.timestamp)) * NS_PER_MS,
+      evaluationId: recordEvaluationId(record),
       evaluationName: record.evaluationName,
       scoreValue: record.scoreValue,
       explanation: record.explanation,
@@ -224,15 +240,28 @@ describe('a meta-evaluation re-derived from stored rows', () => {
     const backlog = metaEvalBacklog(missing, turns, Infinity);
 
     expect(backlog.length).toBeGreaterThan(0);
-    expect(stableKeys(backlog)).toEqual(stableKeys(metaEvalSample(records)));
+    const byId = (scores: readonly MetaEvalOriginal[]): string[] => scores.map(score => score.evaluationId).toSorted();
+    expect(byId(backlog)).toEqual(byId(metaEvalSample(records).map(record => metaEvalOriginal(record))));
     const again = await metaEvaluateRecords(fakeJudge().judge, backlog, turns, { judge: DEFAULT_JUDGE_SPEC });
-    const lost = await metaEvaluateRecords(fakeJudge().judge, records, turns, { judge: DEFAULT_JUDGE_SPEC });
+    const lost = await metaEvaluateRecords(fakeJudge().judge, records.map(record => metaEvalOriginal(record)), turns, { judge: DEFAULT_JUDGE_SPEC });
     expect(stableKeys(again)).toEqual(stableKeys(lost));
   });
 
+  it('names the stored row\'s own id when it explains a score of an id-versioned judge', async () => {
+    const judge = withMethod(DEFAULT_JUDGE_SPEC, JUDGE_METHODS.PER_CRITERION);
+    const rows = records.map((record, n) => ({ ...stored(record), evaluationId: evaluationIdOf(`row-${n}`) }));
+    const backlog = metaEvalBacklog(missingMetaEvals(metaEvalCandidates(rows), judgedKeys(rows), judge.model), turns, Infinity);
+
+    const meta = await metaEvaluateRecords(fakeJudge().judge, backlog, turns, { judge });
+
+    expect(meta.length).toBeGreaterThan(0);
+    expect(meta.map(record => record.stableEvaluationKey?.split(':')[2])).toEqual(backlog.map(score => `${META}/${score.evaluationId}`));
+    expect(rows.map(row => row.evaluationId)).toEqual(expect.arrayContaining(backlog.map(score => score.evaluationId)));
+  });
+
   it('takes up no score whose explanation_quality is stored, in either shape, nor another model\'s, and keeps to the limit', async () => {
-    const meta = await metaEvaluateRecords(fakeJudge().judge, records, turns, { judge: DEFAULT_JUDGE_SPEC });
-    const rows = [...records.map(record => stored(record)), ...meta.map((record, n) => stored(record, n % 2 === 0 ? 'webhook' : 'event'))];
+    const meta = await metaEvaluateRecords(fakeJudge().judge, records.map(record => metaEvalOriginal(record)), turns, { judge: DEFAULT_JUDGE_SPEC });
+    const rows = [...records.map(record => stored(record)), ...meta.map((record, n) => stored(record, n % 2 === 0 ? 'canonical' : 'nested'))];
     const candidates = metaEvalCandidates(rows);
 
     expect(missingMetaEvals(candidates, judgedKeys(rows), DEFAULT_JUDGE_SPEC.model)).toEqual([]);
@@ -240,9 +269,9 @@ describe('a meta-evaluation re-derived from stored rows', () => {
     expect(metaEvalBacklog(missingMetaEvals(candidates, new Set(), DEFAULT_JUDGE_SPEC.model), turns, 1)).toHaveLength(1);
   });
 
-  it('passes over a score with no explanation, a score of another cohort and a score whose turn is not in the run', () => {
+  it('passes over a score with no explanation or id, a score of another cohort and a score whose turn is not in the run', () => {
     const sampled = metaEvalSample(records);
-    const rows = sampled.flatMap(record => [stored({ ...record, explanation: '' }), stored({ ...record, cohort: 'seed' })]);
+    const rows = sampled.flatMap(record => [stored({ ...record, explanation: '' }), stored({ ...record, cohort: 'seed' }), { ...stored(record), evaluationId: undefined }]);
 
     expect(metaEvalCandidates(rows)).toEqual([]);
     expect(metaEvalBacklog(metaEvalCandidates(sampled.map(record => stored(record))), [], Infinity)).toEqual([]);

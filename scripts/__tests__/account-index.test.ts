@@ -2,7 +2,8 @@ import { describe, it, expect, afterEach } from 'vitest';
 
 import { indexSpanRecords, turnAccount, turnSpan, type AccountIndex } from '../account-index.js';
 import { anchorTurns, turnSourceFields, type Turn } from '../judge-turns.js';
-import { EVALUATION_RESULT_EVENT, toOTelRecord, type EvalRecord } from '../eval-record.js';
+import { EVALUATION_RESULT_EVENT } from 'observability-toolkit-judge-provider/evaluation-record';
+import { toOTelRecord, type EvalRecord } from '../eval-record.js';
 import type { TraceSpan } from '../derive-evaluations.js';
 import { deriveEvaluationLatency, setSpanAccounts } from '../derive-rule-metrics.js';
 import { mapRecord, routeRecord } from '../evaluation-delivery.js';
@@ -118,9 +119,9 @@ describe('TKR8 Phase 1 — account stamps on evaluations', () => {
       expect(t.traceId).toBe('');
     });
 
-    it('links a record by span, and by response id only when no span is known', () => {
+    it('links a record by span and by response id, each when known', () => {
       expect(turnSourceFields(turn('x', { spanId: 's-a', responseId: 'msg_1', identityKeyRef: HOME_REF })))
-        .toEqual({ spanId: 's-a', identityKeyRef: HOME_REF });
+        .toEqual({ spanId: 's-a', responseId: 'msg_1', identityKeyRef: HOME_REF });
       expect(turnSourceFields(turn('x', { responseId: 'msg_1' }))).toEqual({ responseId: 'msg_1' });
     });
   });
