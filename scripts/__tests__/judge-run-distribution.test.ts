@@ -76,14 +76,14 @@ describe('summarizeRuns', () => {
 });
 
 describe('receiptGroupsSql', () => {
-  it('filters on the evaluator and receipt time and flags the judge identity attributes', () => {
+  it('filters on the evaluator and receipt time and flags the canonical judge keys, however the row arrived', () => {
     const sql = receiptGroupsSql(JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED, SINCE_MS);
     expect(sql).toContain(`evaluator = '${JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED}'`);
     expect(sql).toContain(`>= ${SINCE_MS}`);
     expect(sql).toContain("LIKE '%integritystudio.evaluation.judge.%'");
   });
 
-  it('also flags the identity a webhook row keeps under its metadata keys', () => {
+  it('also flags the identity an older webhook row keeps under its metadata keys', () => {
     const sql = receiptGroupsSql(JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED, SINCE_MS);
     for (const key of ['judgeProvider', 'judgeTier', 'judgePromptVersion', 'judgeMode']) {
       expect(sql).toContain(`OR attributes LIKE '%"${key}"%'`);

@@ -22,6 +22,10 @@ export function asHrTime(value: unknown): HrTime | undefined {
   return typeof s === 'number' && typeof ns === 'number' ? [s, ns] : undefined;
 }
 
+export function msToHrt(epochMs: number): HrTime {
+  return [Math.floor(epochMs / TIME_MS.SECOND), (epochMs % TIME_MS.SECOND) * NANOSECONDS_PER_MILLISECOND];
+}
+
 export function hrtToMs(hrt: HrTime): number {
   return hrt[0] * TIME_MS.SECOND + hrt[1] / NANOSECONDS_PER_MILLISECOND;
 }

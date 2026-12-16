@@ -6,23 +6,22 @@
  */
 
 import { JUDGE_METRIC_NAMES, JUDGE_PRODUCERS } from 'observability-toolkit-judge-provider';
+import { JUDGE_RECORD_ATTRS } from 'observability-toolkit-judge-provider/evaluation-record';
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES } from '../../src/lib/core/shared-schemas.js';
 import { SESSION_ATTRIBUTES, severityCodec, type OtelLogSeverity } from '../../src/lib/otel/constants-otel.js';
 import { GENAI_EVALUATION_ATTRIBUTES } from '../../src/lib/otel/genai-attributes.js';
 import { toDateOnly } from '../src/api/api-constants.js';
 import { IDENTITY_KEY_REF_FIELD } from './account-index.js';
 import { EVALUATION_SERVICE_NAME } from './evaluation-delivery.js';
 import { getTelemetryDir } from './evaluation-constants.js';
-import { toHrTime, type HrTime } from './evaluation-events.js';
+import { msToHrt, type HrTime } from './hrt.js';
 import type { Turn } from './judge-turns.js';
 import { LOGS_FILE_PREFIX, datedJsonlName } from './telemetry-files.js';
 
 export const HALLUCINATION_GAP_EVENT = 'integritystudio.judge.hallucination_missing';
 export const HALLUCINATION_GAP_SEVERITY: OtelLogSeverity = 'ERROR';
-export const TURN_TIMESTAMP_ATTRIBUTE = 'integritystudio.evaluation.turn.timestamp';
 const LOG_PREFIX = '[judge]';
 
 export type HallucinationGapLine = {
@@ -42,7 +41,7 @@ export type HallucinationGapLine = {
 /** The log line for one turn, or undefined when it has no account to ship under. */
 export function toHallucinationGapLine(turn: Turn, judgeModel: string, observedMs: number): HallucinationGapLine | undefined {
   if (typeof turn.identityKeyRef !== 'string') return undefined;
-  const at = toHrTime(observedMs);
+  const at = msToHrt(observedMs);
   return {
     timestamp: at,
     observedTimestamp: at,
@@ -52,10 +51,10 @@ export function toHallucinationGapLine(turn: Turn, judgeModel: string, observedM
     body: `no ${JUDGE_METRIC_NAMES.HALLUCINATION} verdict for a turn whose other criteria were recorded; it will not be retried`,
     attributes: {
       [SESSION_ATTRIBUTES.ID]: turn.sessionId,
-      [TURN_TIMESTAMP_ATTRIBUTE]: turn.timestamp,
+      [JUDGE_RECORD_ATTRS.TURN_TIMESTAMP]: turn.timestamp,
       [GENAI_EVALUATION_ATTRIBUTES.NAME]: JUDGE_METRIC_NAMES.HALLUCINATION,
       [GENAI_EVALUATION_ATTRIBUTES.EVALUATOR]: JUDGE_PRODUCERS.DASHBOARD_CONSOLIDATED,
-      [INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES.JUDGE_MODEL]: judgeModel,
+      [JUDGE_RECORD_ATTRS.JUDGE_MODEL]: judgeModel,
     },
     ...(turn.traceId && { traceId: turn.traceId }),
     ...(turn.spanId && { spanId: turn.spanId }),

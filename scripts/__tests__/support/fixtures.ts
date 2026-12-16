@@ -1,7 +1,7 @@
 import { JUDGE_METRIC_NAMES, TOOL_ARGUMENTS_CRITERIA, TOOL_CORRECTNESS_CRITERIA, TOOL_INTEGRATION_CRITERIA, TOOL_SELECTION_CRITERIA } from 'observability-toolkit-judge-provider';
 import type { ModelPricingEntry } from '../../../../src/lib/core/constants-models.js';
 import { HAIKU_MODEL, perCriterionRecordName } from '../../judge-criteria.js';
-import { judgedByKey, turnKeyOf } from '../../judge-dedup.js';
+import { turnJudgedKey } from 'observability-toolkit-judge-provider/evaluation-record';
 import type { Turn } from '../../judge-turns.js';
 
 /** Round per-million rates, so expected costs are easy to compute by hand. */
@@ -45,7 +45,7 @@ export function makeToolTurn(overrides: Partial<Turn> = {}): Turn {
 
 /** The keys an LLM judgement of each name leaves in the dedup set, which the LLM paths check. */
 export function judgedKeys(turn: Turn, names: readonly string[], judgeModel: string = HAIKU_MODEL): Set<string> {
-  return new Set(names.map(name => judgedByKey(turn.sessionId, name, turnKeyOf(turn.timestamp), judgeModel)));
+  return new Set(names.map(name => turnJudgedKey(turn, name, judgeModel)));
 }
 
 /** Text lengths long enough that token estimates are not rounding noise. */

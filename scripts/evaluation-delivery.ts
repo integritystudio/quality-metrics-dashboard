@@ -19,9 +19,10 @@
  * re-send is dropped.
  */
 
-import { createHash, createHmac } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 
-import { EVALUATION_ATTRS, EVALUATION_RESULT_EVENT, LEGACY_EVALUATOR_TYPE_ATTR } from './eval-record.js';
+import { EVALUATION_ID_PATTERN, EVALUATION_RESULT_EVENT, evaluationIdOf, JUDGE_RECORD_ATTRS } from 'observability-toolkit-judge-provider/evaluation-record';
+import { LEGACY_EVALUATOR_TYPE_ATTR, toOTelRecord, type EvalRecord } from './eval-record.js';
 import {
   IDENTITY_KEY_REF_FIELD,
   IDENTITY_KEY_REF_PATTERN,
@@ -85,8 +86,8 @@ export const EVALUATION_SERVICE_NAME = 'dashboard:upload-evaluations';
 const STABLE_EVALUATION_KEY_FIELD = 'stableEvaluationKey';
 /**
  * Top-level schema URL a record carries; records before 2026-10-07 have none.
- * Shipped as `metadata.schemaUrl`, the webhook's only slot for
- * it, so a D1 row records the attribute schema it was written under.
+ * Shipped under its canonical key, so a D1 row records the attribute schema
+ * it was written under.
  */
 const SCHEMA_URL_FIELD = 'schemaUrl';
 
@@ -95,13 +96,30 @@ const KEYED_PATH = '/v1/ingest/backfill?signal=evaluations';
 /** Summary label for records sent through the org-less webhook. */
 export const WEBHOOK_DESTINATION = 'webhook';
 
-/** An evaluation id must stay unique across an org's whole history in D1. */
-const EVALUATION_ID_LENGTH = 32;
-
 /** The cohorts the webhook's `cohort` field accepts, read from the same schema the ingest validator uses. */
 const WEBHOOK_COHORTS: ReadonlySet<string> = new Set(evaluationCohortSchema.options);
 
-export type EvaluationPayload = {
+/**
+ * Judge attributes with no payload field of their own, sent top-level under their canonical keys:
+ * ingest keeps them in the row's `attributes` as the log event's projection does, so either copy of
+ * a record is stored in one shape.
+ */
+const CANONICAL_PAYLOAD_ATTRS = [
+  JUDGE_RECORD_ATTRS.JUDGE_PROVIDER,
+  JUDGE_RECORD_ATTRS.JUDGE_TIER,
+  JUDGE_RECORD_ATTRS.JUDGE_MODE,
+  JUDGE_RECORD_ATTRS.JUDGE_METHOD,
+  JUDGE_RECORD_ATTRS.JUDGE_PROMPT_VERSION,
+  JUDGE_RECORD_ATTRS.JUDGE_COMPLETED_AT,
+  JUDGE_RECORD_ATTRS.TURN_TIMESTAMP,
+  JUDGE_RECORD_ATTRS.CONTENT_HASH,
+  JUDGE_RECORD_ATTRS.WRITER_VERSION,
+  JUDGE_RECORD_ATTRS.META_ORIGINAL_EVALUATION,
+] as const;
+
+type CanonicalPayloadFields = Partial<Record<typeof CANONICAL_PAYLOAD_ATTRS[number] | typeof JUDGE_RECORD_ATTRS.SCHEMA_URL, string>>;
+
+export type EvaluationPayload = CanonicalPayloadFields & {
   evaluationName: string;
   evaluator: string;
   evaluatorType: string;
@@ -166,7 +184,7 @@ function recordEventMs(r: Record<string, unknown>): number {
  * only ever carry a numeric score, so a missing one is unshippable.
  */
 function scoreValueOf(attrs: Record<string, unknown>): number | undefined {
-  const raw = attrs[EVALUATION_ATTRS.SCORE_VALUE];
+  const raw = attrs[JUDGE_RECORD_ATTRS.SCORE_VALUE];
   return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
 }
 
@@ -179,10 +197,10 @@ type RecordCore = {
 
 /** The fields every payload needs, or the reason this record cannot ship. */
 function readCore(r: Record<string, unknown>, attrs: Record<string, unknown>): RecordCore | MapSkip {
-  const cohort = asString(attrs[EVALUATION_ATTRS.COHORT]);
+  const cohort = asString(attrs[JUDGE_RECORD_ATTRS.COHORT]);
   const tMs = recordEventMs(r);
 
-  const evaluationName = asString(attrs[EVALUATION_ATTRS.NAME]);
+  const evaluationName = asString(attrs[JUDGE_RECORD_ATTRS.NAME]);
   if (!evaluationName) return 'no-name';
 
   const scoreValue = scoreValueOf(attrs);
@@ -194,13 +212,13 @@ function readCore(r: Record<string, unknown>, attrs: Record<string, unknown>): R
 /** Score-shaped optional fields; an absent one is left off the payload entirely. */
 function scoreFields(attrs: Record<string, unknown>): Partial<EvaluationPayload> {
   const fields: Partial<EvaluationPayload> = {};
-  const scoreUnit = asString(attrs[EVALUATION_ATTRS.SCORE_UNIT]);
+  const scoreUnit = asString(attrs[INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES.SCORE_UNIT]);
   if (scoreUnit) fields.scoreUnit = scoreUnit;
-  const scoreLabel = asString(attrs[EVALUATION_ATTRS.SCORE_LABEL]);
+  const scoreLabel = asString(attrs[JUDGE_RECORD_ATTRS.SCORE_LABEL]);
   if (scoreLabel) fields.scoreLabel = truncate(scoreLabel, WEBHOOK_MAX_NAME_LENGTH);
-  const explanation = asString(attrs[EVALUATION_ATTRS.EXPLANATION]);
+  const explanation = asString(attrs[JUDGE_RECORD_ATTRS.EXPLANATION]);
   if (explanation) fields.explanation = truncate(explanation, WEBHOOK_MAX_EXPLANATION_LENGTH);
-  const judgeModel = asString(attrs[EVALUATION_ATTRS.JUDGE_MODEL]);
+  const judgeModel = asString(attrs[JUDGE_RECORD_ATTRS.JUDGE_MODEL]);
   if (judgeModel) fields.judgeModel = truncate(judgeModel, WEBHOOK_MAX_NAME_LENGTH);
   return fields;
 }
@@ -215,41 +233,23 @@ function idFields(r: Record<string, unknown>, attrs: Record<string, unknown>): P
   if (traceId) fields.traceId = traceId;
   const spanId = asString(r.spanId);
   if (spanId) fields.spanId = spanId;
-  const sessionId = asString(attrs[EVALUATION_ATTRS.SESSION_ID]);
+  const sessionId = asString(attrs[JUDGE_RECORD_ATTRS.SESSION_ID]);
   if (sessionId) fields.sessionId = sessionId;
-  const responseId = asString(attrs[EVALUATION_ATTRS.RESPONSE_ID]);
+  const responseId = asString(attrs[JUDGE_RECORD_ATTRS.RESPONSE_ID]);
   if (responseId) fields.responseId = responseId;
   return fields;
 }
 
-/** The judge identity the webhook has no top-level field for, under the metadata key each is sent as. */
-export const JUDGE_METADATA_ATTRS = {
-  judgeProvider: EVALUATION_ATTRS.JUDGE_PROVIDER,
-  judgeTier: EVALUATION_ATTRS.JUDGE_TIER,
-  judgePromptVersion: EVALUATION_ATTRS.JUDGE_PROMPT_VERSION,
-  judgeMode: EVALUATION_ATTRS.JUDGE_MODE,
-} as const;
-
-/** The evaluation a meta-evaluation explains, under the metadata key it is sent as. */
-const META_EVAL_METADATA_ATTRS = {
-  metaOriginalEvaluation: EVALUATION_ATTRS.META_ORIGINAL_EVALUATION,
-} as const;
-
-/**
- * Fields the webhook has no slot for ride in `metadata`, which the flush keeps
- * in the row's `attributes`. evaluatedAt keeps the ISO string form for auditability.
- */
-function recordMetadata(r: Record<string, unknown>, attrs: Record<string, unknown>): Record<string, unknown> | undefined {
-  const metadata: Record<string, unknown> = {};
-  const timestamp = asString(r.timestamp);
-  if (timestamp) metadata.evaluatedAt = timestamp;
-  const schemaUrl = asString(r[SCHEMA_URL_FIELD]);
-  if (schemaUrl) metadata.schemaUrl = schemaUrl;
-  for (const [field, attr] of Object.entries({ ...JUDGE_METADATA_ATTRS, ...META_EVAL_METADATA_ATTRS })) {
+/** The judge attributes and schema URL the record carries, each under its canonical key. */
+function canonicalFields(r: Record<string, unknown>, attrs: Record<string, unknown>): CanonicalPayloadFields {
+  const fields: CanonicalPayloadFields = {};
+  for (const attr of CANONICAL_PAYLOAD_ATTRS) {
     const value = asString(attrs[attr]);
-    if (value) metadata[field] = truncate(value, WEBHOOK_MAX_NAME_LENGTH);
+    if (value) fields[attr] = truncate(value, WEBHOOK_MAX_NAME_LENGTH);
   }
-  return Object.keys(metadata).length > 0 ? metadata : undefined;
+  const schemaUrl = asString(r[SCHEMA_URL_FIELD]);
+  if (schemaUrl) fields[JUDGE_RECORD_ATTRS.SCHEMA_URL] = schemaUrl;
+  return fields;
 }
 
 /** Explanation is the only unbounded-ish field left, so it is dropped and the size retried once. */
@@ -260,10 +260,10 @@ function fitsWebhookLimit(payload: EvaluationPayload): boolean {
 }
 
 function buildPayload(core: RecordCore, r: Record<string, unknown>, attrs: Record<string, unknown>): EvaluationPayload {
-  const evaluator = asString(attrs[EVALUATION_ATTRS.PRODUCER])
+  const evaluator = asString(attrs[JUDGE_RECORD_ATTRS.PRODUCER])
     ?? asString(attrs[GENAI_EVALUATION_ATTRIBUTES.EVALUATOR])
     ?? 'unknown';
-  const evaluatorType = asString(attrs[EVALUATION_ATTRS.EVALUATOR_KIND])
+  const evaluatorType = asString(attrs[JUDGE_RECORD_ATTRS.EVALUATOR_KIND])
     ?? asString(attrs[LEGACY_EVALUATOR_TYPE_ATTR])
     ?? 'rule';
 
@@ -282,8 +282,10 @@ function buildPayload(core: RecordCore, r: Record<string, unknown>, attrs: Recor
   // Supply evaluatedAtMs so the flush dates the row to when the evaluation
   // was produced, not when this batch arrived (EVAL-WEBHOOK-EVENT-TIME).
   if (!Number.isNaN(core.tMs)) payload.evaluatedAtMs = core.tMs;
-  const metadata = recordMetadata(r, attrs);
-  if (metadata) payload.metadata = metadata;
+  Object.assign(payload, canonicalFields(r, attrs));
+  const evaluatedAt = asString(r.timestamp);
+  // A judge's record already says it as its turn timestamp.
+  if (evaluatedAt && payload[JUDGE_RECORD_ATTRS.TURN_TIMESTAMP] === undefined) payload.metadata = { evaluatedAt };
   payload.evaluationId = evaluationId(r);
   return payload;
 }
@@ -334,19 +336,22 @@ export function evaluationId(record: Record<string, unknown>): string {
   if (stampedId) return stampedId;
   const { [IDENTITY_KEY_REF_FIELD]: _stamp, [STABLE_EVALUATION_KEY_FIELD]: stableKey, ...rest } = record;
   if (typeof stableKey === 'string' && stableKey.length > 0) {
-    return createHash('sha256').update(stableKey).digest('hex').slice(0, EVALUATION_ID_LENGTH);
+    return evaluationIdOf(stableKey);
   }
-  return createHash('sha256').update(JSON.stringify(rest)).digest('hex').slice(0, EVALUATION_ID_LENGTH);
+  return evaluationIdOf(JSON.stringify(rest));
 }
 
-/** The shape `appendEvaluation` writes; anything else falls back to the content hash rather than collapse rows. */
-const STAMPED_EVALUATION_ID_PATTERN = new RegExp(`^[0-9a-f]{${EVALUATION_ID_LENGTH}}$`);
+/** The id `record` is posted under. */
+export function recordEvaluationId(record: EvalRecord): string {
+  return evaluationId({ ...toOTelRecord(record) });
+}
 
+/** A stamped id in the package's shape; with any other, the record falls back to the content hash rather than collapse rows. */
 function stampedEvaluationId(record: Record<string, unknown>): string | undefined {
   const attrs = record.attributes;
   if (typeof attrs !== 'object' || attrs === null) return undefined;
-  const id = (attrs as Record<string, unknown>)[INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES.ID];
-  return typeof id === 'string' && STAMPED_EVALUATION_ID_PATTERN.test(id) ? id : undefined;
+  const id = (attrs as Record<string, unknown>)[JUDGE_RECORD_ATTRS.ID];
+  return typeof id === 'string' && EVALUATION_ID_PATTERN.test(id) ? id : undefined;
 }
 
 /** Where one record goes. */

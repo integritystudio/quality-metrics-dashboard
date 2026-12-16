@@ -11,6 +11,7 @@ import { join } from 'node:path';
 
 import type { EvalRecord } from './eval-record.js';
 import { getTelemetryDir } from './evaluation-constants.js';
+import { recordJudgedKey } from './judge-dedup.js';
 
 /** Where a failed post's records wait for the next run, under the current telemetry dir. */
 export function judgePendingFile(): string {
@@ -58,6 +59,6 @@ export function writePendingEvaluations(records: readonly EvalRecord[], path: st
 /** Mark each pending record's turn and criterion as judged, so the run does not score it again. */
 export function addPendingKeys(existingKeys: Set<string>, pending: readonly EvalRecord[]): void {
   for (const record of pending) {
-    if (record.stableEvaluationKey) existingKeys.add(record.stableEvaluationKey);
+    if (record.judgeModel) existingKeys.add(recordJudgedKey(record, record.judgeModel));
   }
 }

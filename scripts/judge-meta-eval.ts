@@ -19,8 +19,10 @@ import {
   parseGEvalVerdict,
   toNormalizedScore,
 } from 'observability-toolkit-judge-provider';
+import { turnJudgedKey, turnKeyOf } from 'observability-toolkit-judge-provider/evaluation-record';
 import { PROMPT_SANITIZER } from '../../src/lib/judge/llm-judge-security.js';
 import { SESSION_ID_PREVIEW_LEN, type EvalRecord } from './eval-record.js';
+import { recordEvaluationId } from './evaluation-delivery.js';
 import { settleBatchedTurns } from './judge-batch-provider.js';
 import {
   cachedEvaluationSteps,
@@ -29,9 +31,9 @@ import {
   type EvaluationStepsCache,
 } from './judge-consolidated.js';
 import type { LLMJudge } from '../../src/lib/judge/llm-judge-config.js';
-import { metaEvalCandidateKey, metaEvalCandidateTurn, type MetaEvalCandidate } from './judge-cloud-source.js';
+import { metaEvalCandidateTurn, type MetaEvalCandidate } from './judge-cloud-source.js';
 import { META_EVAL_ENABLED } from './judge-criteria.js';
-import { metaEvaluationKeyName, sessionTurnKey, turnJudgedKey, turnKeyOf } from './judge-dedup.js';
+import { sessionTurnKey } from './judge-dedup.js';
 import { trackFailure } from './judge-failures.js';
 import type { JudgeSpec } from './judge-spec.js';
 import { judgeRecord, turnKey, type Turn } from './judge-turns.js';
@@ -39,15 +41,26 @@ import { judgeRecord, turnKey, type Turn } from './judge-turns.js';
 const META_EVAL_NAME = JUDGE_METRIC_NAMES.EXPLANATION_QUALITY;
 
 /** A score as its meta-evaluation reads it: a run's own record, or a stored score explained again (`metaEvalBacklog`). */
-export type MetaEvalOriginal = Pick<EvalRecord, 'timestamp' | 'sessionId' | 'evaluationName' | 'scoreValue' | 'explanation' | 'evaluator' | 'judgeModel' | 'stableEvaluationKey'>;
+export type MetaEvalOriginal = Pick<EvalRecord, 'timestamp' | 'sessionId' | 'evaluationName' | 'scoreValue' | 'explanation' | 'evaluator' | 'judgeModel'> & {
+  /** The id the score is stored under. */
+  evaluationId: string;
+};
 
-/** Where a record sits in the sample: its stable key, the same for the same turn, criterion and judge on every run. */
-function sampleKey(record: MetaEvalOriginal): string {
-  return record.stableEvaluationKey ?? turnJudgedKey(record, record.evaluationName, record.judgeModel ?? '');
+/** One of the run's own records as its meta-evaluation reads it. */
+export function metaEvalOriginal(record: EvalRecord): MetaEvalOriginal {
+  const { timestamp, sessionId, evaluationName, scoreValue, explanation, evaluator, judgeModel } = record;
+  return { timestamp, sessionId, evaluationName, scoreValue, explanation, evaluator, ...(judgeModel !== undefined && { judgeModel }), evaluationId: recordEvaluationId(record) };
+}
+
+type SampledRecord = Pick<EvalRecord, 'timestamp' | 'sessionId' | 'evaluationName' | 'judgeModel'>;
+
+/** Where a record sits in the sample: its already-judged key, the same for the same turn, criterion and judge on every run and prompt version. */
+function sampleKey(record: SampledRecord): string {
+  return turnJudgedKey(record, record.evaluationName, record.judgeModel ?? '');
 }
 
 /** The records whose explanation is meta-evaluated: base scores in the sample, none while META_EVAL_ENABLED is off. */
-export function metaEvalSample<T extends MetaEvalOriginal>(records: readonly T[], rate: number = META_EVAL_SAMPLE_RATE): T[] {
+export function metaEvalSample<T extends SampledRecord>(records: readonly T[], rate: number = META_EVAL_SAMPLE_RATE): T[] {
   if (!META_EVAL_ENABLED) return [];
   return records.filter(record => isMetaEvalTarget(record.evaluationName) && inMetaEvalSample(sampleKey(record), rate));
 }
@@ -65,22 +78,19 @@ export function buildMetaEvalPrompt(record: Pick<EvalRecord, 'evaluationName' | 
  */
 export function metaEvalRecord(
   turn: Turn,
-  original: Pick<EvalRecord, 'evaluationName' | 'evaluator'>,
-  reply: string,
+  original: Pick<MetaEvalOriginal, 'evaluationName' | 'evaluator' | 'evaluationId'>,
+  reply: { text: string; judgedAtMs: number },
   judge: JudgeSpec,
 ): EvalRecord | undefined {
-  const verdict = parseGEvalVerdict(reply);
+  const verdict = parseGEvalVerdict(reply.text);
   if (verdict === undefined) return undefined;
-  const record = judgeRecord(turn, original.evaluator, judge, {
+  return judgeRecord(turn, original.evaluator, judge, {
     evaluationName: META_EVAL_NAME,
     scoreValue: toNormalizedScore(verdict.score),
     explanation: verdict.reasoning,
+    judgedAtMs: reply.judgedAtMs,
+    explains: { name: original.evaluationName, id: original.evaluationId },
   });
-  return {
-    ...record,
-    metaOriginalEvaluation: original.evaluationName,
-    stableEvaluationKey: turnJudgedKey(turn, metaEvaluationKeyName(original.evaluationName), judge.model),
-  };
 }
 
 /**
@@ -95,8 +105,8 @@ export function metaEvalBacklog(missing: readonly MetaEvalCandidate[], turns: re
     if (originals.length >= limit) break;
     const turn = byTurn.get(metaEvalCandidateTurn(candidate));
     if (turn === undefined) continue;
-    const { sessionId, evaluationName, scoreValue, explanation, evaluator, judgeModel } = candidate;
-    originals.push({ timestamp: turn.timestamp, sessionId, evaluationName, scoreValue, explanation, evaluator, judgeModel, stableEvaluationKey: metaEvalCandidateKey(candidate) });
+    const { sessionId, evaluationName, scoreValue, explanation, evaluator, judgeModel, evaluationId } = candidate;
+    originals.push({ timestamp: turn.timestamp, sessionId, evaluationName, scoreValue, explanation, evaluator, judgeModel, evaluationId });
   }
   return originals;
 }
@@ -130,7 +140,7 @@ export async function metaEvaluateRecords(
     try {
       const steps = await cachedEvaluationSteps(judge, EXPLANATION_QUALITY_CRITERIA, stepsCache);
       const { text } = await judge.generate(buildMetaEvalPrompt(original, turn.userText, steps), structuredReply(G_EVAL_SCORE_SCHEMA));
-      const meta = metaEvalRecord(turn, original, text, spec);
+      const meta = metaEvalRecord(turn, original, { text, judgedAtMs: Date.now() }, spec);
       if (meta === undefined) throw new Error(`Could not parse verdict for ${META_EVAL_NAME}: the reply states no score`);
       return meta;
     } catch (err) {

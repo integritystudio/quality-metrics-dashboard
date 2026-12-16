@@ -3,12 +3,26 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 
-import type { EvalRecord } from '../eval-record.js';
+import { toOTelRecord, type EvalRecord } from '../eval-record.js';
 import { HAIKU_MODEL } from '../judge-criteria.js';
-import { turnJudgedKey } from '../judge-dedup.js';
+import { turnJudgedKey } from 'observability-toolkit-judge-provider/evaluation-record';
 import { addPendingKeys, readPendingEvaluations, writePendingEvaluations } from '../judge-pending.js';
 import { makeTurn } from './support/fixtures.js';
 import { useTempDir } from './support/temp-dir.js';
+import { emptyAccountIndex, routeEvaluationRecords } from '../post-evaluations.js';
+import { DEFAULT_JUDGE_SPEC, withMethod } from '../judge-spec.js';
+import { judgeRecord } from '../judge-turns.js';
+
+/** Two lines as a CLI from before prompt versions were kept per method wrote them, and the ids it posted them under. */
+const OLDER_PENDING_LINES = [
+  '{"timestamp":"2026-12-13T09:14:27.318Z","evaluationName":"relevance","scoreValue":0.75,"scoreLabel":"partial","explanation":"why","evaluator":"dashboard:judge-evaluations","evaluatorType":"llm","evaluatorKind":"llm","cohort":"normal","judgeModel":"claude-haiku-5-5","judgeProvider":"anthropic","judgeTier":"specified","judgePromptVersion":"3","judgeMode":"sync","stableEvaluationKey":"3f6c1d1e-8a52-4d0b-9a41-5f2d7c90ab13:relevance:2026-12-13T09:14:27@claude-haiku-5-5","traceId":"0123456789abcdef0123456789abcdef","sessionId":"3f6c1d1e-8a52-4d0b-9a41-5f2d7c90ab13","spanId":"00000000000000b1","identityKeyRef":"OBTOOL_API_KEY_TEST"}',
+  '{"timestamp":"2026-12-13T09:14:27.318Z","evaluationName":"explanation_quality","scoreValue":0.25,"scoreLabel":"fail","explanation":"r","evaluator":"dashboard:judge-evaluations","evaluatorType":"llm","evaluatorKind":"llm","cohort":"normal","judgeModel":"claude-haiku-5-5","judgeProvider":"anthropic","judgeTier":"specified","judgePromptVersion":"3","judgeMode":"sync","stableEvaluationKey":"3f6c1d1e-8a52-4d0b-9a41-5f2d7c90ab13:explanation_quality:relevance:2026-12-13T09:14:27@claude-haiku-5-5","traceId":"0123456789abcdef0123456789abcdef","sessionId":"3f6c1d1e-8a52-4d0b-9a41-5f2d7c90ab13","spanId":"00000000000000b1","identityKeyRef":"OBTOOL_API_KEY_TEST","metaOriginalEvaluation":"relevance"}',
+];
+const OLDER_PENDING_IDS = ['e640d22e58b30a7493012029509a5ecd', 'ed99cd3fa421ee62ae1d4162eca374d0'];
+const OLDER_JUDGED_KEYS = [
+  '3f6c1d1e-8a52-4d0b-9a41-5f2d7c90ab13:relevance:2026-12-13T09:14:27@claude-haiku-5-5',
+  '3f6c1d1e-8a52-4d0b-9a41-5f2d7c90ab13:explanation_quality:relevance:2026-12-13T09:14:27@claude-haiku-5-5',
+];
 
 const turn = makeTurn();
 
@@ -70,5 +84,30 @@ describe('judge pending file', () => {
     addPendingKeys(keys, [pendingRecord()]);
 
     expect(keys.has(turnJudgedKey(turn, JUDGE_METRIC_NAMES.RELEVANCE, HAIKU_MODEL))).toBe(true);
+  });
+
+  it('posts the lines an older CLI left under their first ids, and counts their turns as judged', () => {
+    writeFileSync(pendingFile(), `${OLDER_PENDING_LINES.join('\n')}\n`);
+    const keys = new Set<string>();
+
+    const { records, dropped } = readPendingEvaluations(pendingFile());
+    addPendingKeys(keys, records);
+    const routed = routeEvaluationRecords(records.map(record => toOTelRecord(record)), emptyAccountIndex());
+
+    expect(dropped).toBe(0);
+    expect(routed.map(entry => entry.skip ?? [entry.route, entry.payload.evaluationId]))
+      .toEqual(OLDER_PENDING_IDS.map(id => [{ kind: 'keyed', ref: 'OBTOOL_API_KEY_TEST' }, id]));
+    expect([...keys]).toEqual(OLDER_JUDGED_KEYS);
+  });
+
+  it('marks a versioned record\'s turn as judged by the key every prompt version shares', () => {
+    const keys = new Set<string>();
+    const record = judgeRecord(turn, 'dashboard:judge-evaluations', withMethod(DEFAULT_JUDGE_SPEC, 'per_criterion'), {
+      evaluationName: JUDGE_METRIC_NAMES.RELEVANCE, scoreValue: 0.75, explanation: 'on topic', judgedAtMs: Date.parse(turn.timestamp),
+    });
+
+    addPendingKeys(keys, [record]);
+
+    expect([...keys]).toEqual([turnJudgedKey(turn, JUDGE_METRIC_NAMES.RELEVANCE, HAIKU_MODEL)]);
   });
 });

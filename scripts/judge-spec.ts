@@ -5,6 +5,7 @@
  */
 
 import { isJudgeVendor, vendorOfModel, WORKERS_AI_MODEL_PREFIX, LOCAL_JUDGE_VENDORS, REMOTE_JUDGE_VENDORS, VENDOR_REGISTRY, type JudgeVendor, type VendorCapabilities } from 'observability-toolkit-judge-provider/vendors';
+import { JUDGE_METHODS, JUDGE_PROMPT_VERSIONS, type JudgeMethod } from 'observability-toolkit-judge-provider/evaluation-record';
 import { localProviderOf, normalizeModelId, providerTypeOf } from '../../src/lib/core/constants-models.js';
 import { listEffectiveModels } from '../../src/lib/cost/pricing-cache.js';
 import { CliArgError } from './cli-args.js';
@@ -51,18 +52,6 @@ export type JudgeTier = typeof JUDGE_TIERS[number];
 export const JUDGE_MODES = ['sync', 'batch'] as const;
 export type JudgeMode = typeof JUDGE_MODES[number];
 
-/**
- * Version of the rubric and output schema. Bump it on any change to a criterion's
- * text, the prompt templates or the verdict schema, so rows from either side of
- * the change can be segmented.
- *
- * 3 (2026-12-11): a turn with tool parts is shown its tool calls, each with its name,
- * arguments and result, in order (`Tool calls:`), in place of the bare results.
- * 2 (2026-12-11): the consolidated prompt states that each criterion's value is a
- * `{ reasoning, score }` object. 1: everything before.
- */
-export const JUDGE_PROMPT_VERSION = '3';
-
 export const JUDGE_PROVIDER_ENV = 'JUDGE_PROVIDER';
 export const JUDGE_MODEL_ENV = 'JUDGE_MODEL';
 
@@ -71,16 +60,24 @@ export type JudgeSpec = {
   provider: JudgeProvider;
   /** Exact pinned id, as the provider names it. */
   model: string;
-  promptVersion: string;
+  method: JudgeMethod;
+  /** The method's own version (`JUDGE_PROMPT_VERSIONS`). */
+  promptVersion: number;
   mode: JudgeMode;
 }
 
-/** The judge every path used before the spec existed: Haiku, run here with the org's own key. */
+/** `judge` asking by `method`, at that method's prompt version. */
+export function withMethod(judge: JudgeSpec, method: JudgeMethod): JudgeSpec {
+  return { ...judge, method, promptVersion: JUDGE_PROMPT_VERSIONS[method] };
+}
+
+/** The judge a run uses when nothing names one: Haiku, run here with the org's own key, on the consolidated path. */
 export const DEFAULT_JUDGE_SPEC: JudgeSpec = {
   tier: 'specified',
   provider: 'anthropic',
   model: HAIKU_MODEL,
-  promptVersion: JUDGE_PROMPT_VERSION,
+  method: JUDGE_METHODS.CONSOLIDATED,
+  promptVersion: JUDGE_PROMPT_VERSIONS[JUDGE_METHODS.CONSOLIDATED],
   mode: 'sync',
 };
 
@@ -126,6 +123,8 @@ export type JudgeSpecInputs = {
   cli: { provider?: string | undefined; model?: string | undefined };
   env?: NodeJS.ProcessEnv;
   batch: boolean;
+  /** How the run asks; consolidated by default. */
+  method?: JudgeMethod;
 }
 
 /**
@@ -133,7 +132,7 @@ export type JudgeSpecInputs = {
  * the default. A provider without an adapter, or a model without an exact pricing
  * row for that provider, is refused here, before anything is spent.
  */
-export function resolveJudgeSpec({ cli, env = process.env, batch }: JudgeSpecInputs): JudgeSpec {
+export function resolveJudgeSpec({ cli, env = process.env, batch, method = DEFAULT_JUDGE_SPEC.method }: JudgeSpecInputs): JudgeSpec {
   const provider = cli.provider ?? envValue(env, JUDGE_PROVIDER_ENV) ?? DEFAULT_JUDGE_SPEC.provider;
   if (!isCliJudgeProvider(provider)) {
     throw new CliArgError(`judge provider "${provider}" is not supported (supported: ${CLI_JUDGE_PROVIDERS.join(', ')})`);
@@ -143,7 +142,7 @@ export function resolveJudgeSpec({ cli, env = process.env, batch }: JudgeSpecInp
   }
   const model = cli.model ?? envValue(env, JUDGE_MODEL_ENV) ?? DEFAULT_JUDGE_SPEC.model;
   assertPricedForProvider(model, provider);
-  return { ...DEFAULT_JUDGE_SPEC, provider, model, mode: batch ? 'batch' : 'sync' };
+  return withMethod({ ...DEFAULT_JUDGE_SPEC, provider, model, mode: batch ? 'batch' : 'sync' }, method);
 }
 
 /**
@@ -158,10 +157,10 @@ export function routedJudgeSpec(model: string): JudgeSpec {
   const provider: JudgeProvider = hosted ? WORKERS_AI_PROVIDER : vendorOfModel(model) ?? DEFAULT_JUDGE_SPEC.provider;
   assertPricedForProvider(model, provider);
   return {
+    ...DEFAULT_JUDGE_SPEC,
     tier: providerTypeOf(model) === 'host' ? 'hosted' : DEFAULT_JUDGE_SPEC.tier,
     provider,
     model,
-    promptVersion: JUDGE_PROMPT_VERSION,
     mode: 'batch',
   };
 }

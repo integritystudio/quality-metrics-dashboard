@@ -16,6 +16,7 @@
  */
 
 import { JUDGE_PRODUCERS } from 'observability-toolkit-judge-provider';
+import { JUDGE_RECORD_ATTRS } from 'observability-toolkit-judge-provider/evaluation-record';
 import { execFile } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,8 +24,7 @@ import { max } from 'd3-array';
 import { BYTES, TIME_MS } from '../../src/lib/core/units.js';
 import { CliArgError, exitOnCliArgError, parseCli } from './cli-args.js';
 import { runIfMain } from './cli-main.js';
-import { EVALUATION_ATTRS } from './eval-record.js';
-import { JUDGE_METADATA_ATTRS } from './evaluation-delivery.js';
+import type { EvalRecord } from './eval-record.js';
 
 export const SINCE_FLAG = '--since';
 export const EVALUATOR_FLAG = '--evaluator';
@@ -43,12 +43,10 @@ const WRANGLER_MAX_BUFFER_BYTES = WRANGLER_MAX_BUFFER_MB * BYTES.MB;
 /** Evaluator names are interpolated into the SQL (wrangler takes no bound parameters). */
 const EVALUATOR_PATTERN = /^[a-z][\w:-]*$/i;
 const RECEIPT_MS_SQL = "CAST(substr(r2_key, instr(r2_key, '/z') + 2, 13) AS INTEGER)";
-const JUDGE_ATTR_PREFIX = EVALUATION_ATTRS.JUDGE_PROVIDER.slice(0, EVALUATION_ATTRS.JUDGE_PROVIDER.lastIndexOf('.') + 1);
-/**
- * The same identity on a row the webhook delivered: its `metadata` keys, quoted as
- * the stored JSON has them. A row holds either form, by how it arrived (log event or webhook).
- */
-const JUDGE_METADATA_KEYS = Object.keys(JUDGE_METADATA_ATTRS).map(key => `"${key}"`);
+/** The canonical keys, top-level on a log event's row and on a webhook row alike. */
+const JUDGE_ATTR_PREFIX = JUDGE_RECORD_ATTRS.JUDGE_PROVIDER.slice(0, JUDGE_RECORD_ATTRS.JUDGE_PROVIDER.lastIndexOf('.') + 1);
+/** The same identity on a webhook row sent before the canonical keys: its `metadata` keys, quoted as the stored JSON has them. */
+const JUDGE_METADATA_KEYS = (['judgeProvider', 'judgeTier', 'judgePromptVersion', 'judgeMode'] satisfies Array<keyof EvalRecord>).map(key => `"${key}"`);
 const HAS_JUDGE_ATTRS_SQL = [JUDGE_ATTR_PREFIX, ...JUDGE_METADATA_KEYS].map(text => `attributes LIKE '%${text}%'`).join(' OR ');
 const MEAN_DIGITS = 3;
 /** Fixed-width score keys, so a distribution keeps its ascending order (integer-like keys would sort first). */
