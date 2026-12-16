@@ -30,18 +30,13 @@ import { IDENTITY_KEY_REF_FIELD, indexSpanRecords, type AccountIndex } from './a
 import { dateScopeBounds, loadCloudSpans, queryEachAccount, type LoadedSpans } from './cloud-trace-source.js';
 import { msToNs, nsToMs } from './hrt.js';
 import { toDateOnly } from '../src/api/api-constants.js';
-import { NORMAL_COHORT, type EvalRecord } from './eval-record.js';
-import type { EvaluationPayload } from './evaluation-delivery.js';
+import { NORMAL_COHORT } from './eval-record.js';
 import { META_EVAL_ENABLED } from './judge-criteria.js';
 import { addJudgedKey, sessionTurnKey } from './judge-dedup.js';
 import { type Turn } from './judge-turns.js';
 import { TRANSCRIPT_DIRS, scanTranscriptDirs, type TranscriptInfo } from './transcript-turns.js';
 
 const META_EVAL_TARGET_PRODUCERS: ReadonlySet<string> = new Set(DASHBOARD_JUDGE_PRODUCERS);
-
-/** Where a webhook row sent before the canonical keys names the evaluation a meta-evaluation explains. */
-const WEBHOOK_METADATA_FIELD = 'metadata' satisfies keyof EvaluationPayload;
-const META_ORIGINAL_METADATA_KEY = 'metaOriginalEvaluation' satisfies keyof EvalRecord;
 
 /** Upper bound on shipped turns read per account; a week holds ~2,000. */
 const CLOUD_TURN_LIMIT = 50_000;
@@ -89,13 +84,10 @@ function evaluationEventMs(row: EvaluationResult): number {
   return typeof legacy === 'number' ? legacy : nsToMs(row.timestamp);
 }
 
-/** The evaluation an `explanation_quality` row explains: its canonical attribute, or the metadata field older webhook rows keep it in. */
+/** The evaluation an `explanation_quality` row explains. */
 function metaOriginalOf(row: EvaluationResult): string | undefined {
-  const canonical = row.attributes?.[META_EVAL_ORIGINAL_EVALUATION_ATTR];
-  if (typeof canonical === 'string') return canonical;
-  const metadata = row.attributes?.[WEBHOOK_METADATA_FIELD];
-  const nested = typeof metadata === 'object' && metadata !== null ? (metadata as Record<string, unknown>)[META_ORIGINAL_METADATA_KEY] : undefined;
-  return typeof nested === 'string' ? nested : undefined;
+  const original = row.attributes?.[META_EVAL_ORIGINAL_EVALUATION_ATTR];
+  return typeof original === 'string' ? original : undefined;
 }
 
 /**

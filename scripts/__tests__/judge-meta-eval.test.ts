@@ -214,10 +214,10 @@ describe('a meta-evaluation re-derived from stored rows', () => {
   const turns = Array.from({ length: TURNS }, (_, n) => makeTurn({ timestamp: new Date(FIRST_TURN_MS + n * TURN_SPACING_MS).toISOString() }));
   const records = turns.flatMap(turn => baseRecords(turn));
 
-  /** A record as D1 serves it back; a meta-evaluation names what it explains by its canonical attribute, or in the metadata of an older webhook row. */
-  function stored(record: EvalRecord, shape: 'canonical' | 'nested' = 'canonical'): EvaluationResult {
+  /** A record as D1 serves it back; a meta-evaluation names what it explains by its canonical attribute. */
+  function stored(record: EvalRecord): EvaluationResult {
     const original = record.metaOriginalEvaluation;
-    const attributes = original === undefined ? {} : shape === 'nested' ? { metadata: { metaOriginalEvaluation: original } } : { [META_EVAL_ORIGINAL_EVALUATION_ATTR]: original };
+    const attributes = original === undefined ? {} : { [META_EVAL_ORIGINAL_EVALUATION_ATTR]: original };
     return {
       timestamp: BigInt(Date.parse(record.timestamp)) * NS_PER_MS,
       evaluationId: recordEvaluationId(record),
@@ -259,9 +259,9 @@ describe('a meta-evaluation re-derived from stored rows', () => {
     expect(rows.map(row => row.evaluationId)).toEqual(expect.arrayContaining(backlog.map(score => score.evaluationId)));
   });
 
-  it('takes up no score whose explanation_quality is stored, in either shape, nor another model\'s, and keeps to the limit', async () => {
+  it('takes up no score whose explanation_quality is stored, nor another model\'s, and keeps to the limit', async () => {
     const meta = await metaEvaluateRecords(fakeJudge().judge, records.map(record => metaEvalOriginal(record)), turns, { judge: DEFAULT_JUDGE_SPEC });
-    const rows = [...records.map(record => stored(record)), ...meta.map((record, n) => stored(record, n % 2 === 0 ? 'canonical' : 'nested'))];
+    const rows = [...records.map(record => stored(record)), ...meta.map(record => stored(record))];
     const candidates = metaEvalCandidates(rows);
 
     expect(missingMetaEvals(candidates, judgedKeys(rows), DEFAULT_JUDGE_SPEC.model)).toEqual([]);

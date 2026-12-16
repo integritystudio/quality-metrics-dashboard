@@ -24,7 +24,6 @@ import { max } from 'd3-array';
 import { BYTES, TIME_MS } from '../../src/lib/core/units.js';
 import { CliArgError, exitOnCliArgError, parseCli } from './cli-args.js';
 import { runIfMain } from './cli-main.js';
-import type { EvalRecord } from './eval-record.js';
 
 export const SINCE_FLAG = '--since';
 export const EVALUATOR_FLAG = '--evaluator';
@@ -45,9 +44,7 @@ const EVALUATOR_PATTERN = /^[a-z][\w:-]*$/i;
 const RECEIPT_MS_SQL = "CAST(substr(r2_key, instr(r2_key, '/z') + 2, 13) AS INTEGER)";
 /** The canonical keys, top-level on a log event's row and on a webhook row alike. */
 const JUDGE_ATTR_PREFIX = JUDGE_RECORD_ATTRS.JUDGE_PROVIDER.slice(0, JUDGE_RECORD_ATTRS.JUDGE_PROVIDER.lastIndexOf('.') + 1);
-/** The same identity on a webhook row sent before the canonical keys: its `metadata` keys, quoted as the stored JSON has them. */
-const JUDGE_METADATA_KEYS = (['judgeProvider', 'judgeTier', 'judgePromptVersion', 'judgeMode'] satisfies Array<keyof EvalRecord>).map(key => `"${key}"`);
-const HAS_JUDGE_ATTRS_SQL = [JUDGE_ATTR_PREFIX, ...JUDGE_METADATA_KEYS].map(text => `attributes LIKE '%${text}%'`).join(' OR ');
+const HAS_JUDGE_ATTRS_SQL = `attributes LIKE '%${JUDGE_ATTR_PREFIX}%'`;
 const MEAN_DIGITS = 3;
 /** Fixed-width score keys, so a distribution keeps its ascending order (integer-like keys would sort first). */
 const SCORE_KEY_DIGITS = 2;
