@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, vi } from 'vitest';
+import { JUDGE_RECORD_ATTRS } from 'observability-toolkit-judge-provider/evaluation-record';
 import { CloudBackend } from '../../../../src/backends/cloud.js';
 import type { EvaluationResult } from '../../../../src/backends/index.js';
 import {
@@ -38,7 +39,7 @@ export function evaluationToWire(evaluation: EvaluationResult, id: number): Eval
   return {
     ...row,
     score_value: evaluation.scoreValue ?? null,
-    ...(evaluation.cohort !== undefined && { attributes: JSON.stringify({ cohort: evaluation.cohort }) }),
+    ...(evaluation.cohort !== undefined && { attributes: JSON.stringify({ [JUDGE_RECORD_ATTRS.COHORT]: evaluation.cohort }) }),
   };
 }
 
