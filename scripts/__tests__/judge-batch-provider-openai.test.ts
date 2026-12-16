@@ -87,11 +87,11 @@ describe('createBatchProvider for OpenAI', () => {
     const provider = await createBatchProvider({ ...BASE, vendorClient: { apiKey: 'sk-test', fetchImpl }, onUsage: (u) => usages.push(u) });
 
     const kept = provider.generate('kept');
-    const cut = provider.generate('cut');
+    const cut = provider.generate('cut').catch((error: unknown) => error);
     await provider.flush();
 
     await expect(kept).resolves.toEqual({ text: 'echo kept' });
-    await expect(cut).rejects.toThrow(/cut off/);
+    expect(await cut).toMatchObject({ message: expect.stringMatching(/cut off/) as unknown });
     const total = usages.reduce((sum, u) => ({ input: sum.input + u.inputTokens, output: sum.output + u.outputTokens }), { input: 0, output: 0 });
     expect(total).toEqual({ input: 2 * USAGE.prompt_tokens, output: 2 * USAGE.completion_tokens });
   });
@@ -101,12 +101,12 @@ describe('createBatchProvider for OpenAI', () => {
     const provider = await createBatchProvider({ ...BASE, wallClockMs: FAST_MS, cancelGraceMs: CANCEL_GRACE_MS, vendorClient: { apiKey: 'sk-test', fetchImpl } });
 
     const kept = provider.generate('kept');
-    const lost = provider.generate('lost');
+    const lost = provider.generate('lost').catch((error: unknown) => error);
     const result = await provider.flush();
 
     expect(cancelled()).toBe(true);
     await expect(kept).resolves.toEqual({ text: 'echo kept' });
-    await expect(lost).rejects.toBeInstanceOf(BatchWallClockExceededError);
+    expect(await lost).toBeInstanceOf(BatchWallClockExceededError);
     expect(result).toMatchObject({ settled: 1, abandoned: 1 });
   });
 
