@@ -4,24 +4,41 @@
  * § Judge spec and resolution, Phase 0).
  */
 
-import { normalizeModelId } from '../../src/lib/core/constants-models.js';
+import { isJudgeVendor, vendorOfModel, WORKERS_AI_MODEL_PREFIX, LOCAL_JUDGE_VENDORS, REMOTE_JUDGE_VENDORS, VENDOR_REGISTRY, type JudgeVendor, type VendorCapabilities } from 'observability-toolkit-judge-provider/vendors';
+import { localProviderOf, normalizeModelId, providerTypeOf } from '../../src/lib/core/constants-models.js';
 import { listEffectiveModels } from '../../src/lib/cost/pricing-cache.js';
 import { CliArgError } from './cli-args.js';
 import { HAIKU_MODEL } from './judge-criteria.js';
 
-/** Providers a record may name. */
-export const JUDGE_PROVIDERS = ['anthropic', 'workers-ai'] as const;
-export type JudgeProvider = typeof JUDGE_PROVIDERS[number];
+const WORKERS_AI_PROVIDER = 'workers-ai';
+
+/** Providers a record may name: every shared judge vendor, and Workers AI. */
+export const JUDGE_PROVIDERS = [
+  ...Object.values(REMOTE_JUDGE_VENDORS),
+  ...Object.values(LOCAL_JUDGE_VENDORS),
+  WORKERS_AI_PROVIDER,
+] as const;
+export type JudgeProvider = JudgeVendor | typeof WORKERS_AI_PROVIDER;
 
 /**
- * Providers this CLI has an adapter for. `workers-ai` runs only behind the judge
- * route (the parent's `services/obtool-judge`); the OpenAI-compatible adapter
- * that would run it here is Phase 1.
+ * Providers this CLI has an adapter for: Anthropic through its SDK, the other shared
+ * vendors through their wire specs (`judge-vendor-provider.ts`). `workers-ai` runs only
+ * behind the judge route (the parent's `services/obtool-judge`).
  */
-const CLI_JUDGE_PROVIDERS: readonly JudgeProvider[] = ['anthropic'];
+const CLI_JUDGE_PROVIDERS: readonly JudgeProvider[] = JUDGE_PROVIDERS.filter((provider) => provider !== WORKERS_AI_PROVIDER);
 
-/** Workers AI names every model under this prefix. */
-const WORKERS_AI_MODEL_PREFIX = '@cf/';
+/** Workers AI, which only the judge route runs: it batches there, and follows a schema only as best it can. */
+const WORKERS_AI_CAPABILITIES: VendorCapabilities = { enforcesReplySchema: false, batches: true };
+
+/** What `provider` can do: the shared vendor registry's entry (`VENDOR_REGISTRY`), or Workers AI's. */
+export function providerCapabilities(provider: JudgeProvider): VendorCapabilities {
+  return isJudgeVendor(provider) ? VENDOR_REGISTRY[provider] : WORKERS_AI_CAPABILITIES;
+}
+
+/** A provider the CLI reaches through the shared vendor specs rather than the Anthropic SDK. */
+export function isSpecJudgeProvider(provider: JudgeProvider): provider is Exclude<JudgeVendor, typeof REMOTE_JUDGE_VENDORS.ANTHROPIC> {
+  return provider !== REMOTE_JUDGE_VENDORS.ANTHROPIC && provider !== WORKERS_AI_PROVIDER;
+}
 
 /**
  * Who chose the model, not whose key pays. `hosted`: the toolkit's open-weight model on
@@ -78,7 +95,8 @@ function isCliJudgeProvider(value: string): value is JudgeProvider {
 }
 
 /**
- * Refuse a model the judge could not run or price exactly: one with no pricing row
+ * Refuse a model the judge could not run or price exactly (a local runtime's model is free, and
+ * needs only its runtime's prefix): one with no pricing row
  * of its own (the family-prefix fallback would price a typo at its family's rate),
  * or one whose row names another provider, which that provider's API would refuse
  * on every call. A dated snapshot counts as its row's own id: the model catalog folded
@@ -87,11 +105,18 @@ function isCliJudgeProvider(value: string): value is JudgeProvider {
  * a `[…]` tag, and an id carrying either is sent to the API as given, which refuses it.
  */
 function assertPricedForProvider(model: string, provider: JudgeProvider): void {
+  // A local runtime's model is free by rule (the catalog's `local` type), so it needs only its runtime's prefix.
+  const local = localProviderOf(model);
+  if (local) {
+    if (local !== provider) throw new CliArgError(`judge model "${model}" is not a ${provider} model (expected "${provider}/…")`);
+    return;
+  }
+  const catalogProvider = isJudgeVendor(provider) ? VENDOR_REGISTRY[provider].catalogProvider : provider;
   const normalized = normalizeModelId(model);
   const ownRowId = model === normalized || model.startsWith(`${normalized}-`) ? normalized : model;
   const row = listEffectiveModels().find(entry => entry.model === model || entry.model === ownRowId);
   if (!row) throw new CliArgError(`judge model "${model}" has no pricing row of its own`);
-  if (row.provider !== provider) {
+  if (row.provider !== catalogProvider) {
     throw new CliArgError(`judge model "${model}" is priced for ${row.provider}, not ${provider}`);
   }
 }
@@ -113,6 +138,9 @@ export function resolveJudgeSpec({ cli, env = process.env, batch }: JudgeSpecInp
   if (!isCliJudgeProvider(provider)) {
     throw new CliArgError(`judge provider "${provider}" is not supported (supported: ${CLI_JUDGE_PROVIDERS.join(', ')})`);
   }
+  if (batch && !providerCapabilities(provider).batches) {
+    throw new CliArgError(`judge provider "${provider}" has no batch API here; drop --batch`);
+  }
   const model = cli.model ?? envValue(env, JUDGE_MODEL_ENV) ?? DEFAULT_JUDGE_SPEC.model;
   assertPricedForProvider(model, provider);
   return { ...DEFAULT_JUDGE_SPEC, provider, model, mode: batch ? 'batch' : 'sync' };
@@ -120,16 +148,17 @@ export function resolveJudgeSpec({ cli, env = process.env, batch }: JudgeSpecInp
 
 /**
  * The judge a batch through the judge route is: the hosted open-weight model on
- * Workers AI, or the org's named Claude model on the key the route holds for it.
- * A model without an exact pricing row for its provider is refused, as in
+ * Workers AI, or the org's named Claude or OpenAI model on the key the route holds
+ * for it. A model without an exact pricing row for its provider is refused, as in
  * `resolveJudgeSpec`.
  */
 export function routedJudgeSpec(model: string): JudgeSpec {
   const hosted = model.startsWith(WORKERS_AI_MODEL_PREFIX);
-  const provider: JudgeProvider = hosted ? 'workers-ai' : DEFAULT_JUDGE_SPEC.provider;
+  // The shared prefix table (`vendorOfModel`); an id it does not know is taken for Claude, as before any table.
+  const provider: JudgeProvider = hosted ? WORKERS_AI_PROVIDER : vendorOfModel(model) ?? DEFAULT_JUDGE_SPEC.provider;
   assertPricedForProvider(model, provider);
   return {
-    tier: hosted ? 'hosted' : DEFAULT_JUDGE_SPEC.tier,
+    tier: providerTypeOf(model) === 'host' ? 'hosted' : DEFAULT_JUDGE_SPEC.tier,
     provider,
     model,
     promptVersion: JUDGE_PROMPT_VERSION,

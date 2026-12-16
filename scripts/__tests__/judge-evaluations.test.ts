@@ -53,9 +53,13 @@ import {
   createUsageTotals,
   estimateJudgeRun,
   EST_OUTPUT_TOKENS_PER_EVAL,
-  BATCH_PRICE_RATIO,
+  judgePricing,
+  runPriceMultiplier,
   type JudgeTokenUsage,
 } from '../judge-usage.js';
+
+/** Haiku's catalog batch multiplier, the default judge's. */
+const BATCH_PRICE_RATIO = runPriceMultiplier(judgePricing(), true);
 import type { LLMProvider } from '../../../src/lib/judge/llm-as-judge.js';
 import type { BatchLLMProvider } from '../judge-batch-provider.js';
 import { MAX_TEXT_LENGTH } from '../../../src/lib/judge/llm-judge-constants.js';

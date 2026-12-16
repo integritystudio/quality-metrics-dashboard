@@ -9,7 +9,9 @@ import {
   CONSOLIDATED_MAX_TOKENS,
 } from '../judge-consolidated.js';
 import { createLLMJudge } from '../judge-evaluations.js';
-import { estimateJudgeRun, BATCH_PRICE_RATIO } from '../judge-usage.js';
+import { estimateJudgeRun, judgePricing, runPriceMultiplier } from '../judge-usage.js';
+
+const BATCH_PRICE_RATIO = runPriceMultiplier(judgePricing(), true);
 import { resetFailureTracking } from '../judge-failures.js';
 import { judgedByKey, TIMESTAMP_TURN_KEY_LEN } from '../judge-dedup.js';
 import { HAIKU_MODEL, JUDGE_EFFORT } from '../judge-criteria.js';

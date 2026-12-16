@@ -1,8 +1,10 @@
 /**
- * Message Batches provider for the scheduled judge (`--batch`).
+ * Batch provider for the judge's `--batch` runs: Anthropic's Message Batches, or another vendor's batch API through
+ * its adapter in the shared registry (`VENDOR_REGISTRY[vendor].batchAdapter`: OpenAI's or xAI's), whichever vendor the run's
+ * judge is.
  *
  * The scheduled run has nobody waiting on it, so its calls go through the
- * Message Batches API at half price. `generate()` queues a request and returns
+ * vendor's batch API, at its catalog batch price. `generate()` queues a request and returns
  * a promise; `flush()` ships the queue, polls the batch to `ended`, and settles
  * every promise by `custom_id`, since the results file is not in request order.
  *
@@ -24,7 +26,12 @@ import type {
   BatchLLMProvider as SharedBatchLLMProvider,
   GenerateOptions,
   GenerateResult,
+  JudgeUsage,
 } from 'observability-toolkit-judge-provider';
+import {
+  createVendorSpecs, REMOTE_JUDGE_VENDORS, VENDOR_REGISTRY,
+  type VendorBatchAdapter, type VendorBatchClient,
+} from 'observability-toolkit-judge-provider/vendors';
 import { toJudgeTokenUsage, type JudgeTokenUsage } from './judge-usage.js';
 import { TIME_MS, DURATION_MS } from '../../src/lib/core/units.js';
 import { createJudgeAnthropicClient, judgeRequestSettings, responseText } from './judge-anthropic-client.js';
@@ -55,8 +62,8 @@ export const BATCH_WALL_CLOCK_MS = DURATION_MS.THREE_HOURS;
  * the batch's results go unread and every open request is abandoned.
  */
 export const BATCH_CANCEL_GRACE_MS = DURATION_MS.TEN_MINUTES;
-/** Requests per Message Batch the API accepts. */
-const MAX_REQUESTS_PER_BATCH = 100_000;
+/** Requests per batch each API accepts: Message Batches 100,000; OpenAI's 50,000; xAI throttles a batch past 100,000. */
+const MAX_REQUESTS_PER_BATCH = { anthropic: 100_000, openai: 50_000, x_ai: 100_000 } as const;
 const CUSTOM_ID_PREFIX = 'judge';
 const LOG_PREFIX = '[judge-batch]';
 
@@ -114,11 +121,27 @@ export type BatchClient = {
   cancel: (batchId: string) => Promise<MessageBatch>;
 }
 
+/** The vendors whose batches this provider runs (`VENDOR_REGISTRY` `batches`). */
+export type BatchVendor = keyof typeof MAX_REQUESTS_PER_BATCH;
+
+function isBatchVendor(vendor: string): vendor is BatchVendor {
+  return Object.hasOwn(MAX_REQUESTS_PER_BATCH, vendor);
+}
+
+/** A run's vendor and client options for `provider`'s judge: none for Anthropic, which batches through its SDK. */
+export function batchVendorOptions(provider: string, apiKey: string): Pick<BatchProviderOptions, 'vendor' | 'vendorClient'> {
+  return isBatchVendor(provider) && provider !== REMOTE_JUDGE_VENDORS.ANTHROPIC ? { vendor: provider, vendorClient: { apiKey } } : {};
+}
+
 export type BatchProviderOptions = {
   model: string;
   maxTokens: number;
-  /** Defaults to a real client built from the judge's API key. */
+  /** Anthropic when absent. */
+  vendor?: BatchVendor;
+  /** Anthropic's batch client; defaults to a real one built from the judge's API key. */
   client?: BatchClient;
+  /** Any other vendor's: its key, and a fetch to send with. Required for a run on a vendor other than Anthropic. */
+  vendorClient?: VendorBatchClient;
   pollIntervalMs?: number;
   idleFlushMs?: number;
   wallClockMs?: number;
@@ -171,12 +194,139 @@ type Pending = {
   reject: (error: Error) => void;
 }
 
-class MessageBatchProvider implements BatchLLMProvider {
+/** One `generate()` waiting for its batch. */
+type QueuedCall = { customId: string; prompt: string; options?: BatchGenerateOptions | undefined };
+
+/** A batch as the provider follows it: ended once its results can be read. */
+type BatchStatus = { id: string; ended: boolean };
+
+/** One request's outcome in an ended batch. */
+type BatchOutcome = { customId: string } & (
+  | { text: string; usage?: JudgeTokenUsage }
+  | { failure: Exclude<BatchFailureKind, 'missing'>; detail?: string }
+);
+
+/**
+ * One vendor's batch API, as the provider drives it. `create`, `retrieve` and `cancel` return the API's own batch,
+ * read by `statusOf` outside the call's guard, so a reply the provider cannot read fails the run rather than one batch.
+ */
+type BatchBackend<TBatch> = {
+  maxRequests: number;
+  create: (calls: readonly QueuedCall[]) => Promise<TBatch>;
+  statusOf: (batch: TBatch) => BatchStatus;
+  retrieve: (batchId: string) => Promise<TBatch>;
+  /** Read once the batch has ended; may throw while it is iterated. */
+  results: (batchId: string) => Iterable<BatchOutcome> | AsyncIterable<BatchOutcome>;
+  /**
+   * What the ended batch billed beyond its outcomes' own usage (cut-off, empty or failed replies), for the run's
+   * totals; absent where every billed request reports its own (Anthropic's).
+   */
+  unattributedUsage?: (batchId: string) => JudgeTokenUsage | undefined;
+  cancel: (batchId: string) => Promise<TBatch>;
+};
+
+function anthropicBackend(client: BatchClient, options: BatchProviderOptions): BatchBackend<MessageBatch> {
+  const toParams = ({ prompt, options: call }: QueuedCall): MessageParams => ({
+    model: options.model,
+    max_tokens: call?.maxTokens ?? options.maxTokens,
+    messages: [{ role: 'user', content: prompt }],
+    ...toRequestSettings(call),
+  });
+  async function* outcomes(batchId: string): AsyncIterable<BatchOutcome> {
+    for await (const { custom_id: customId, result } of await client.results(batchId)) {
+      if (result.type === 'succeeded') {
+        // Read only where present, as a fake's message may carry none.
+        const { usage } = result.message as { usage?: Anthropic.Messages.Usage };
+        yield { customId, text: responseText(result.message.content), ...(usage && { usage: toJudgeTokenUsage(usage) }) };
+      } else {
+        const detail = result.type === 'errored' ? `${result.error.error.type}: ${result.error.error.message}` : undefined;
+        yield { customId, failure: result.type, ...(detail !== undefined && { detail }) };
+      }
+    }
+  }
+  return {
+    maxRequests: MAX_REQUESTS_PER_BATCH.anthropic,
+    create: async (calls) => client.create({ requests: calls.map((call) => ({ custom_id: call.customId, params: toParams(call) })) }),
+    statusOf: (batch) => ({ id: batch.id, ended: batch.processing_status === 'ended' }),
+    retrieve: async (batchId) => client.retrieve(batchId),
+    results: outcomes,
+    cancel: async (batchId) => client.cancel(batchId),
+  };
+}
+
+const NO_CACHE_USAGE = { cacheCreationInputTokens: 0, cacheReadInputTokens: 0 } as const;
+
+function withoutCache(usage: JudgeUsage): JudgeTokenUsage {
+  return { ...usage, ...NO_CACHE_USAGE };
+}
+
+/**
+ * A vendor's batch API through its registry adapter. Its results come back with the poll that sees the batch end, so
+ * `retrieve` keeps them for `results`; each batch's custom ids are kept to map the adapter's indexes back. A reply's
+ * schema is asked for in the prompt only (`enforcesReplySchema` false), and its cap is the call's `maxTokens`.
+ */
+function adapterBackend(
+  vendor: Exclude<BatchVendor, typeof REMOTE_JUDGE_VENDORS.ANTHROPIC>,
+  adapter: VendorBatchAdapter,
+  client: VendorBatchClient,
+  options: BatchProviderOptions,
+): BatchBackend<BatchStatus> {
+  const spec = createVendorSpecs({ maxTokens: options.maxTokens, anthropicThinking: 'disabled' })[vendor];
+  const customIds = new Map<string, readonly string[]>();
+  const ended = new Map<string, BatchOutcome[]>();
+  const unattributed = new Map<string, JudgeTokenUsage>();
+  /** Batches this provider cancelled: a request one never answered was not run, as Anthropic's `canceled` line says. */
+  const cancelledByUs = new Set<string>();
+  const retrieve = async (batchId: string): Promise<BatchStatus> => {
+    const ids = customIds.get(batchId) ?? [];
+    const state = await adapter.poll(client, batchId, ids.length, spec.parse);
+    if (state.status === 'failed') {
+      ended.set(batchId, ids.map((customId): BatchOutcome => ({ customId, failure: 'errored', detail: state.error })));
+      return { id: batchId, ended: true };
+    }
+    if (state.status !== 'complete') return { id: batchId, ended: false };
+    ended.set(batchId, state.results.map((result): BatchOutcome => {
+      const customId = ids[result.index] ?? '';
+      if ('error' in result) return { customId, failure: cancelledByUs.has(batchId) ? 'canceled' : 'errored', detail: result.error };
+      return { customId, text: result.text, ...(result.usage && { usage: withoutCache(result.usage) }) };
+    }));
+    const attributed = state.results.reduce((total, result) => ({
+      inputTokens: total.inputTokens + ('text' in result ? result.usage?.inputTokens ?? 0 : 0),
+      outputTokens: total.outputTokens + ('text' in result ? result.usage?.outputTokens ?? 0 : 0),
+    }), { inputTokens: 0, outputTokens: 0 });
+    const rest = {
+      inputTokens: Math.max(0, state.usage.inputTokens - attributed.inputTokens),
+      outputTokens: Math.max(0, state.usage.outputTokens - attributed.outputTokens),
+    };
+    if (rest.inputTokens + rest.outputTokens > 0) unattributed.set(batchId, withoutCache(rest));
+    return { id: batchId, ended: true };
+  };
+  return {
+    maxRequests: MAX_REQUESTS_PER_BATCH[vendor],
+    create: async (calls): Promise<BatchStatus> => {
+      const bodies = calls.map(({ prompt, options: call }) => spec.body(spec.wireModel(options.model), prompt, { maxTokens: call?.maxTokens }));
+      const batchId = await adapter.queue(client, bodies);
+      customIds.set(batchId, calls.map((call) => call.customId));
+      return { id: batchId, ended: false };
+    },
+    statusOf: (batch) => batch,
+    retrieve,
+    results: (batchId) => ended.get(batchId) ?? [],
+    unattributedUsage: (batchId) => unattributed.get(batchId),
+    cancel: async (batchId): Promise<BatchStatus> => {
+      await adapter.cancel(client, batchId);
+      cancelledByUs.add(batchId);
+      return retrieve(batchId);
+    },
+  };
+}
+
+class VendorBatchProvider<TBatch> implements BatchLLMProvider {
   failure: Error | undefined;
   /** Set when the wall clock runs out; from then on the run takes no new requests. */
   private overrun: BatchWallClockExceededError | undefined;
   private readonly pending = new Map<string, Pending>();
-  private queued: BatchRequest[] = [];
+  private queued: QueuedCall[] = [];
   private sequence = 0;
   private draining: Promise<FlushResult> | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -186,7 +336,7 @@ class MessageBatchProvider implements BatchLLMProvider {
   private readonly wallClockMs: number;
   private readonly cancelGraceMs: number;
 
-  constructor(private readonly client: BatchClient, private readonly options: BatchProviderOptions) {
+  constructor(private readonly backend: BatchBackend<TBatch>, private readonly options: BatchProviderOptions) {
     this.pollIntervalMs = options.pollIntervalMs ?? BATCH_POLL_INTERVAL_MS;
     this.idleFlushMs = options.idleFlushMs ?? BATCH_IDLE_FLUSH_MS;
     this.wallClockMs = options.wallClockMs ?? BATCH_WALL_CLOCK_MS;
@@ -200,7 +350,7 @@ class MessageBatchProvider implements BatchLLMProvider {
     const promise = new Promise<GenerateResult>((resolve, reject) => {
       this.pending.set(customId, { resolve, reject });
     });
-    this.queued.push({ custom_id: customId, params: this.toParams(prompt, options) });
+    this.queued.push({ customId, prompt, options });
     this.armIdleFlush();
     return promise;
   }
@@ -212,15 +362,6 @@ class MessageBatchProvider implements BatchLLMProvider {
       this.draining = undefined;
     });
     return this.draining;
-  }
-
-  private toParams(prompt: string, options?: BatchGenerateOptions): MessageParams {
-    return {
-      model: this.options.model,
-      max_tokens: options?.maxTokens ?? this.options.maxTokens,
-      messages: [{ role: 'user', content: prompt }],
-      ...toRequestSettings(options),
-    };
   }
 
   private async drain(): Promise<FlushResult> {
@@ -250,16 +391,16 @@ class MessageBatchProvider implements BatchLLMProvider {
    * land in this window — the first phase of every criterion at the start, the
    * next phase's calls after a batch settles.
    */
-  private async awaitQueued(): Promise<BatchRequest[]> {
+  private async awaitQueued(): Promise<QueuedCall[]> {
     await sleep(this.idleFlushMs);
-    return this.queued.splice(0, MAX_REQUESTS_PER_BATCH);
+    return this.queued.splice(0, this.backend.maxRequests);
   }
 
-  private async runBatch(requests: BatchRequest[]): Promise<FlushResult | undefined> {
+  private async runBatch(requests: QueuedCall[]): Promise<FlushResult | undefined> {
     this.startedAt ??= Date.now();
-    let batch: MessageBatch;
+    let created: TBatch;
     try {
-      batch = await this.client.create({ requests });
+      created = await this.backend.create(requests);
     } catch (error) {
       // The API refused the whole batch (auth, billing, a bad request): its
       // items fail with the API's own message so the judge's failure classes
@@ -267,7 +408,8 @@ class MessageBatchProvider implements BatchLLMProvider {
       this.rejectAll(requests, toError(error));
       return undefined;
     }
-    while (batch.processing_status !== 'ended') {
+    let batch = this.backend.statusOf(created);
+    while (!batch.ended) {
       if (Date.now() - this.startedAt >= this.wallClockMs) {
         return this.closeAtWallClock(batch.id);
       }
@@ -275,55 +417,62 @@ class MessageBatchProvider implements BatchLLMProvider {
       batch = await this.pollAfterInterval(batch);
     }
     try {
-      for await (const line of await this.client.results(batch.id)) {
-        this.settleOne(line);
+      for await (const outcome of this.backend.results(batch.id)) {
+        this.settleOne(outcome);
       }
+      this.reportUnattributed(batch.id);
     } catch (error) {
       this.rejectAll(requests, toError(error));
       return undefined;
     }
     // The API writes one line per request; a request without one must not wait forever.
-    for (const { custom_id } of requests) {
-      this.takePending(custom_id)?.reject(new BatchRequestFailedError(custom_id, 'missing'));
+    for (const { customId } of requests) {
+      this.takePending(customId)?.reject(new BatchRequestFailedError(customId, 'missing'));
     }
     return undefined;
   }
 
-  private settleOne({ custom_id, result }: BatchResultLine): void {
-    const pending = this.takePending(custom_id);
+  private settleOne(outcome: BatchOutcome): void {
+    const pending = this.takePending(outcome.customId);
     if (!pending) return;
-    // Guard: if onUsage or textOf throws, the entry is already removed from
+    // Guard: if onUsage throws, the entry is already removed from
     // pending. Without this catch the promise would never settle.
     try {
-      if (result.type === 'succeeded') {
-        // `usage` is required on a succeeded message; only the callback is optional.
-        this.options.onUsage?.(toJudgeTokenUsage(result.message.usage));
-        pending.resolve({ text: responseText(result.message.content) });
+      if ('text' in outcome) {
+        if (outcome.usage) this.options.onUsage?.(outcome.usage);
+        pending.resolve({ text: outcome.text });
         return;
       }
-      const detail = result.type === 'errored' ? `${result.error.error.type}: ${result.error.error.message}` : undefined;
-      pending.reject(new BatchRequestFailedError(custom_id, result.type, detail));
+      pending.reject(new BatchRequestFailedError(outcome.customId, outcome.failure, outcome.detail));
     } catch (err) {
       pending.reject(err instanceof Error ? err : new Error(String(err)));
     }
   }
 
+  /** Adds what the batch billed beyond its settled replies to the run's totals. */
+  private reportUnattributed(batchId: string): void {
+    const usage = this.backend.unattributedUsage?.(batchId);
+    if (usage) this.options.onUsage?.(usage);
+  }
+
   /** One polling interval, then the batch as the API now reports it. */
-  private async pollAfterInterval(batch: MessageBatch): Promise<MessageBatch> {
+  private async pollAfterInterval(batch: BatchStatus): Promise<BatchStatus> {
     await sleep(this.pollIntervalMs);
     return this.poll(batch);
   }
 
   /** The batch as the API now reports it. A poll lost to the network returns the last state seen. */
-  private async poll(batch: MessageBatch): Promise<MessageBatch> {
+  private async poll(batch: BatchStatus): Promise<BatchStatus> {
+    let polled: TBatch;
     try {
-      return await this.client.retrieve(batch.id);
+      polled = await this.backend.retrieve(batch.id);
     } catch (error) {
       // The batch is still running server-side; a poll lost to the network
       // is simply retried next tick, and the wall clock bounds how long.
       console.warn(`${LOG_PREFIX} poll of ${batch.id} failed: ${toError(error).message}`);
       return batch;
     }
+    return this.backend.statusOf(polled);
   }
 
   /**
@@ -350,19 +499,19 @@ class MessageBatchProvider implements BatchLLMProvider {
    * got there within the grace.
    */
   private async cancelAndAwaitEnd(batchId: string): Promise<boolean> {
-    let batch: MessageBatch;
+    let batch: BatchStatus;
     try {
-      batch = await this.client.cancel(batchId);
+      batch = this.backend.statusOf(await this.backend.cancel(batchId));
     } catch (error) {
       console.warn(`${LOG_PREFIX} cancel of ${batchId} failed: ${toError(error).message}`);
       return false;
     }
     const deadline = Date.now() + this.cancelGraceMs;
-    while (batch.processing_status !== 'ended' && Date.now() < deadline) {
+    while (!batch.ended && Date.now() < deadline) {
       // eslint-disable-next-line no-await-in-loop -- a poll reports the state the interval before it waited for
       batch = await this.pollAfterInterval(batch);
     }
-    if (batch.processing_status === 'ended') return true;
+    if (batch.ended) return true;
     console.warn(`${LOG_PREFIX} ${batchId} had not ended ${this.cancelGraceMs}ms after the cancel; its results go unread`);
     return false;
   }
@@ -374,9 +523,10 @@ class MessageBatchProvider implements BatchLLMProvider {
    */
   private async settleAnswered(batchId: string): Promise<void> {
     try {
-      for await (const line of await this.client.results(batchId)) {
-        if (line.result.type === 'succeeded' || line.result.type === 'errored') this.settleOne(line);
+      for await (const outcome of this.backend.results(batchId)) {
+        if (!('failure' in outcome) || outcome.failure === 'errored') this.settleOne(outcome);
       }
+      this.reportUnattributed(batchId);
     } catch (error) {
       console.warn(`${LOG_PREFIX} results of ${batchId} could not be read: ${toError(error).message}`);
     }
@@ -398,8 +548,8 @@ class MessageBatchProvider implements BatchLLMProvider {
     return open;
   }
 
-  private rejectAll(requests: BatchRequest[], error: Error): void {
-    for (const { custom_id } of requests) this.takePending(custom_id)?.reject(error);
+  private rejectAll(requests: readonly QueuedCall[], error: Error): void {
+    for (const { customId } of requests) this.takePending(customId)?.reject(error);
   }
 
   private takePending(customId: string): Pending | undefined {
@@ -430,6 +580,12 @@ async function createBatchClient(): Promise<BatchClient> {
 }
 
 export async function createBatchProvider(options: BatchProviderOptions): Promise<BatchLLMProvider> {
-  const client = options.client ?? await createBatchClient();
-  return new MessageBatchProvider(client, options);
+  const { vendor } = options;
+  if (vendor && vendor !== REMOTE_JUDGE_VENDORS.ANTHROPIC) {
+    const adapter = VENDOR_REGISTRY[vendor].batchAdapter;
+    if (!adapter) throw new Error(`${vendor} has no batch adapter`);
+    if (!options.vendorClient) throw new Error(`a ${vendor} batch run needs its client (key and fetch)`);
+    return new VendorBatchProvider(adapterBackend(vendor, adapter, options.vendorClient, options), options);
+  }
+  return new VendorBatchProvider(anthropicBackend(options.client ?? await createBatchClient(), options), options);
 }
