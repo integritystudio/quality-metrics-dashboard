@@ -4,7 +4,7 @@
  * it is sent once in the save request, cleared from state as soon as it is submitted, and never
  * shown again; the page displays only the masked preview AI Gateway returns.
  */
-import { useId, useState, type SyntheticEvent } from 'react';
+import { useId, useMemo, useState, type SyntheticEvent } from 'react';
 import { format } from 'date-fns';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useApiQuery } from '../hooks/useApiQuery.js';
@@ -14,6 +14,7 @@ import { apiFetch } from '../lib/api-client.js';
 import { DetailPageHeader } from '../components/DetailPageHeader.js';
 import { PageShell } from '../components/PageShell.js';
 import { SKELETON_HEIGHT_MD } from '../lib/constants.js';
+import { formatJudgeModelPrice, listJudgeModelGroups } from '../lib/judge-model-options.js';
 import { CONTENT_TYPE_HEADER, ContentType } from '../lib/http-constants.js';
 import {
   JUDGE_CONFIG_API_PATH,
@@ -33,7 +34,10 @@ const MODEL_PLACEHOLDERS: Record<JudgeProvider, string> = { anthropic: 'claude-h
 const ERR_NETWORK = 'Network error';
 const ERR_SAVE_FAILED = 'Saving the judge settings failed';
 const ERR_REMOVE_FAILED = 'Removing the judge key failed';
-const ERR_INVALID_FORM = 'Choose a provider, enter a model id (lowercase letters, digits, dots, colons, hyphens) and paste a key.';
+const ERR_INVALID_FORM = 'Choose a provider and a model (or enter a model id: lowercase letters, digits, dots, colons, hyphens) and paste a key.';
+const OTHER_MODEL = '__other__';
+const NO_MODEL = '';
+const MODEL_PRICE_NOTICE = 'Prices are USD per 1M tokens from the model catalog.';
 const CONFIRM_REMOVE = 'Remove this organization\'s judge key? Judging on it stops at once; nothing falls back to another key.';
 const KEY_NOTICE = 'The key is stored in the gateway and never shown again. Saving a new one replaces it.';
 const NO_PREVIEW = 'stored';
@@ -100,16 +104,25 @@ function CurrentJudge({ config }: { config: JudgeConfig }) {
 
 function JudgeKeyForm({ replacing }: { replacing: boolean }) {
   const save = useJudgeMutation<unknown>('PUT', ERR_SAVE_FAILED);
+  const groups = useMemo(() => listJudgeModelGroups(), []);
+  const [choice, setChoice] = useState(NO_MODEL);
   const [provider, setProvider] = useState<JudgeProvider>(JUDGE_PROVIDERS[0]);
-  const [model, setModel] = useState('');
+  const [customModel, setCustomModel] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const baseId = useId();
-  const ids = { provider: `${baseId}-provider`, model: `${baseId}-model`, key: `${baseId}-key`, keyNotice: `${baseId}-key-notice` };
+  const ids = { choice: `${baseId}-choice`, provider: `${baseId}-provider`, model: `${baseId}-model`, key: `${baseId}-key`, keyNotice: `${baseId}-key-notice`, priceNotice: `${baseId}-price-notice` };
+  const isOther = choice === OTHER_MODEL;
+  const providerOptions = groups.find((group) => group.provider === provider)?.options ?? [];
+
+  function handleProviderChange(next: JudgeProvider) {
+    setProvider(next);
+    setChoice(NO_MODEL);
+  }
 
   function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
-    const parsed = SetJudgeConfigRequestSchema.safeParse({ provider, model, apiKey });
+    const parsed = SetJudgeConfigRequestSchema.safeParse({ provider, model: isOther ? customModel : choice, apiKey });
     // The key leaves component state at once, whether or not the request is sent.
     setApiKey('');
     if (!parsed.success) {
@@ -117,7 +130,7 @@ function JudgeKeyForm({ replacing }: { replacing: boolean }) {
       return;
     }
     setFormError(null);
-    save.mutate(parsed.data, { onSuccess: () => setModel('') });
+    save.mutate(parsed.data, { onSuccess: () => { setChoice(NO_MODEL); setCustomModel(''); } });
   }
 
   const error = formError ?? save.error?.message ?? null;
@@ -127,23 +140,34 @@ function JudgeKeyForm({ replacing }: { replacing: boolean }) {
       <form className="settings-form" onSubmit={handleSubmit} aria-label="Judge settings">
         <div className="settings-form__field text-xs">
           <label htmlFor={ids.provider} className="field-label text-muted">Provider</label>
-          <select id={ids.provider} className="form-select" value={provider} onChange={(e) => setProvider(e.target.value as JudgeProvider)} disabled={save.isPending}>
+          <select id={ids.provider} className="form-select" value={provider} onChange={(e) => handleProviderChange(e.target.value as JudgeProvider)} disabled={save.isPending}>
             {JUDGE_PROVIDERS.map((p) => <option key={p} value={p}>{PROVIDER_LABELS[p]}</option>)}
           </select>
         </div>
         <div className="settings-form__field text-xs">
-          <label htmlFor={ids.model} className="field-label text-muted">Model id</label>
-          <input
-            id={ids.model}
-            className="form-input mono"
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            placeholder={MODEL_PLACEHOLDERS[provider]}
-            autoComplete="off"
-            spellCheck={false}
-            disabled={save.isPending}
-          />
+          <label htmlFor={ids.choice} className="field-label text-muted">Model</label>
+          <select id={ids.choice} className="form-select" value={choice} onChange={(e) => setChoice(e.target.value)} aria-describedby={ids.priceNotice} disabled={save.isPending}>
+            <option value={NO_MODEL}>Choose a model</option>
+            {providerOptions.map((option) => <option key={option.id} value={option.id}>{`${option.id} (${formatJudgeModelPrice(option)})`}</option>)}
+            <option value={OTHER_MODEL}>Other model id</option>
+          </select>
+          <span id={ids.priceNotice} className="text-muted">{MODEL_PRICE_NOTICE}</span>
         </div>
+        {isOther && (
+          <div className="settings-form__field text-xs">
+            <label htmlFor={ids.model} className="field-label text-muted">Model id</label>
+            <input
+              id={ids.model}
+              className="form-input mono"
+              value={customModel}
+              onChange={(e) => setCustomModel(e.target.value)}
+              placeholder={MODEL_PLACEHOLDERS[provider]}
+              autoComplete="off"
+              spellCheck={false}
+              disabled={save.isPending}
+            />
+          </div>
+        )}
         <div className="settings-form__field text-xs">
           <label htmlFor={ids.key} className="field-label text-muted">API key</label>
           <input

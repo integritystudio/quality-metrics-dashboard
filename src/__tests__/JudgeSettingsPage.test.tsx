@@ -54,12 +54,26 @@ function renderPage() {
 }
 
 const keyInput = () => screen.getByLabelText('API key');
-const modelInput = () => screen.getByLabelText('Model id');
+const providerSelect = () => screen.getByLabelText('Provider');
+const modelSelect = () => screen.getByLabelText('Model');
+const OTHER_MODEL_VALUE = '__other__';
 
-function fillAndSubmit(model: string, key: string) {
-  fireEvent.change(modelInput(), { target: { value: model } });
+function submitWithKey(key: string) {
   fireEvent.change(keyInput(), { target: { value: key } });
   fireEvent.submit(screen.getByRole('form', { name: 'Judge settings' }));
+}
+
+function chooseAndSubmit(provider: string, model: string, key: string) {
+  fireEvent.change(providerSelect(), { target: { value: provider } });
+  fireEvent.change(modelSelect(), { target: { value: model } });
+  submitWithKey(key);
+}
+
+function enterOtherAndSubmit(provider: string, model: string, key: string) {
+  fireEvent.change(providerSelect(), { target: { value: provider } });
+  fireEvent.change(modelSelect(), { target: { value: OTHER_MODEL_VALUE } });
+  fireEvent.change(screen.getByLabelText('Model id'), { target: { value: model } });
+  submitWithKey(key);
 }
 
 afterEach(() => {
@@ -74,7 +88,7 @@ describe('JudgeSettingsPage', () => {
     renderPage();
     await screen.findByText('No judge key is stored for this organization.');
 
-    fillAndSubmit(MODEL, PROVIDER_KEY);
+    chooseAndSubmit('anthropic', MODEL, PROVIDER_KEY);
 
     await screen.findByText(KEY_PREVIEW);
     expect(sent).toEqual([{ method: 'PUT', body: { provider: 'anthropic', model: MODEL, apiKey: PROVIDER_KEY } }]);
@@ -89,12 +103,55 @@ describe('JudgeSettingsPage', () => {
     renderPage();
     await screen.findByText('No judge key is stored for this organization.');
 
-    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'grok' } });
-    fillAndSubmit('grok-4.6', PROVIDER_KEY);
+    chooseAndSubmit('grok', 'grok-4.6', PROVIDER_KEY);
 
     await screen.findByText(KEY_PREVIEW);
     expect(sent).toEqual([{ method: 'PUT', body: { provider: 'grok', model: 'grok-4.6', apiKey: PROVIDER_KEY } }]);
     expect(screen.getByText('Provider', { selector: 'dt' }).nextElementSibling).toHaveTextContent('xAI');
+  });
+
+  it('fills the model list from the chosen provider only, priced, without retired models', async () => {
+    startFakeWorker();
+    renderPage();
+    await screen.findByText('No judge key is stored for this organization.');
+    const modelValues = () => Array.from(modelSelect().querySelectorAll('option'), (option) => option.value);
+
+    expect(Array.from(providerSelect().querySelectorAll('option'), (option) => option.textContent)).toEqual(['Anthropic', 'OpenAI', 'xAI']);
+    expect(modelValues()).toContain(MODEL);
+    expect(modelValues()).not.toContain('claude-3-opus');
+    expect(modelValues()).not.toContain('grok-4.6');
+    expect(screen.getByRole('option', { name: /^claude-haiku-5-5 \(\$\d/ })).toBeInTheDocument();
+
+    fireEvent.change(providerSelect(), { target: { value: 'grok' } });
+
+    expect(modelValues()).toContain('grok-4.6');
+    expect(modelValues()).not.toContain(MODEL);
+    expect(modelValues()).toContain(OTHER_MODEL_VALUE);
+    expect(screen.queryByLabelText('Model id')).toBeNull();
+  });
+
+  it('clears the chosen model when the provider changes', async () => {
+    const { sent } = startFakeWorker();
+    renderPage();
+    await screen.findByText('No judge key is stored for this organization.');
+
+    fireEvent.change(modelSelect(), { target: { value: MODEL } });
+    fireEvent.change(providerSelect(), { target: { value: 'openai' } });
+    submitWithKey(PROVIDER_KEY);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose a provider and a model');
+    expect(sent).toEqual([]);
+  });
+
+  it('sends nothing when no model is chosen', async () => {
+    const { sent } = startFakeWorker();
+    renderPage();
+    await screen.findByText('No judge key is stored for this organization.');
+
+    submitWithKey(PROVIDER_KEY);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose a provider and a model');
+    expect(sent).toEqual([]);
   });
 
   it('refuses a malformed model id without sending anything, and still clears the key', async () => {
@@ -102,9 +159,9 @@ describe('JudgeSettingsPage', () => {
     renderPage();
     await screen.findByText('No judge key is stored for this organization.');
 
-    fillAndSubmit('Claude Haiku', PROVIDER_KEY);
+    enterOtherAndSubmit('anthropic', 'Claude Haiku', PROVIDER_KEY);
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('enter a model id');
+    expect(await screen.findByRole('alert')).toHaveTextContent('model id');
     expect(sent).toEqual([]);
     expect((keyInput() as HTMLInputElement).value).toBe('');
   });
@@ -114,7 +171,7 @@ describe('JudgeSettingsPage', () => {
     renderPage();
     await screen.findByText('No judge key is stored for this organization.');
 
-    fillAndSubmit(MODEL, PROVIDER_KEY);
+    chooseAndSubmit('anthropic', MODEL, PROVIDER_KEY);
 
     expect(await screen.findByRole('alert')).toHaveTextContent(FORBIDDEN_MESSAGE);
   });
