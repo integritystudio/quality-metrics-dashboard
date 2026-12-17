@@ -27,8 +27,8 @@ import {
 
 const JUDGE_QUERY_KEY = ['admin', 'judge'] as const;
 
-const PROVIDER_LABELS: Record<JudgeProvider, string> = { anthropic: 'Anthropic', openai: 'OpenAI' };
-const MODEL_PLACEHOLDERS: Record<JudgeProvider, string> = { anthropic: 'claude-haiku-5-5', openai: 'gpt-5.1' };
+const PROVIDER_LABELS: Record<JudgeProvider, string> = { anthropic: 'Anthropic', openai: 'OpenAI', grok: 'xAI' };
+const MODEL_PLACEHOLDERS: Record<JudgeProvider, string> = { anthropic: 'claude-haiku-5-5', openai: 'gpt-5.1', grok: 'grok-4.6' };
 
 const ERR_NETWORK = 'Network error';
 const ERR_SAVE_FAILED = 'Saving the judge settings failed';

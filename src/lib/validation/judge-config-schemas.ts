@@ -14,7 +14,7 @@ import { SupabaseTimestampSchema } from './auth-schemas.js';
 /** The worker route the settings page reads and writes. */
 export const JUDGE_CONFIG_API_PATH = '/api/admin/judge';
 
-export const JUDGE_PROVIDERS = ['anthropic', 'openai'] as const;
+export const JUDGE_PROVIDERS = ['anthropic', 'openai', 'grok'] as const; // AI Gateway's slugs; `grok` is xAI
 export const JudgeProviderSchema = z.enum(JUDGE_PROVIDERS);
 export type JudgeProvider = z.infer<typeof JudgeProviderSchema>;
 

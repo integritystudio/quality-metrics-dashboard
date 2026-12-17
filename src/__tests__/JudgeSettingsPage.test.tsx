@@ -38,7 +38,7 @@ function startFakeWorker({ initial = UNCONFIGURED, refuseWith }: { initial?: Jud
     sent.push({ method, body: typeof init?.body === 'string' ? JSON.parse(init.body) as unknown : undefined });
     if (refuseWith) return Promise.resolve(json({ error: FORBIDDEN_MESSAGE }, refuseWith));
     if (method === 'PUT') {
-      const { provider, model } = sent.at(-1)?.body as { provider: 'anthropic' | 'openai'; model: string };
+      const { provider, model } = sent.at(-1)?.body as { provider: 'anthropic' | 'openai' | 'grok'; model: string };
       config = { configured: true, provider, model, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT };
       return Promise.resolve(json(config));
     }
@@ -82,6 +82,19 @@ describe('JudgeSettingsPage', () => {
     expect(keyInput()).toHaveAttribute('type', 'password');
     expect(document.body.textContent).not.toContain(PROVIDER_KEY);
     expect(screen.getByRole('button', { name: 'Replace key' })).toBeInTheDocument();
+  });
+
+  it('saves an xAI judge under the grok provider', async () => {
+    const { sent } = startFakeWorker();
+    renderPage();
+    await screen.findByText('No judge key is stored for this organization.');
+
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'grok' } });
+    fillAndSubmit('grok-4.6', PROVIDER_KEY);
+
+    await screen.findByText(KEY_PREVIEW);
+    expect(sent).toEqual([{ method: 'PUT', body: { provider: 'grok', model: 'grok-4.6', apiKey: PROVIDER_KEY } }]);
+    expect(screen.getByText('Provider', { selector: 'dt' }).nextElementSibling).toHaveTextContent('xAI');
   });
 
   it('refuses a malformed model id without sending anything, and still clears the key', async () => {

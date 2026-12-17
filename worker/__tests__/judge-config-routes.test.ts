@@ -126,6 +126,16 @@ describe(`PUT ${JUDGE_CONFIG_API_PATH}`, () => {
     expect(call?.headers.get(RECEIVER_HEADER.SIGNATURE)).toBe(await signReceiverMessage(SIGNING_SECRET, `${timestamp}.${JSON.stringify(call?.body)}`));
   });
 
+  it('forwards an xAI judge to the receiver as grok', async () => {
+    const { receiverCalls } = serve({ configRows: [{ ...STORED_ROW, provider: 'grok', model: 'grok-4.6' }] });
+
+    const res = await request('PUT', { ...SAVE, provider: 'grok', model: 'grok-4.6' });
+
+    expect(res.status).toBe(HttpStatus.Ok);
+    expect(await res.json()).toMatchObject({ configured: true, provider: 'grok', model: 'grok-4.6' });
+    expect(receiverCalls[0]?.body).toMatchObject({ action: 'set_judge_config', provider: 'grok', model: 'grok-4.6' });
+  });
+
   it('never returns the provider key', async () => {
     serve({ configRows: [STORED_ROW] });
 
