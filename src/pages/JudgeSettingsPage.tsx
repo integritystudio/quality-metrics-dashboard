@@ -37,6 +37,7 @@ const ERR_REMOVE_FAILED = 'Removing the judge key failed';
 const ERR_INVALID_FORM = 'Choose a provider and a model (or enter a model id: lowercase letters, digits, dots, colons, hyphens) and paste a key.';
 const OTHER_MODEL = '__other__';
 const NO_MODEL = '';
+const OTHER_MODEL_LABEL = 'Other model id';
 const MODEL_PRICE_NOTICE = 'Prices are USD per 1M tokens from the model catalog.';
 const CONFIRM_REMOVE = 'Remove this organization\'s judge key? Judging on it stops at once; nothing falls back to another key.';
 const KEY_NOTICE = 'The key is stored in the gateway and never shown again. Saving a new one replaces it.';
@@ -144,15 +145,23 @@ function JudgeKeyForm({ replacing }: { replacing: boolean }) {
             {JUDGE_PROVIDERS.map((p) => <option key={p} value={p}>{PROVIDER_LABELS[p]}</option>)}
           </select>
         </div>
-        <div className="settings-form__field text-xs">
-          <label htmlFor={ids.choice} className="field-label text-muted">Model</label>
-          <select id={ids.choice} className="form-select" value={choice} onChange={(e) => setChoice(e.target.value)} aria-describedby={ids.priceNotice} disabled={save.isPending}>
-            <option value={NO_MODEL}>Choose a model</option>
-            {providerOptions.map((option) => <option key={option.id} value={option.id}>{`${option.id} (${formatJudgeModelPrice(option)})`}</option>)}
-            <option value={OTHER_MODEL}>Other model id</option>
-          </select>
+        <fieldset className="settings-form__field model-list text-xs" aria-describedby={ids.priceNotice} disabled={save.isPending}>
+          <legend className="field-label text-muted">Model</legend>
+          <div className="model-list__items">
+            {providerOptions.map((option) => (
+              <label key={option.id} className="model-list__item">
+                <input type="radio" name={ids.choice} value={option.id} checked={choice === option.id} onChange={() => setChoice(option.id)} />
+                <span className="mono">{option.id}</span>{' '}
+                <span className="text-muted">{formatJudgeModelPrice(option)}</span>
+              </label>
+            ))}
+            <label className="model-list__item">
+              <input type="radio" name={ids.choice} value={OTHER_MODEL} checked={isOther} onChange={() => setChoice(OTHER_MODEL)} />
+              <span>{OTHER_MODEL_LABEL}</span>
+            </label>
+          </div>
           <span id={ids.priceNotice} className="text-muted">{MODEL_PRICE_NOTICE}</span>
-        </div>
+        </fieldset>
         {isOther && (
           <div className="settings-form__field text-xs">
             <label htmlFor={ids.model} className="field-label text-muted">Model id</label>

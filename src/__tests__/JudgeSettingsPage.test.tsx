@@ -55,8 +55,8 @@ function renderPage() {
 
 const keyInput = () => screen.getByLabelText('API key');
 const providerSelect = () => screen.getByLabelText('Provider');
-const modelSelect = () => screen.getByLabelText('Model');
-const OTHER_MODEL_VALUE = '__other__';
+const modelRadio = (model: string) => screen.getByRole('radio', { name: new RegExp(`^${model.replaceAll('.', String.raw`\.`)}( |$)`) });
+const modelValues = () => screen.getAllByRole('radio').map((radio) => (radio as HTMLInputElement).value);
 
 function submitWithKey(key: string) {
   fireEvent.change(keyInput(), { target: { value: key } });
@@ -65,13 +65,13 @@ function submitWithKey(key: string) {
 
 function chooseAndSubmit(provider: string, model: string, key: string) {
   fireEvent.change(providerSelect(), { target: { value: provider } });
-  fireEvent.change(modelSelect(), { target: { value: model } });
+  fireEvent.click(modelRadio(model));
   submitWithKey(key);
 }
 
 function enterOtherAndSubmit(provider: string, model: string, key: string) {
   fireEvent.change(providerSelect(), { target: { value: provider } });
-  fireEvent.change(modelSelect(), { target: { value: OTHER_MODEL_VALUE } });
+  fireEvent.click(screen.getByRole('radio', { name: 'Other model id' }));
   fireEvent.change(screen.getByLabelText('Model id'), { target: { value: model } });
   submitWithKey(key);
 }
@@ -114,19 +114,18 @@ describe('JudgeSettingsPage', () => {
     startFakeWorker();
     renderPage();
     await screen.findByText('No judge key is stored for this organization.');
-    const modelValues = () => Array.from(modelSelect().querySelectorAll('option'), (option) => option.value);
 
     expect(Array.from(providerSelect().querySelectorAll('option'), (option) => option.textContent)).toEqual(['Anthropic', 'OpenAI', 'xAI']);
     expect(modelValues()).toContain(MODEL);
     expect(modelValues()).not.toContain('claude-3-opus');
     expect(modelValues()).not.toContain('grok-4.6');
-    expect(screen.getByRole('option', { name: /^claude-haiku-5-5 \(\$\d/ })).toBeInTheDocument();
+    expect(modelRadio(MODEL)).toHaveAccessibleName(/^claude-haiku-5-5 \$\d/);
 
     fireEvent.change(providerSelect(), { target: { value: 'grok' } });
 
     expect(modelValues()).toContain('grok-4.6');
     expect(modelValues()).not.toContain(MODEL);
-    expect(modelValues()).toContain(OTHER_MODEL_VALUE);
+    expect(modelValues()).toContain('__other__');
     expect(screen.queryByLabelText('Model id')).toBeNull();
   });
 
@@ -135,7 +134,7 @@ describe('JudgeSettingsPage', () => {
     renderPage();
     await screen.findByText('No judge key is stored for this organization.');
 
-    fireEvent.change(modelSelect(), { target: { value: MODEL } });
+    fireEvent.click(modelRadio(MODEL));
     fireEvent.change(providerSelect(), { target: { value: 'openai' } });
     submitWithKey(PROVIDER_KEY);
 
