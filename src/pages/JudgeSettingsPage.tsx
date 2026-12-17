@@ -145,6 +145,22 @@ function JudgeKeyForm({ replacing }: { replacing: boolean }) {
             {JUDGE_PROVIDERS.map((p) => <option key={p} value={p}>{PROVIDER_LABELS[p]}</option>)}
           </select>
         </div>
+        <div className="settings-form__field text-xs">
+          <label htmlFor={ids.key} className="field-label text-muted">API key</label>
+          <input
+            id={ids.key}
+            className="form-input mono"
+            type="password"
+            value={apiKey}
+            onChange={(e) => setApiKey(e.target.value)}
+            maxLength={MAX_JUDGE_API_KEY_LENGTH}
+            autoComplete="off"
+            spellCheck={false}
+            aria-describedby={ids.keyNotice}
+            disabled={save.isPending}
+          />
+          <span id={ids.keyNotice} className="text-muted">{KEY_NOTICE}</span>
+        </div>
         <fieldset className="settings-form__field model-list text-xs" aria-describedby={ids.priceNotice} disabled={save.isPending}>
           <legend className="field-label text-muted">Model</legend>
           <div className="model-list__items">
@@ -177,22 +193,6 @@ function JudgeKeyForm({ replacing }: { replacing: boolean }) {
             />
           </div>
         )}
-        <div className="settings-form__field text-xs">
-          <label htmlFor={ids.key} className="field-label text-muted">API key</label>
-          <input
-            id={ids.key}
-            className="form-input mono"
-            type="password"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            maxLength={MAX_JUDGE_API_KEY_LENGTH}
-            autoComplete="off"
-            spellCheck={false}
-            aria-describedby={ids.keyNotice}
-            disabled={save.isPending}
-          />
-          <span id={ids.keyNotice} className="text-muted">{KEY_NOTICE}</span>
-        </div>
         <div>
           <button className="btn-sm" type="submit" disabled={save.isPending}>{replacing ? 'Replace key' : 'Save'}</button>
         </div>
