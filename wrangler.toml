@@ -117,8 +117,9 @@ not_found_handling = "single-page-application"
 # workers.dev URL never arrives (measured 2026-12-15: the dashboard got a transport failure, 502,
 # and the receiver's tail saw no request). PROVISIONING_RECEIVER_URL, PROVISIONING_SIGNING_KEY_ID
 # and PROVISIONING_SIGNING_SECRET are secrets on this Worker (Doppler `dev`; key `dashboard-dev1`
-# in the receiver's SIGNING_KEYS). The production Workers bind no receiver yet
-# (RECEIVER-JUDGE-CONFIG-UNAVAILABLE in the parent's docs/BACKLOG.md).
+# in the receiver's SIGNING_KEYS). The two production Workers carry the same three
+# secrets (key `dashboard-prd1`, set 2026-12-16, in the production receiver's SIGNING_KEYS; Doppler
+# `prd`) and reach the receiver by its workers.dev URL, with no service binding.
 [[env.dev.services]]
 binding = "PROVISIONING_RECEIVER"
 service = "api-provisioning-receiver-dev"
