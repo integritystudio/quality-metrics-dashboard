@@ -1,16 +1,12 @@
 /** Token accounting, list pricing and pre-run cost estimates for the judge. */
 
 import { sum } from 'd3-array';
-import { batchMultiplierFor, DEFAULT_CACHE_READ_MULTIPLIER, rowRequestCostUsd, TOKENS_PER_CHAR, type RequestMode } from '../../src/lib/core/constants-models.js';
+import { rowRequestCostUsd, TOKENS_PER_CHAR, type RequestMode } from '../../src/lib/core/constants-models.js';
+import { MAX_STATEMENTS } from '../../src/lib/judge/llm-judge-constants.js';
 import { getEffectivePricing, type PricingEntry } from '../../src/lib/cost/pricing-cache.js';
-import { META_EVAL_SAMPLE_RATE, turnCriteria } from 'observability-toolkit-judge-provider';
+import { JUDGE_METRIC_NAMES, META_EVAL_SAMPLE_RATE, turnCriteria } from 'observability-toolkit-judge-provider';
 import { HAIKU_MODEL, META_EVAL_ENABLED } from './judge-criteria.js';
 import { fitContextForJudge, type Turn } from './judge-turns.js';
-
-/** What `batch` multiplies a run's list price by on `pricing`: the catalog's batch multiplier, or 1 for synchronous calls. */
-export function runPriceMultiplier(pricing: PricingEntry, batch: boolean): number {
-  return batchMultiplierFor(pricing, batch ? 'batch' : 'call');
-}
 
 /** The `usage` of one Messages API response; cache counts are null on models without caching. */
 export type ProviderUsage = {
@@ -76,32 +72,14 @@ export function judgePricing(model: string = HAIKU_MODEL): PricingEntry {
   return pricing;
 }
 
-/** Price rows (provider, input and output rates) already reported as having no cache-read price: each once per process. */
-const rowsWithoutCacheReadPrice = new Set<string>();
-
-/**
- * A row with no cache-read price is an error in the catalog, which prices its reads at the catalog default so
- * the run's spend is still counted: say so once per row. A free row (a local runtime) costs nothing to read from
- * cache, whatever the multiple, so it is not reported.
- */
-function reportMissingCacheReadPrice(pricing: PricingEntry): void {
-  if (pricing.cacheReadMultiplier !== undefined || pricing.input === 0) return;
-  // Keyed by what the row says, not its identity: the catalog builds a fresh row on some lookups.
-  const row = `${pricing.provider}:${pricing.input}:${pricing.output}`;
-  if (rowsWithoutCacheReadPrice.has(row)) return;
-  rowsWithoutCacheReadPrice.add(row);
-  console.error(`[judge-usage] the ${pricing.provider ? `${pricing.provider} ` : ''}price row (input ${pricing.input} USD/M) has no cache-read price; cache reads are priced at the default ${DEFAULT_CACHE_READ_MULTIPLIER} of input`);
-}
-
 /**
  * USD a usage implies at list rates, priced by the catalog (`rowRequestCostUsd`): cache reads at the row's
- * cache-read price, writes at its provider's 5-minute write premium (the judge sets no cache lifetime, so every
+ * cache-read price (the catalog's default where the row sets none), writes at its provider's 5-minute write premium (the judge sets no cache lifetime, so every
  * write is the API's 5-minute default), and the batch rate when `mode` is `'batch'`. Always at the base rate
  * tier: a usage here is usually a sum over many calls, whose total would cross a long-context threshold no
  * single judge prompt does. The one place judge spend is priced.
  */
 export function tokenUsageCostUsd(usage: JudgeTokenUsage, pricing: PricingEntry, mode: RequestMode = 'call'): number {
-  if (usage.cacheReadInputTokens > 0) reportMissingCacheReadPrice(pricing);
   const { longContext: _summedUsageHasNoTier, ...baseTier } = pricing;
   return rowRequestCostUsd(baseTier, {
     input: usage.inputTokens,
@@ -150,13 +128,32 @@ function criteriaPerTurn(turn: Turn): number {
   return turnCriteria(turn.toolResults.length > 0).length;
 }
 
-/** Per-criterion calls every turn costs: relevance and coherence. */
-const PER_CRITERION_BASE_CALLS = 2;
+/** A G-Eval criterion's calls: its evaluation-steps prompt, then its verdict. */
+const GEVAL_CALLS_PER_CRITERION = 2;
+/** Estimate only: statements a QAG sweep extracts from a reply, half its cap. */
+const QAG_STATEMENTS_ESTIMATE = MAX_STATEMENTS / 2;
+/** Scored by one QAG sweep on the per-criterion path, not by G-Eval. */
+const QAG_SWEEP_METRICS: ReadonlySet<string> = new Set([JUDGE_METRIC_NAMES.FAITHFULNESS, JUDGE_METRIC_NAMES.HALLUCINATION]);
+
+/** The per-criterion path's calls and input tokens for one turn. */
+export type PerCriterionTurnEstimate = { calls: number; inputTokens: number };
+
 /**
- * Added with tool results: tool_correctness, and one QAG sweep that scores
- * faithfulness and hallucination together.
+ * What the per-criterion path (`evaluateTurn`) sends for one turn. Each G-Eval criterion (relevance and coherence,
+ * plus tool_correctness and its three sub-criteria with tool results) is two calls, and only its verdict carries
+ * the turn's content. With tool results, one QAG sweep scores faithfulness and hallucination together: an
+ * extraction call that sends the reply, then a question and an answer per statement, each answer with the context.
  */
-const PER_CRITERION_TOOL_CALLS = 2;
+export function estimatePerCriterionTurn(turn: Turn): PerCriterionTurnEstimate {
+  const contentTokens = estimateTurnTokens(turn);
+  const criteria = turnCriteria(turn.toolResults.length > 0);
+  const gevalCriteria = criteria.filter(c => !QAG_SWEEP_METRICS.has(c.name)).length;
+  const qag = criteria.length > gevalCriteria;
+  return {
+    calls: gevalCriteria * GEVAL_CALLS_PER_CRITERION + (qag ? 1 + QAG_STATEMENTS_ESTIMATE * GEVAL_CALLS_PER_CRITERION : 0),
+    inputTokens: (gevalCriteria + (qag ? 1 + QAG_STATEMENTS_ESTIMATE : 0)) * contentTokens,
+  };
+}
 
 export type JudgeRunEstimate = {
   evals: number;
@@ -170,7 +167,7 @@ export type JudgeRunEstimate = {
  * content length (TOKENS_PER_CHAR). The dry-run prints it; a real run prints it
  * beside the usage the API reported, which can run well above it. Pass
  * `batch: true` when `--batch` is set — a batch bills at the model's
- * catalog batch multiplier (`runPriceMultiplier`). Pass `consolidated: true` for the
+ * catalog batch multiplier. Pass `consolidated: true` for the
  * default mode, which sends each turn's content once and answers every
  * criterion in that one call. {@link estimateJudgeRunWithMetaEval} adds the
  * meta-evaluation round.
@@ -185,11 +182,9 @@ export function estimateJudgeRun(
   let evals = 0;
   let inputTokens = 0;
   for (const t of turns) {
-    const turnEvals = PER_CRITERION_BASE_CALLS + (t.toolResults.length > 0 ? PER_CRITERION_TOOL_CALLS : 0);
-    const contentChars = t.userText.length + t.assistantText.length + totalChars(t.toolResults);
-    evals += turnEvals;
-    // Every per-criterion call resends the turn's content.
-    inputTokens += charsToTokens(contentChars) * turnEvals;
+    const turnEstimate = estimatePerCriterionTurn(t);
+    evals += turnEstimate.calls;
+    inputTokens += turnEstimate.inputTokens;
   }
   const outputTokens = evals * EST_OUTPUT_TOKENS_PER_EVAL;
   const costUsd = estimateCostUsd(inputTokens, outputTokens, batch, model);

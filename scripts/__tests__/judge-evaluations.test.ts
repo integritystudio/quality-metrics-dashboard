@@ -53,14 +53,16 @@ import {
   addUsage,
   createUsageTotals,
   estimateJudgeRun,
+  estimateTurnTokens,
   EST_OUTPUT_TOKENS_PER_EVAL,
   judgePricing,
-  runPriceMultiplier,
+  listCostUsd,
   type JudgeTokenUsage,
 } from '../judge-usage.js';
+import { batchMultiplierFor } from '../../../src/lib/core/constants-models.js';
 
 /** Haiku's catalog batch multiplier, the default judge's. */
-const BATCH_PRICE_RATIO = runPriceMultiplier(judgePricing(), true);
+const BATCH_PRICE_RATIO = batchMultiplierFor(judgePricing(), 'batch');
 import type { LLMProvider } from '../../../src/lib/judge/llm-as-judge.js';
 import type { BatchLLMProvider } from '../judge-batch-provider.js';
 import { MAX_TEXT_LENGTH } from '../../../src/lib/judge/llm-judge-constants.js';
@@ -70,7 +72,7 @@ import { TIME_MS } from '../../../src/lib/core/units.js';
 import { GENAI_EVALUATION_ATTRIBUTES } from '../../../src/lib/otel/genai-attributes.js';
 import { SESSION_ATTRIBUTES } from '../../../src/lib/otel/constants-otel.js';
 import { defined } from '../../src/__tests__/support/defined.js';
-import { COST_CLOSE_TO_DIGITS, judgedKeys, makeSizedTurn, makeToolTurn, makeTurn, PER_CRITERION_TOOL_TURN_RECORDS } from './support/fixtures.js';
+import { judgedKeys, makeSizedTurn, makeToolTurn, makeTurn, PER_CRITERION_TOOL_TURN_RECORDS } from './support/fixtures.js';
 import { createMockLLM, judgeOver, mockResponse } from './support/mock-judge.js';
 import { useTempDir } from './support/temp-dir.js';
 import { transcriptMessage, writeJsonl } from './support/transcripts.js';
@@ -780,34 +782,41 @@ describe('readRunState / writeRunState', () => {
 describe('estimateJudgeRun', () => {
   // SIZED_TURN_CHARS: 1200 chars of text at 4 chars per token.
   const SIZED_TURN_TOKENS = 300;
-  // A 400-char tool result adds 100 tokens to the same turn.
+  // A 400-char tool result adds to the same turn what the judge is sent of it.
   const SIZED_TOOL_RESULT_CHARS = 400;
-  const SIZED_TOOL_TURN_TOKENS = 400;
-  // Four, not five: faithfulness and hallucination come from one QAG sweep, so
-  // the second score costs nothing to price.
-  const EVALS_PER_PLAIN_TURN = 2;
-  const EVALS_PER_TOOL_TURN = 4;
+  /** Relevance and coherence, two G-Eval calls each (evaluation steps, then the verdict). */
+  const CALLS_PER_PLAIN_TURN = 2 * 2;
+  /** Content-bearing calls on a plain turn: each criterion's verdict. */
+  const CONTENT_CALLS_PER_PLAIN_TURN = 2;
+  /** QAG's estimated statements: half of MAX_STATEMENTS (20). */
+  const QAG_STATEMENTS = 10;
+  /** Relevance, coherence, tool_correctness and its three sub-criteria. */
+  const GEVAL_CRITERIA_PER_TOOL_TURN = 6;
+  /** Each G-Eval criterion's two calls, plus one QAG sweep for faithfulness and hallucination: an extraction call and two per statement. */
+  const CALLS_PER_TOOL_TURN = GEVAL_CRITERIA_PER_TOOL_TURN * 2 + 1 + QAG_STATEMENTS * 2;
+  /** Each verdict, the extraction call and one answer per statement carry the turn. */
+  const CONTENT_CALLS_PER_TOOL_TURN = GEVAL_CRITERIA_PER_TOOL_TURN + 1 + QAG_STATEMENTS;
 
-  it('counts two evals for a turn without tools and four for one with', () => {
+  it('counts every call the per-criterion path makes', () => {
     const est = estimateJudgeRun([makeTurn(), makeToolTurn()]);
 
-    expect(est.evals).toBe(EVALS_PER_PLAIN_TURN + EVALS_PER_TOOL_TURN);
+    expect(est.evals).toBe(CALLS_PER_PLAIN_TURN + CALLS_PER_TOOL_TURN);
     expect(est.outputTokens).toBe(est.evals * EST_OUTPUT_TOKENS_PER_EVAL);
   });
 
-  it('resends the turn content on every per-criterion call', () => {
+  it('sends the turn content on each verdict and QAG call, as the judge fits it', () => {
     const toolTurn = makeSizedTurn({ toolResults: ['t'.repeat(SIZED_TOOL_RESULT_CHARS)] });
 
     const est = estimateJudgeRun([makeSizedTurn(), toolTurn]);
 
-    expect(est.inputTokens).toBe(SIZED_TURN_TOKENS * EVALS_PER_PLAIN_TURN + SIZED_TOOL_TURN_TOKENS * EVALS_PER_TOOL_TURN);
+    expect(estimateTurnTokens(makeSizedTurn())).toBe(SIZED_TURN_TOKENS);
+    expect(est.inputTokens).toBe(SIZED_TURN_TOKENS * CONTENT_CALLS_PER_PLAIN_TURN + estimateTurnTokens(toolTurn) * CONTENT_CALLS_PER_TOOL_TURN);
   });
 
-  it('prices the estimate at the judge model list rates', () => {
-    // 600 input tokens at $0.10/M plus 480 output tokens at $0.50/M; not exact in binary floating point.
-    const expectedUsd = 0.0003;
+  it('prices the estimate through the catalog at the judge model\'s list rates', () => {
+    const est = estimateJudgeRun([makeSizedTurn()]);
 
-    expect(estimateJudgeRun([makeSizedTurn()]).costUsd).toBeCloseTo(expectedUsd, COST_CLOSE_TO_DIGITS);
+    expect(est.costUsd).toBe(listCostUsd(est.inputTokens, est.outputTokens, judgePricing()));
   });
 
   it('applies no batch discount by default', () => {

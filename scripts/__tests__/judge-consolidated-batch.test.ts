@@ -9,9 +9,10 @@ import {
   CONSOLIDATED_MAX_TOKENS,
 } from '../judge-consolidated.js';
 import { createLLMJudge } from '../judge-evaluations.js';
-import { estimateJudgeRun, judgePricing, runPriceMultiplier } from '../judge-usage.js';
+import { estimateJudgeRun, judgePricing } from '../judge-usage.js';
+import { batchMultiplierFor } from '../../../src/lib/core/constants-models.js';
 
-const BATCH_PRICE_RATIO = runPriceMultiplier(judgePricing(), true);
+const BATCH_PRICE_RATIO = batchMultiplierFor(judgePricing(), 'batch');
 import { resetFailureTracking } from '../judge-failures.js';
 import { turnJudgedKey } from 'observability-toolkit-judge-provider/evaluation-record';
 import { HAIKU_MODEL, JUDGE_EFFORT } from '../judge-criteria.js';

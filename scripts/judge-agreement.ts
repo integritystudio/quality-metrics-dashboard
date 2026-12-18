@@ -23,10 +23,8 @@
  *   … --judge-model <id>   # compare the two configurations of another model (default: JUDGE_MODEL, else Haiku)
  */
 
-import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { ascending } from 'd3-array';
 import type { PricingEntry } from '../../src/lib/cost/pricing-cache.js';
-import { MAX_STATEMENTS } from '../../src/lib/judge/llm-judge-constants.js';
 import { type Turn } from './judge-turns.js';
 import { extractTurns, type TranscriptInfo } from './transcript-turns.js';
 import { discoverCloudSessions, type CloudSessions } from './judge-cloud-source.js';
@@ -67,6 +65,7 @@ import {
 import {
   addCallUsage,
   createCallUsageTotals,
+  estimatePerCriterionTurn,
   estimateTurnTokens,
   judgePricing,
   listCostUsd,
@@ -92,12 +91,8 @@ export const LIMIT_FLAG = '--limit';
 export const MARKER_FILENAME = '.judge-agreement.started';
 export const RESULTS_PREFIX = 'judge-agreement-';
 const LOG_PREFIX = '[agreement]';
-/** Estimate only: QAG answers one question per statement, each carrying the context. */
-const QAG_STATEMENTS_ESTIMATE = MAX_STATEMENTS / 2;
 /** Estimate only: same figure the pipeline's --dry-run uses per call. */
 const OUTPUT_TOKENS_PER_CALL_ESTIMATE = 200;
-/** Steps prompt + eval prompt per G-Eval criterion. */
-const GEVAL_CALLS_PER_CRITERION = 2;
 const TABLE_CELL_WIDTH = 10;
 const AGREEMENT_HEADER = ['criterion', 'paired', 'exact', 'mean|d|', 'pc-only', 'cons-only'] as const;
 const USAGE_HEADER = ['configuration', 'calls', 'input', 'output', 'usd'] as const;
@@ -203,10 +198,8 @@ async function sampleTurns(transcripts: readonly TranscriptInfo[], limit: number
 }
 
 /**
- * Rough, documented up-front estimate. Per criterion: every G-Eval criterion
- * re-sends the content once (its steps call is content-free), and QAG
- * faithfulness sends the output once plus the context once per statement.
- * Consolidated: the content once per turn plus one steps call per criterion.
+ * Rough, documented up-front estimate. Per criterion: `estimatePerCriterionTurn`, the count the
+ * judge's --dry-run uses. Consolidated: the content once per turn plus one steps call per criterion.
  */
 export function estimateSpend(turns: readonly Turn[], pricing: PricingEntry): SpendEstimate {
   let perCriterionInputTokens = 0;
@@ -216,19 +209,12 @@ export function estimateSpend(turns: readonly Turn[], pricing: PricingEntry): Sp
   const stepsGenerated = new Set<string>();
 
   for (const turn of turns) {
-    const contentTokens = estimateTurnTokens(turn);
-    const { criteria, recordNames } = selectCriteria(turn, new Set());
-    const gevalCriteria = recordNames.filter(name => name !== JUDGE_METRIC_NAMES.FAITHFULNESS).length;
-    const hasQag = recordNames.includes(JUDGE_METRIC_NAMES.FAITHFULNESS);
+    const perCriterion = estimatePerCriterionTurn(turn);
+    perCriterionInputTokens += perCriterion.inputTokens;
+    perCriterionCalls += perCriterion.calls;
 
-    perCriterionInputTokens += gevalCriteria * contentTokens;
-    perCriterionCalls += gevalCriteria * GEVAL_CALLS_PER_CRITERION;
-    if (hasQag) {
-      perCriterionInputTokens += (1 + QAG_STATEMENTS_ESTIMATE) * contentTokens;
-      perCriterionCalls += 1 + QAG_STATEMENTS_ESTIMATE * GEVAL_CALLS_PER_CRITERION;
-    }
-
-    consolidatedInputTokens += contentTokens;
+    const { criteria } = selectCriteria(turn, new Set());
+    consolidatedInputTokens += estimateTurnTokens(turn);
     consolidatedCalls += 1;
     for (const config of criteria) {
       if (stepsGenerated.has(config.name)) continue;

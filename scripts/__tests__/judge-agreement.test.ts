@@ -14,10 +14,9 @@ import {
 import { LEGACY_HAIKU_MODEL } from '../judge-criteria.js';
 import { JUDGE_MODEL_FLAG } from '../pipeline-stages.js';
 import { YES_FLAG, YES_REQUIRED_ERROR } from '../one-shot-eval.js';
-import { estimateTurnTokens, listCostUsd } from '../judge-usage.js';
+import { estimatePerCriterionTurn, estimateTurnTokens, listCostUsd } from '../judge-usage.js';
 import { selectCriteria } from '../judge-consolidated.js';
 import type { Turn } from '../judge-turns.js';
-import { MAX_STATEMENTS } from '../../../src/lib/judge/llm-judge-constants.js';
 import { COST_CLOSE_TO_DIGITS, makeTurn, TEST_PRICING } from './support/fixtures.js';
 import { defined } from '../../src/__tests__/support/defined.js';
 
@@ -138,22 +137,9 @@ describe('agreement math', () => {
   });
 });
 
-describe('estimateSpend', () => {
-  it('estimates per-criterion input as a multiple of the consolidated input', () => {
-    const turns = [makeTurn({ toolResults: ['x'.repeat(4000)] }), makeTurn()];
-    expect(estimateTurnTokens(defined(turns[1]))).toBeGreaterThan(0);
-    const estimate = estimateSpend(turns, TEST_PRICING);
-    expect(estimate.consolidatedInputTokens).toBe(estimateTurnTokens(defined(turns[0])) + estimateTurnTokens(defined(turns[1])));
-    expect(estimate.perCriterionInputTokens).toBeGreaterThan(estimate.consolidatedInputTokens * 2);
-    expect(estimate.totalUsd).toBeGreaterThan(0);
-  });
-});
-
 describe('estimateSpend call and token counts', () => {
-  /** Mirrors judge-agreement.ts: the --dry-run output-token figure per call, and QAG's statement estimate. */
+  /** Mirrors judge-agreement.ts's output-token figure per call. */
   const OUTPUT_TOKENS_PER_CALL = 200;
-  const QAG_STATEMENTS = MAX_STATEMENTS / 2;
-  const GEVAL_CALLS = 2;
   const criteriaOf = (turn: Turn): string[] => selectCriteria(turn, new Set()).recordNames;
   const plainTurn = makeTurn();
   const TOOL_RESULT_CHARS = 400;
@@ -166,26 +152,19 @@ describe('estimateSpend call and token counts', () => {
     });
   });
 
-  it('charges a plain turn two G-Eval calls per criterion and no QAG sweep', () => {
-    const criteria = criteriaOf(plainTurn);
-    expect(criteria).not.toContain(JUDGE_METRIC_NAMES.FAITHFULNESS);
-    const tokens = estimateTurnTokens(plainTurn);
-    expect(estimateSpend([plainTurn], TEST_PRICING)).toMatchObject({
-      perCriterionInputTokens: criteria.length * tokens,
-      perCriterionCalls: criteria.length * GEVAL_CALLS,
-      consolidatedInputTokens: tokens,
-      consolidatedCalls: 1 + criteria.length,
+  it('takes its per-criterion half from the judge\'s own per-criterion estimate', () => {
+    const turns = [plainTurn, toolTurn];
+    const perTurn = turns.map(turn => estimatePerCriterionTurn(turn));
+    expect(estimateSpend(turns, TEST_PRICING)).toMatchObject({
+      perCriterionInputTokens: perTurn.reduce((total, t) => total + t.inputTokens, 0),
+      perCriterionCalls: perTurn.reduce((total, t) => total + t.calls, 0),
     });
   });
 
-  it('adds the QAG sweep for a turn with tool results', () => {
-    const criteria = criteriaOf(toolTurn);
-    expect(criteria).toContain(JUDGE_METRIC_NAMES.FAITHFULNESS);
-    const gevalCriteria = criteria.length - 1;
-    const tokens = estimateTurnTokens(toolTurn);
-    expect(estimateSpend([toolTurn], TEST_PRICING)).toMatchObject({
-      perCriterionInputTokens: (gevalCriteria + 1 + QAG_STATEMENTS) * tokens,
-      perCriterionCalls: gevalCriteria * GEVAL_CALLS + 1 + QAG_STATEMENTS * GEVAL_CALLS,
+  it('sends the consolidated judge each turn\'s content once, with one steps call per criterion', () => {
+    expect(estimateSpend([plainTurn], TEST_PRICING)).toMatchObject({
+      consolidatedInputTokens: estimateTurnTokens(plainTurn),
+      consolidatedCalls: 1 + criteriaOf(plainTurn).length,
     });
   });
 
