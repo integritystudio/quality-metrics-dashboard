@@ -46,13 +46,13 @@ export const JUDGE_ESTIMATE_CRITERIA = 8;
  */
 export const JUDGE_ESTIMATE_OUTPUT_TOKENS_PER_CRITERION = 240;
 /**
- * Input tokens of the estimated request. An assumption, not a measurement: nothing in the repo
- * records a typical judge prompt's size, since the pipeline's own estimate prices each turn from
- * its length (`estimateConsolidatedRun`, `scripts/judge-usage.ts`). It stands for about 16,000
- * characters of criteria, user text, reply and tool results at four characters per token. The page
- * states the figure beside the estimate.
+ * Input tokens of the estimated request, measured: the Anthropic API billed 9,083 to 9,184 input tokens per
+ * consolidated verdict call on Haiku 5.5 with all 8 criteria (dashboard/docs/archive/judge-hallucination-2026-11-22.json,
+ * `usage.consolidatedDirect`, 30 turns), plus at most about 305 for the prompt's part fencing, rounded up.
+ * Method and limits: observability-toolkit docs/performance/judge-request-tokens.md. Other vendors tokenize
+ * differently, so their estimate is approximate. The page states the figure beside the estimate.
  */
-export const JUDGE_ESTIMATE_INPUT_TOKENS = 4_000;
+export const JUDGE_ESTIMATE_INPUT_TOKENS = 9_500;
 
 /** One representative judge request: a consolidated call on a turn with tool results. */
 export const JUDGE_ESTIMATE_REQUEST = {

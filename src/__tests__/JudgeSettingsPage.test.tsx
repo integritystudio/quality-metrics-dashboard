@@ -300,7 +300,7 @@ describe('JudgeSettingsPage', () => {
 
       const estimate = formatJudgeRequestEstimate(listJudgeModelGroups(NOW).flatMap((group) => group.options).find((option) => option.id === MODEL) ?? fail(MODEL));
       expect(modelRadio(MODEL)).toHaveAccessibleName(new RegExp(`per 1M tokens, ${estimate.replaceAll('$', String.raw`\$`).replaceAll('.', String.raw`\.`)}`));
-      expect(screen.getByRole('group', { name: 'Model' })).toHaveAccessibleDescription(/about 4,000 input and 1,920 output tokens/);
+      expect(screen.getByRole('group', { name: 'Model' })).toHaveAccessibleDescription(/about 9,500 input and 1,920 output tokens/);
     });
 
     it('notes a stale price on its row and keeps the model', async () => {

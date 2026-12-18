@@ -95,8 +95,8 @@ describe('listJudgeModelGroups: per-request estimate', () => {
     expect(JUDGE_ESTIMATE_CRITERIA).toBe(turnCriteria(true).length);
     const usage = readFileSync(resolve(import.meta.dirname, '../../scripts/judge-usage.ts'), 'utf8');
     expect(usage).toMatch(new RegExp(`export const EST_OUTPUT_TOKENS_PER_EVAL = ${JUDGE_ESTIMATE_OUTPUT_TOKENS_PER_CRITERION};`));
-    expect(JUDGE_ESTIMATE_REQUEST).toEqual({ input: 4_000, output: JUDGE_ESTIMATE_CRITERIA * JUDGE_ESTIMATE_OUTPUT_TOKENS_PER_CRITERION });
-    expect(describeJudgeEstimateRequest()).toBe('about 4,000 input and 1,920 output tokens');
+    expect(JUDGE_ESTIMATE_REQUEST).toEqual({ input: 9_500, output: JUDGE_ESTIMATE_CRITERIA * JUDGE_ESTIMATE_OUTPUT_TOKENS_PER_CRITERION });
+    expect(describeJudgeEstimateRequest()).toBe('about 9,500 input and 1,920 output tokens');
   });
 
   it('is the catalog list price of the representative request, with no batch discount', () => {
