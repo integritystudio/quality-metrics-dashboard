@@ -53,7 +53,10 @@ function renderPage() {
   return render(<JudgeSettingsPage />, { wrapper });
 }
 
-const keyInput = () => screen.getByLabelText('API key');
+const keyInput = () => screen.getByLabelText(/API key$/);
+const queryKeyInput = () => screen.queryByLabelText(/API key$/);
+const submitForm = () => fireEvent.submit(screen.getByRole('form', { name: 'Judge settings' }));
+const STORED_XAI: JudgeConfig = { configured: true, provider: 'grok', model: 'grok-4.6', keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT };
 const providerSelect = () => screen.getByLabelText('Provider');
 const modelRadio = (model: string) => screen.getByRole('radio', { name: new RegExp(`^${model.replaceAll('.', String.raw`\.`)}( |$)`) });
 const modelValues = () => screen.getAllByRole('radio').map((radio) => (radio as HTMLInputElement).value);
@@ -92,10 +95,67 @@ describe('JudgeSettingsPage', () => {
 
     await screen.findByText(KEY_PREVIEW);
     expect(sent).toEqual([{ method: 'PUT', body: { provider: 'anthropic', model: MODEL, apiKey: PROVIDER_KEY } }]);
-    expect((keyInput() as HTMLInputElement).value).toBe('');
-    expect(keyInput()).toHaveAttribute('type', 'password');
     expect(document.body.textContent).not.toContain(PROVIDER_KEY);
+    // The provider now has a key, so the field is gone until it is asked for.
+    await waitFor(() => expect(queryKeyInput()).toBeNull());
     expect(screen.getByRole('button', { name: 'Replace key' })).toBeInTheDocument();
+  });
+
+  it('masks the key as it is typed', async () => {
+    startFakeWorker();
+    renderPage();
+    await screen.findByText('No judge key is stored for this organization.');
+
+    expect(keyInput()).toHaveAttribute('type', 'password');
+  });
+
+  it('shows the stored key under its provider, not its model', async () => {
+    startFakeWorker({ initial: STORED_XAI });
+    renderPage();
+
+    expect((await screen.findByText('xAI key', { selector: 'dt' })).nextElementSibling).toHaveTextContent(KEY_PREVIEW);
+    expect(screen.getByText('Active model', { selector: 'dt' }).nextElementSibling).toHaveTextContent('grok-4.6');
+  });
+
+  it('changes the model on the stored provider without asking for or sending a key', async () => {
+    const { sent } = startFakeWorker({ initial: STORED_XAI });
+    renderPage();
+    await screen.findByText('A key is stored for xAI. Choosing another model keeps it.');
+
+    expect(providerSelect()).toHaveValue('grok');
+    expect(queryKeyInput()).toBeNull();
+    fireEvent.click(modelRadio('grok-4.20'));
+    submitForm();
+
+    await waitFor(() => expect(sent).toEqual([{ method: 'PUT', body: { provider: 'grok', model: 'grok-4.20' } }]));
+  });
+
+  it('shows the key field after Replace key, and sends the new key', async () => {
+    const { sent } = startFakeWorker({ initial: STORED_XAI });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace key' }));
+    expect(screen.getByText(/Saving replaces the stored xAI key/)).toBeInTheDocument();
+    fireEvent.click(modelRadio('grok-4.6'));
+    submitWithKey(PROVIDER_KEY);
+
+    await waitFor(() => expect(sent).toEqual([{ method: 'PUT', body: { provider: 'grok', model: 'grok-4.6', apiKey: PROVIDER_KEY } }]));
+    await waitFor(() => expect(queryKeyInput()).toBeNull());
+  });
+
+  it('asks for a key for a provider that has none, and says which stored key it replaces', async () => {
+    const { sent } = startFakeWorker({ initial: STORED_XAI });
+    renderPage();
+    await screen.findByText('A key is stored for xAI. Choosing another model keeps it.');
+
+    fireEvent.change(providerSelect(), { target: { value: 'anthropic' } });
+
+    expect(keyInput()).toBeInTheDocument();
+    expect(screen.getByText(/One key is held at a time: saving replaces the stored xAI key/)).toBeInTheDocument();
+    fireEvent.click(modelRadio(MODEL));
+    submitForm();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Paste the provider');
+    expect(sent).toEqual([]);
   });
 
   it('saves an xAI judge under the grok provider', async () => {

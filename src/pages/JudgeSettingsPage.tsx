@@ -1,8 +1,10 @@
 /**
  * The active org's specified judge (parent docs/roadmap/judge-model-tiers.md, Phase 4): which
- * provider and model judge its turns, on a key the org supplies. The key field is write-only:
- * it is sent once in the save request, cleared from state as soon as it is submitted, and never
- * shown again; the page displays only the masked preview AI Gateway returns.
+ * provider and model judge its turns, on a key the org supplies. The key belongs to the provider,
+ * not the model: the key field shows only for a provider with no stored key, or after "Replace
+ * key", and a model change on the stored provider is saved without one. The field is write-only:
+ * the key is sent once in the save request, cleared from state as soon as it is submitted, and
+ * never shown again; the page displays only the masked preview AI Gateway returns.
  */
 import { useId, useMemo, useState, type SyntheticEvent } from 'react';
 import { format } from 'date-fns';
@@ -34,13 +36,14 @@ const MODEL_PLACEHOLDERS: Record<JudgeProvider, string> = { anthropic: 'claude-h
 const ERR_NETWORK = 'Network error';
 const ERR_SAVE_FAILED = 'Saving the judge settings failed';
 const ERR_REMOVE_FAILED = 'Removing the judge key failed';
-const ERR_INVALID_FORM = 'Choose a provider and a model (or enter a model id: lowercase letters, digits, dots, colons, hyphens) and paste a key.';
+const ERR_INVALID_FORM = 'Choose a provider and a model (or enter a model id: lowercase letters, digits, dots, colons, hyphens).';
+const ERR_KEY_REQUIRED = 'Paste the provider\'s API key.';
 const OTHER_MODEL = '__other__';
 const NO_MODEL = '';
 const OTHER_MODEL_LABEL = 'Other model id';
 const MODEL_PRICE_NOTICE = 'Prices are USD per 1M tokens from the model catalog.';
 const CONFIRM_REMOVE = 'Remove this organization\'s judge key? Judging on it stops at once; nothing falls back to another key.';
-const KEY_NOTICE = 'The key is stored in the gateway and never shown again. Saving a new one replaces it.';
+const KEY_NOTICE = 'The key is stored in the gateway and never shown again.';
 const NO_PREVIEW = 'stored';
 
 /** The worker's `{ error }` message, or `fallback`. */
@@ -93,8 +96,8 @@ function CurrentJudge({ config }: { config: JudgeConfig }) {
     <div className="card mb-4">
       <dl className="text-xs">
         <div><dt className="field-label text-muted">Provider</dt><dd>{PROVIDER_LABELS[config.provider]}</dd></div>
-        <div className="mt-2"><dt className="field-label text-muted">Model</dt><dd className="mono">{config.model}</dd></div>
-        <div className="mt-2"><dt className="field-label text-muted">Key</dt><dd className="mono">{config.keyPreview ?? NO_PREVIEW}</dd></div>
+        <div className="mt-2"><dt className="field-label text-muted">{PROVIDER_LABELS[config.provider]} key</dt><dd className="mono">{config.keyPreview ?? NO_PREVIEW}</dd></div>
+        <div className="mt-2"><dt className="field-label text-muted">Active model</dt><dd className="mono">{config.model}</dd></div>
         <div className="mt-2"><dt className="field-label text-muted">Updated</dt><dd>{format(new Date(config.updatedAt), 'PPp')}</dd></div>
       </dl>
       <button className="btn-sm mt-2" onClick={handleRemove} disabled={remove.isPending}>Remove key</button>
@@ -103,35 +106,53 @@ function CurrentJudge({ config }: { config: JudgeConfig }) {
   );
 }
 
-function JudgeKeyForm({ replacing }: { replacing: boolean }) {
+/** What saving a key for `provider` does to the key the org already holds, if any. */
+function keyNotice(provider: JudgeProvider, storedProvider: JudgeProvider | null): string {
+  if (storedProvider === null) return KEY_NOTICE;
+  if (provider === storedProvider) return `${KEY_NOTICE} Saving replaces the stored ${PROVIDER_LABELS[provider]} key.`;
+  return `${KEY_NOTICE} One key is held at a time: saving replaces the stored ${PROVIDER_LABELS[storedProvider]} key.`;
+}
+
+/** `storedProvider`: the provider the org holds a key for, or null when it holds none. */
+function JudgeKeyForm({ storedProvider }: { storedProvider: JudgeProvider | null }) {
   const save = useJudgeMutation<unknown>('PUT', ERR_SAVE_FAILED);
   const groups = useMemo(() => listJudgeModelGroups(), []);
   const [choice, setChoice] = useState(NO_MODEL);
-  const [provider, setProvider] = useState<JudgeProvider>(JUDGE_PROVIDERS[0]);
+  const [provider, setProvider] = useState<JudgeProvider>(storedProvider ?? JUDGE_PROVIDERS[0]);
+  const [replacingKey, setReplacingKey] = useState(false);
   const [customModel, setCustomModel] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const baseId = useId();
   const ids = { choice: `${baseId}-choice`, provider: `${baseId}-provider`, model: `${baseId}-model`, key: `${baseId}-key`, keyNotice: `${baseId}-key-notice`, priceNotice: `${baseId}-price-notice` };
   const isOther = choice === OTHER_MODEL;
+  const hasStoredKey = provider === storedProvider;
+  const showKey = !hasStoredKey || replacingKey;
   const providerOptions = groups.find((group) => group.provider === provider)?.options ?? [];
 
   function handleProviderChange(next: JudgeProvider) {
     setProvider(next);
     setChoice(NO_MODEL);
+    setReplacingKey(false);
+    setApiKey('');
   }
 
   function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
-    const parsed = SetJudgeConfigRequestSchema.safeParse({ provider, model: isOther ? customModel : choice, apiKey });
+    const key = apiKey.trim();
+    const parsed = SetJudgeConfigRequestSchema.safeParse({ provider, model: isOther ? customModel : choice, ...(showKey && key !== '' && { apiKey: key }) });
     // The key leaves component state at once, whether or not the request is sent.
     setApiKey('');
     if (!parsed.success) {
       setFormError(ERR_INVALID_FORM);
       return;
     }
+    if (showKey && parsed.data.apiKey === undefined) {
+      setFormError(ERR_KEY_REQUIRED);
+      return;
+    }
     setFormError(null);
-    save.mutate(parsed.data, { onSuccess: () => { setChoice(NO_MODEL); setCustomModel(''); } });
+    save.mutate(parsed.data, { onSuccess: () => { setChoice(NO_MODEL); setCustomModel(''); setReplacingKey(false); } });
   }
 
   const error = formError ?? save.error?.message ?? null;
@@ -145,8 +166,15 @@ function JudgeKeyForm({ replacing }: { replacing: boolean }) {
             {JUDGE_PROVIDERS.map((p) => <option key={p} value={p}>{PROVIDER_LABELS[p]}</option>)}
           </select>
         </div>
-        <div className="settings-form__field text-xs">
-          <label htmlFor={ids.key} className="field-label text-muted">API key</label>
+        {!showKey && (
+          <div className="settings-form__field text-xs">
+            <span className="field-label text-muted">{PROVIDER_LABELS[provider]} API key</span>
+            <span>A key is stored for {PROVIDER_LABELS[provider]}. Choosing another model keeps it.</span>
+            <div><button className="btn-sm" type="button" onClick={() => setReplacingKey(true)} disabled={save.isPending}>Replace key</button></div>
+          </div>
+        )}
+        {showKey && <div className="settings-form__field text-xs">
+          <label htmlFor={ids.key} className="field-label text-muted">{PROVIDER_LABELS[provider]} API key</label>
           <input
             id={ids.key}
             className="form-input mono"
@@ -159,8 +187,8 @@ function JudgeKeyForm({ replacing }: { replacing: boolean }) {
             aria-describedby={ids.keyNotice}
             disabled={save.isPending}
           />
-          <span id={ids.keyNotice} className="text-muted">{KEY_NOTICE}</span>
-        </div>
+          <span id={ids.keyNotice} className="text-muted">{keyNotice(provider, storedProvider)}</span>
+        </div>}
         <fieldset className="settings-form__field model-list text-xs" aria-describedby={ids.priceNotice} disabled={save.isPending}>
           <legend className="field-label text-muted">Model</legend>
           <div className="model-list__items">
@@ -194,7 +222,7 @@ function JudgeKeyForm({ replacing }: { replacing: boolean }) {
           </div>
         )}
         <div>
-          <button className="btn-sm" type="submit" disabled={save.isPending}>{replacing ? 'Replace key' : 'Save'}</button>
+          <button className="btn-sm" type="submit" disabled={save.isPending}>Save</button>
         </div>
         {error && <div className="text-xs text-critical" role="alert">{error}</div>}
       </form>
@@ -211,7 +239,7 @@ export function JudgeSettingsPage() {
     <PageShell isLoading={isLoading} error={error} skeletonHeight={SKELETON_HEIGHT_MD}>
       <DetailPageHeader title="Judge Model" />
       {data && <CurrentJudge config={data} />}
-      <JudgeKeyForm replacing={data?.configured === true} />
+      {data && <JudgeKeyForm key={data.configured ? data.provider : NO_MODEL} storedProvider={data.configured ? data.provider : null} />}
     </PageShell>
   );
 }

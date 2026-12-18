@@ -26,7 +26,8 @@ export const JudgeModelIdSchema = z.string().trim().regex(JUDGE_MODEL_ID_PATTERN
 export const SetJudgeConfigRequestSchema = z.object({
   provider: JudgeProviderSchema,
   model: JudgeModelIdSchema,
-  apiKey: z.string().trim().min(1).max(MAX_JUDGE_API_KEY_LENGTH),
+  // Left out to change the model on the key the provider already has.
+  apiKey: z.string().trim().min(1).max(MAX_JUDGE_API_KEY_LENGTH).optional(),
 });
 export type SetJudgeConfigRequest = z.infer<typeof SetJudgeConfigRequestSchema>;
 

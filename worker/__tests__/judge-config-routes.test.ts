@@ -27,9 +27,9 @@ const { fetchMock, authHeaders, bearerToken } = serveSignedSession(AUTH0_ID);
 const json = (body: unknown, status: number = HttpStatus.Ok): Response => new Response(JSON.stringify(body), { status });
 
 /** Supabase as the auth middleware and the read route see it, and the receiver answering `receiverStatus`. Permissions follow the membership role. */
-type ServeOptions = { membershipRole?: string; configRows?: unknown[]; receiverStatus?: number };
+type ServeOptions = { membershipRole?: string; configRows?: unknown[]; receiverStatus?: number; receiverBody?: unknown };
 
-function serve({ membershipRole = 'admin', configRows = [], receiverStatus = HttpStatus.Ok }: ServeOptions = {}): { receiverCalls: ReceiverCall[]; configReads: string[] } {
+function serve({ membershipRole = 'admin', configRows = [], receiverStatus = HttpStatus.Ok, receiverBody = { ok: true } }: ServeOptions = {}): { receiverCalls: ReceiverCall[]; configReads: string[] } {
   const receiverCalls: ReceiverCall[] = [];
   const configReads: string[] = [];
   fetchMock.mockImplementation((input: string | URL | Request, init?: RequestInit) => Promise.resolve(answer(input, init)));
@@ -37,7 +37,7 @@ function serve({ membershipRole = 'admin', configRows = [], receiverStatus = Htt
     const url = input instanceof Request ? input.url : String(input);
     if (url.startsWith(RECEIVER_URL)) {
       receiverCalls.push({ url, headers: new Headers(init?.headers), body: JSON.parse(typeof init?.body === 'string' ? init.body : 'null') as Record<string, unknown> });
-      return json({ ok: true }, receiverStatus);
+      return json(receiverBody, receiverStatus);
     }
     if (url.includes('/rest/v1/users')) return json([{ id: APP_USER_ID, email: 'admin@acme.com', default_organization_id: ORG_ID }]);
     if (url.includes('/rest/v1/user_roles')) return json([]);
@@ -193,6 +193,35 @@ describe(`PUT ${JUDGE_CONFIG_API_PATH}`, () => {
 
     expect(res.status).toBe(HttpStatus.BadGateway);
     expect(errors.mock.calls.flat().join(' ')).toContain('binding down');
+    errors.mockRestore();
+  });
+
+  it('forwards a model change without a key as a save that names no api_key', async () => {
+    const { receiverCalls } = serve({ configRows: [STORED_ROW] });
+
+    const res = await request('PUT', { provider: 'anthropic', model: 'claude-sonnet-5-5' });
+
+    expect(res.status).toBe(HttpStatus.Ok);
+    expect(receiverCalls[0]?.body).toEqual({ action: 'set_judge_config', jwt: bearerToken(), organization_id: ORG_ID, provider: 'anthropic', model: 'claude-sonnet-5-5' });
+  });
+
+  it.each([
+    ['JUDGE_KEY_MISSING', 'No key is stored for this provider; enter one'],
+    ['JUDGE_CONFIG_CONFLICT', 'The judge changed while this was saving; reload and try again'],
+  ])('answers 409 in its own words for the receiver\'s %s', async (code, message) => {
+    serve({ receiverStatus: HttpStatus.Conflict, receiverBody: { error: 'receiver wording', code } });
+
+    const res = await request('PUT', { provider: 'anthropic', model: MODEL });
+
+    expect(res.status).toBe(HttpStatus.Conflict);
+    expect(await res.json()).toEqual({ error: message });
+  });
+
+  it('answers 502 for a receiver 409 it does not know', async () => {
+    serve({ receiverStatus: HttpStatus.Conflict, receiverBody: { error: 'no such user', code: 'USER_NOT_FOUND' } });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    expect((await request('PUT', SAVE)).status).toBe(HttpStatus.BadGateway);
     errors.mockRestore();
   });
 

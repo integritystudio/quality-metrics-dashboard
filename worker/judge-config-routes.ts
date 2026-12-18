@@ -18,7 +18,9 @@ import {
   ERR_FETCH_JUDGE_CONFIG,
   ERR_JUDGE_CONFIG_FAILED,
   ERR_JUDGE_CONFIG_OWNER_OR_ADMIN,
+  ERR_JUDGE_CONFIG_CONFLICT,
   ERR_JUDGE_CONFIG_UNAVAILABLE,
+  ERR_JUDGE_KEY_MISSING,
   NO_RESPONSE_STATUS,
 } from './error-messages.js';
 
@@ -29,12 +31,33 @@ const RECEIVER_ACTION = {
   CLEAR: 'clear_judge_config',
 } as const;
 
+/** The receiver's 409 codes this worker words for the page; any other 409 is a 502 like the rest. */
+const RECEIVER_CONFLICT_MESSAGE: Record<string, string> = {
+  JUDGE_KEY_MISSING: ERR_JUDGE_KEY_MISSING,
+  JUDGE_CONFIG_CONFLICT: ERR_JUDGE_CONFIG_CONFLICT,
+};
+
+/** This worker's wording for a receiver 409, or undefined for a code it does not word. */
+async function conflictMessage(res: Response): Promise<string | undefined> {
+  const body: unknown = await res.json().catch(() => null);
+  const code: unknown = typeof body === 'object' && body !== null && 'code' in body ? body.code : undefined;
+  return typeof code === 'string' ? RECEIVER_CONFLICT_MESSAGE[code] : undefined;
+}
+
+/** The receiver refusals this worker passes on in its own words; undefined for any other answer. */
+async function passedThroughRefusal(c: AppContext, res: Response): Promise<Response | undefined> {
+  if (res.status === HttpStatus.Forbidden) return c.json({ error: ERR_JUDGE_CONFIG_OWNER_OR_ADMIN }, HttpStatus.Forbidden);
+  if (res.status === HttpStatus.ServiceUnavailable) return c.json({ error: ERR_JUDGE_CONFIG_UNAVAILABLE }, HttpStatus.ServiceUnavailable);
+  const conflict = res.status === HttpStatus.Conflict ? await conflictMessage(res) : undefined;
+  return conflict ? c.json({ error: conflict }, HttpStatus.Conflict) : undefined;
+}
+
 type ReceiverOutcome = { ok: true; body: unknown } | { ok: false; response: Response };
 
 /**
- * Sends one judge action to the receiver and maps its answer: its 403 (not an owner or admin)
- * and 503 (gateway unconfigured) pass through with this worker's wording; anything else that
- * is not a 200 is a 502, never the receiver's body.
+ * Sends one judge action to the receiver and maps its answer: its 403 (not an owner or admin),
+ * 503 (gateway unconfigured) and the two 409s named above pass through with this worker's
+ * wording; anything else that is not a 200 is a 502, never the receiver's body.
  */
 async function forward(c: AppContext, action: string, fields: Record<string, unknown>): Promise<ReceiverOutcome> {
   const access = receiverAccess(c.env);
@@ -44,8 +67,8 @@ async function forward(c: AppContext, action: string, fields: Record<string, unk
 
   const res = await postToReceiver(access, { action, jwt, organization_id: c.get('orgId'), ...fields });
   if (res?.status === HttpStatus.Ok) return { ok: true, body: await res.json().catch(() => null) };
-  if (res?.status === HttpStatus.Forbidden) return { ok: false, response: c.json({ error: ERR_JUDGE_CONFIG_OWNER_OR_ADMIN }, HttpStatus.Forbidden) };
-  if (res?.status === HttpStatus.ServiceUnavailable) return { ok: false, response: c.json({ error: ERR_JUDGE_CONFIG_UNAVAILABLE }, HttpStatus.ServiceUnavailable) };
+  const refusal = res ? await passedThroughRefusal(c, res) : undefined;
+  if (refusal) return { ok: false, response: refusal };
   console.error(`[judge-config] receiver ${action} returned ${res?.status ?? NO_RESPONSE_STATUS}`);
   return { ok: false, response: c.json({ error: ERR_JUDGE_CONFIG_FAILED }, HttpStatus.BadGateway) };
 }
@@ -69,7 +92,7 @@ export function registerJudgeConfigRoutes(app: Hono<AppEnv>): void {
 
   app.put(JUDGE_CONFIG_API_PATH, requireOrgAdmin, async (c) => {
     const { provider, model, apiKey } = await readJsonBody(c, SetJudgeConfigRequestSchema);
-    const outcome = await forward(c, RECEIVER_ACTION.SET, { provider, model, api_key: apiKey });
+    const outcome = await forward(c, RECEIVER_ACTION.SET, { provider, model, ...(apiKey !== undefined && { api_key: apiKey }) });
     if (!outcome.ok) return outcome.response;
     logAuditEvent(c, 'judge_config.set', c.get('session').appUserId, { organizationId: c.get('orgId') });
     const config = await readJudgeConfig(c);
