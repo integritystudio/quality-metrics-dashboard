@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { DEFAULT_CACHE_READ_MULTIPLIER, TOKENS_PER_MILLION, type ModelPricingEntry } from '../../../src/lib/core/constants-models.js';
+import { ANTHROPIC_CACHE_WRITE_MULTIPLIERS, DEFAULT_BATCH_MULTIPLIERS, DEFAULT_CACHE_READ_MULTIPLIER, TOKENS_PER_MILLION, type ModelPricingEntry } from '../../../src/lib/core/constants-models.js';
 import {
   addCallUsage,
   charsToTokens,
@@ -10,23 +10,38 @@ import {
   toJudgeTokenUsage,
   tokenUsageCostUsd,
   totalChars,
-  CACHE_CREATION_INPUT_PRICE_RATIO,
 } from '../judge-usage.js';
 
 const CACHE_READ_MULTIPLIER = 0.25;
 const PRICING: ModelPricingEntry = { input: 2, output: 10, provider: 'xai', cacheReadMultiplier: CACHE_READ_MULTIPLIER };
-const CACHE_PRICE = PRICING.input * (CACHE_READ_MULTIPLIER + CACHE_CREATION_INPUT_PRICE_RATIO);
+const ANTHROPIC_PRICING: ModelPricingEntry = { ...PRICING, provider: 'anthropic' };
+/** xAI charges no cache-write premium, so a write costs the input rate. */
+const XAI_WRITE_MULTIPLIER = 1;
+const ONE_MILLION_EACH = { inputTokens: TOKENS_PER_MILLION, outputTokens: TOKENS_PER_MILLION, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 };
+const CACHE_TRAFFIC = { inputTokens: 0, outputTokens: 0, cacheCreationInputTokens: TOKENS_PER_MILLION, cacheReadInputTokens: TOKENS_PER_MILLION };
 const ONLY_CACHE_READS = { inputTokens: 0, outputTokens: 0, cacheCreationInputTokens: 0, cacheReadInputTokens: TOKENS_PER_MILLION };
 
 describe('tokenUsageCostUsd', () => {
   it('prices input and output per million at the model rate', () => {
-    const usage = { inputTokens: TOKENS_PER_MILLION, outputTokens: TOKENS_PER_MILLION, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 };
-    expect(tokenUsageCostUsd(usage, PRICING)).toBeCloseTo(PRICING.input + PRICING.output);
+    expect(tokenUsageCostUsd(ONE_MILLION_EACH, PRICING)).toBeCloseTo(PRICING.input + PRICING.output);
   });
 
-  it('prices cache reads at the row\'s cache-read price and writes at their input-rate ratio', () => {
-    const usage = { inputTokens: 0, outputTokens: 0, cacheCreationInputTokens: TOKENS_PER_MILLION, cacheReadInputTokens: TOKENS_PER_MILLION };
-    expect(tokenUsageCostUsd(usage, PRICING)).toBeCloseTo(CACHE_PRICE);
+  it('prices cache reads at the row\'s cache-read price and writes at the provider\'s 5-minute premium', () => {
+    expect(tokenUsageCostUsd(CACHE_TRAFFIC, PRICING)).toBeCloseTo(PRICING.input * (CACHE_READ_MULTIPLIER + XAI_WRITE_MULTIPLIER));
+    expect(tokenUsageCostUsd(CACHE_TRAFFIC, ANTHROPIC_PRICING))
+      .toBeCloseTo(PRICING.input * (CACHE_READ_MULTIPLIER + ANTHROPIC_CACHE_WRITE_MULTIPLIERS.fiveMinute));
+  });
+
+  it('applies the provider\'s batch rate only in batch mode', () => {
+    const synchronous = tokenUsageCostUsd(ONE_MILLION_EACH, ANTHROPIC_PRICING);
+    expect(tokenUsageCostUsd(ONE_MILLION_EACH, ANTHROPIC_PRICING, 'call')).toBe(synchronous);
+    expect(tokenUsageCostUsd(ONE_MILLION_EACH, ANTHROPIC_PRICING, 'batch')).toBeCloseTo(synchronous * (DEFAULT_BATCH_MULTIPLIERS.anthropic ?? 1));
+  });
+
+  it('prices a summed usage at the base tier, though its total crosses the long-context threshold', () => {
+    const THRESHOLD = 1_000;
+    const tiered: ModelPricingEntry = { ...PRICING, longContext: { thresholdTokens: THRESHOLD, input: PRICING.input * 2, output: PRICING.output * 2 } };
+    expect(tokenUsageCostUsd(ONE_MILLION_EACH, tiered)).toBeCloseTo(PRICING.input + PRICING.output);
   });
 
   describe('a row with no cache-read price', () => {

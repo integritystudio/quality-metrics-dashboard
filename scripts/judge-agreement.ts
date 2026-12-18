@@ -25,7 +25,7 @@
 
 import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { ascending } from 'd3-array';
-import type { RequestPricing } from '../../src/lib/core/constants-models.js';
+import type { PricingEntry } from '../../src/lib/cost/pricing-cache.js';
 import { MAX_STATEMENTS } from '../../src/lib/judge/llm-judge-constants.js';
 import { type Turn } from './judge-turns.js';
 import { extractTurns, type TranscriptInfo } from './transcript-turns.js';
@@ -208,7 +208,7 @@ async function sampleTurns(transcripts: readonly TranscriptInfo[], limit: number
  * faithfulness sends the output once plus the context once per statement.
  * Consolidated: the content once per turn plus one steps call per criterion.
  */
-export function estimateSpend(turns: readonly Turn[], pricing: RequestPricing): SpendEstimate {
+export function estimateSpend(turns: readonly Turn[], pricing: PricingEntry): SpendEstimate {
   let perCriterionInputTokens = 0;
   let perCriterionCalls = 0;
   let consolidatedInputTokens = 0;

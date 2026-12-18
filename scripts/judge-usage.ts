@@ -1,14 +1,11 @@
 /** Token accounting, list pricing and pre-run cost estimates for the judge. */
 
 import { sum } from 'd3-array';
-import { batchMultiplierFor, DEFAULT_CACHE_READ_MULTIPLIER, TOKENS_PER_CHAR, TOKENS_PER_MILLION, type RequestPricing } from '../../src/lib/core/constants-models.js';
+import { batchMultiplierFor, DEFAULT_CACHE_READ_MULTIPLIER, rowRequestCostUsd, TOKENS_PER_CHAR, type RequestMode } from '../../src/lib/core/constants-models.js';
 import { getEffectivePricing, type PricingEntry } from '../../src/lib/cost/pricing-cache.js';
 import { META_EVAL_SAMPLE_RATE, turnCriteria } from 'observability-toolkit-judge-provider';
 import { HAIKU_MODEL, META_EVAL_ENABLED } from './judge-criteria.js';
 import { fitContextForJudge, type Turn } from './judge-turns.js';
-
-/** Cache writes bill at 1.25x the input rate. */
-export const CACHE_CREATION_INPUT_PRICE_RATIO = 1.25;
 
 /** What `batch` multiplies a run's list price by on `pricing`: the catalog's batch multiplier, or 1 for synchronous calls. */
 export function runPriceMultiplier(pricing: PricingEntry, batch: boolean): number {
@@ -83,39 +80,40 @@ export function judgePricing(model: string = HAIKU_MODEL): PricingEntry {
 const rowsWithoutCacheReadPrice = new Set<string>();
 
 /**
- * The row's cache-read price as a multiple of its input rate. A row with none is an error in the catalog: it is
- * logged once, and its reads are priced at the catalog default so the run's spend is still counted.
+ * A row with no cache-read price is an error in the catalog, which prices its reads at the catalog default so
+ * the run's spend is still counted: say so once per row. A free row (a local runtime) costs nothing to read from
+ * cache, whatever the multiple, so it is not reported.
  */
-function cacheReadMultiplier(pricing: RequestPricing): number {
-  if (pricing.cacheReadMultiplier !== undefined) return pricing.cacheReadMultiplier;
-  // A free row (a local runtime) costs nothing to read from cache, whatever the multiple.
-  if (pricing.input === 0) return DEFAULT_CACHE_READ_MULTIPLIER;
-  const provider = 'provider' in pricing && typeof pricing.provider === 'string' ? pricing.provider : '';
+function reportMissingCacheReadPrice(pricing: PricingEntry): void {
+  if (pricing.cacheReadMultiplier !== undefined || pricing.input === 0) return;
   // Keyed by what the row says, not its identity: the catalog builds a fresh row on some lookups.
-  const row = `${provider}:${pricing.input}:${pricing.output}`;
-  if (!rowsWithoutCacheReadPrice.has(row)) {
-    rowsWithoutCacheReadPrice.add(row);
-    console.error(`[judge-usage] the ${provider ? `${provider} ` : ''}price row (input ${pricing.input} USD/M) has no cache-read price; cache reads are priced at the default ${DEFAULT_CACHE_READ_MULTIPLIER} of input`);
-  }
-  return DEFAULT_CACHE_READ_MULTIPLIER;
+  const row = `${pricing.provider}:${pricing.input}:${pricing.output}`;
+  if (rowsWithoutCacheReadPrice.has(row)) return;
+  rowsWithoutCacheReadPrice.add(row);
+  console.error(`[judge-usage] the ${pricing.provider ? `${pricing.provider} ` : ''}price row (input ${pricing.input} USD/M) has no cache-read price; cache reads are priced at the default ${DEFAULT_CACHE_READ_MULTIPLIER} of input`);
 }
 
 /**
- * USD a usage implies at list rates: input and output as billed, cache reads at the row's cache-read price, and
- * writes at their ratio. The one place judge spend is priced.
+ * USD a usage implies at list rates, priced by the catalog (`rowRequestCostUsd`): cache reads at the row's
+ * cache-read price, writes at its provider's 5-minute write premium (the judge sets no cache lifetime, so every
+ * write is the API's 5-minute default), and the batch rate when `mode` is `'batch'`. Always at the base rate
+ * tier: a usage here is usually a sum over many calls, whose total would cross a long-context threshold no
+ * single judge prompt does. The one place judge spend is priced.
  */
-export function tokenUsageCostUsd(usage: JudgeTokenUsage, pricing: RequestPricing): number {
-  const perToken = (tokens: number, rate: number): number => (tokens / TOKENS_PER_MILLION) * rate;
-  const cacheReads = usage.cacheReadInputTokens > 0 ? perToken(usage.cacheReadInputTokens, pricing.input * cacheReadMultiplier(pricing)) : 0;
-  return perToken(usage.inputTokens, pricing.input)
-    + perToken(usage.outputTokens, pricing.output)
-    + cacheReads
-    + perToken(usage.cacheCreationInputTokens, pricing.input * CACHE_CREATION_INPUT_PRICE_RATIO);
+export function tokenUsageCostUsd(usage: JudgeTokenUsage, pricing: PricingEntry, mode: RequestMode = 'call'): number {
+  if (usage.cacheReadInputTokens > 0) reportMissingCacheReadPrice(pricing);
+  const { longContext: _summedUsageHasNoTier, ...baseTier } = pricing;
+  return rowRequestCostUsd(baseTier, {
+    input: usage.inputTokens,
+    output: usage.outputTokens,
+    cacheRead: usage.cacheReadInputTokens,
+    cacheWrite5m: usage.cacheCreationInputTokens,
+  }, mode);
 }
 
 /** List cost of token counts with no cache traffic — how every pre-run estimate is priced. */
-export function listCostUsd(inputTokens: number, outputTokens: number, pricing: RequestPricing): number {
-  return tokenUsageCostUsd({ inputTokens, outputTokens, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 }, pricing);
+export function listCostUsd(inputTokens: number, outputTokens: number, pricing: PricingEntry, mode: RequestMode = 'call'): number {
+  return tokenUsageCostUsd({ inputTokens, outputTokens, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 }, pricing, mode);
 }
 
 /** Estimated tokens for `chars` characters of prompt text (TOKENS_PER_CHAR, rounded up). */
@@ -135,8 +133,7 @@ export function estimateTurnTokens(turn: Turn): number {
 
 /** List cost of an estimate's tokens at `model`'s rates, at the batch rate when `batch`. */
 function estimateCostUsd(inputTokens: number, outputTokens: number, batch: boolean, model: string): number {
-  const pricing = judgePricing(model);
-  return listCostUsd(inputTokens, outputTokens, pricing) * runPriceMultiplier(pricing, batch);
+  return listCostUsd(inputTokens, outputTokens, judgePricing(model), batch ? 'batch' : 'call');
 }
 
 /**

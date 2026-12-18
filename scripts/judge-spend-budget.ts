@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createJudgeBudget, type BudgetLockOptions, type JudgeBudget } from 'observability-toolkit-judge-provider/budget';
-import type { RequestPricing } from '../../src/lib/core/constants-models.js';
+import type { PricingEntry } from '../../src/lib/cost/pricing-cache.js';
 import { charsToTokens, tokenUsageCostUsd, type JudgeTokenUsage } from './judge-usage.js';
 
 const CENTS_PER_USD = 100;
@@ -37,13 +37,13 @@ export class SpendCapReachedError extends Error {
 export type RunSpendBudget = {
   budget: JudgeBudget;
   limitUsd: number;
-  pricing: RequestPricing;
+  pricing: PricingEntry;
   /** Remove the run's counter file. */
   dispose: () => void;
 };
 
 /** A budget of `limitUsd` for this run alone, in a scratch directory. */
-export function createRunSpendBudget(limitUsd: number, pricing: RequestPricing): RunSpendBudget {
+export function createRunSpendBudget(limitUsd: number, pricing: PricingEntry): RunSpendBudget {
   const dir = mkdtempSync(join(tmpdir(), BUDGET_DIR_PREFIX));
   const file = join(dir, BUDGET_FILENAME);
   return {
@@ -60,7 +60,7 @@ export function createRunSpendBudget(limitUsd: number, pricing: RequestPricing):
 }
 
 /** What `usage` cost, in cents. */
-export function usageCents(usage: JudgeTokenUsage, pricing: RequestPricing): number {
+export function usageCents(usage: JudgeTokenUsage, pricing: PricingEntry): number {
   return tokenUsageCostUsd(usage, pricing) * CENTS_PER_USD;
 }
 

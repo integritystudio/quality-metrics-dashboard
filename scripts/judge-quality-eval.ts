@@ -38,7 +38,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { GEvalConfig } from '../../src/lib/judge/llm-as-judge.js';
-import type { RequestPricing } from '../../src/lib/core/constants-models.js';
+import type { PricingEntry } from '../../src/lib/cost/pricing-cache.js';
 import {
   fitContextForJudge,
   turnKey,
@@ -262,7 +262,7 @@ export function estimateCallInputTokens(turn: Turn, config: GEvalConfig): number
 
 export function estimateReferenceSpend(
   turns: readonly Turn[],
-  pricing: RequestPricing,
+  pricing: PricingEntry,
 ): { calls: number; inputTokens: number; outputTokens: number; usd: number } {
   let calls = 0;
   let inputTokens = 0;

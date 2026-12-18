@@ -35,7 +35,7 @@ import { sum } from 'd3-array';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HALLUCINATION_CRITERIA, type LLMJudge } from '../../src/lib/judge/llm-judge-config.js';
-import type { RequestPricing } from '../../src/lib/core/constants-models.js';
+import type { PricingEntry } from '../../src/lib/cost/pricing-cache.js';
 import { createAnthropicConsolidatedJudge, createLLMJudge, evaluateTurn, processBatch } from './judge-evaluations.js';
 import type { Turn } from './judge-turns.js';
 import { resetFailureTracking } from './judge-failures.js';
@@ -164,8 +164,8 @@ export function readPriorReference(path: string): QualityTurn[] {
 
 export function estimateRunSpend(
   turns: readonly Turn[],
-  judgeModelPricing: RequestPricing,
-  referencePricing: RequestPricing,
+  judgeModelPricing: PricingEntry,
+  referencePricing: PricingEntry,
 ): { judgeUsd: number; referenceCalls: number; referenceUsd: number; totalUsd: number } {
   const judged = estimateSpend(turns, judgeModelPricing);
   // The candidate is the consolidated call plus one criterion, so price it as a second consolidated run.
