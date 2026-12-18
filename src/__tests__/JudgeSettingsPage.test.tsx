@@ -9,6 +9,14 @@ import { JudgeSettingsPage } from '../pages/JudgeSettingsPage.js';
 import { JUDGE_CONFIG_API_PATH, type JudgeConfig } from '../lib/validation/judge-config-schemas.js';
 import { TEST_ACCESS_TOKEN, makeQueryWrapper } from './support/query-harness.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../lib/http-constants.js';
+import { MODEL_PRICING, MODEL_PRICING_METADATA } from 'observability-toolkit-model-catalog';
+import { formatJudgePriceDate, formatJudgeRequestEstimate, listJudgeModelGroups } from '../lib/judge-model-options.js';
+
+const MS_PER_DAY = 86_400_000;
+
+function fail(what: string): never {
+  throw new Error(`${what} is not offered`);
+}
 
 const getAccessToken = () => Promise.resolve(TEST_ACCESS_TOKEN);
 
@@ -244,6 +252,91 @@ describe('JudgeSettingsPage', () => {
 
     await screen.findByText('No judge key is stored for this organization.');
     expect(sent).toEqual([{ method: 'DELETE', body: undefined }]);
+  });
+
+  describe('model marks', () => {
+    // Only Date is faked, so react-query's timers and waitFor still run; the catalog's prices and
+    // retirements are then read at a fixed day.
+    const NOW = new Date('2026-12-17T12:00:00Z');
+    const HAIKU_VERIFIED_AT = MODEL_PRICING[MODEL]?.verifiedAt ?? MODEL_PRICING_METADATA.lastUpdated;
+    const pinNow = (now: Date) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(now);
+    };
+    const STORED_ANTHROPIC: JudgeConfig = { configured: true, provider: 'anthropic', model: MODEL, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT };
+    const UNSCHEDULED = /saved but does not run in the scheduled pipeline/;
+
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('marks an Anthropic model as not run on schedule, in words, and says why', async () => {
+      pinNow(NOW);
+      startFakeWorker();
+      renderPage();
+      await screen.findByText('No judge key is stored for this organization.');
+
+      expect(modelRadio(MODEL)).toHaveAccessibleName(/Saved, but not run on schedule/);
+      expect(screen.getByRole('group', { name: 'Model' })).toHaveAccessibleDescription(UNSCHEDULED);
+      expect(screen.getByText(/until batches on a stored key are supported for Anthropic/)).toBeInTheDocument();
+    });
+
+    it('marks an xAI model as run on schedule, with no warning', async () => {
+      pinNow(NOW);
+      startFakeWorker();
+      renderPage();
+      await screen.findByText('No judge key is stored for this organization.');
+
+      fireEvent.change(providerSelect(), { target: { value: 'grok' } });
+
+      expect(modelRadio('grok-4.6')).toHaveAccessibleName(/Runs on schedule/);
+      expect(modelRadio('grok-4.6')).not.toHaveAccessibleName(/not run on schedule/);
+      expect(screen.queryByText(UNSCHEDULED)).toBeNull();
+    });
+
+    it('shows a per-request estimate beside the rates, and the request size it assumes', async () => {
+      pinNow(NOW);
+      startFakeWorker();
+      renderPage();
+      await screen.findByText('No judge key is stored for this organization.');
+
+      const estimate = formatJudgeRequestEstimate(listJudgeModelGroups(NOW).flatMap((group) => group.options).find((option) => option.id === MODEL) ?? fail(MODEL));
+      expect(modelRadio(MODEL)).toHaveAccessibleName(new RegExp(`per 1M tokens, ${estimate.replaceAll('$', String.raw`\$`).replaceAll('.', String.raw`\.`)}`));
+      expect(screen.getByRole('group', { name: 'Model' })).toHaveAccessibleDescription(/about 4,000 input and 1,920 output tokens/);
+    });
+
+    it('notes a stale price on its row and keeps the model', async () => {
+      pinNow(new Date(new Date(`${HAIKU_VERIFIED_AT}T12:00:00Z`).getTime() + (MODEL_PRICING_METADATA.staleThresholdDays + 1) * MS_PER_DAY));
+      startFakeWorker();
+      renderPage();
+      await screen.findByText('No judge key is stored for this organization.');
+
+      expect(modelRadio(MODEL)).toHaveAccessibleName(new RegExp(`price last verified ${formatJudgePriceDate(HAIKU_VERIFIED_AT)}`));
+    });
+
+    it('adds no note to a fresh price', async () => {
+      pinNow(new Date(`${HAIKU_VERIFIED_AT}T12:00:00Z`));
+      startFakeWorker();
+      renderPage();
+      await screen.findByText('No judge key is stored for this organization.');
+
+      expect(modelRadio(MODEL)).not.toHaveAccessibleName(/price last verified/);
+    });
+
+    it('warns that a stored judge on a model that cannot batch will not run on schedule', async () => {
+      startFakeWorker({ initial: STORED_ANTHROPIC });
+      renderPage();
+
+      const note = await screen.findByRole('note');
+      expect(note).toHaveTextContent('Not run on schedule');
+      expect(note).toHaveTextContent(UNSCHEDULED);
+    });
+
+    it('does not warn for a stored judge whose model batches', async () => {
+      startFakeWorker({ initial: STORED_XAI });
+      renderPage();
+      await screen.findByText('xAI key', { selector: 'dt' });
+
+      expect(screen.queryByRole('note')).toBeNull();
+    });
   });
 
   it('sends nothing when the removal is not confirmed', async () => {
