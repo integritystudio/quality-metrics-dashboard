@@ -1,0 +1,137 @@
+/**
+ * The judge model list against the real catalog and the real vendor registry. Every call pins
+ * `now`, so a catalog release that adds or retires a model, or ages a price, cannot turn a test.
+ */
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { MODEL_PRICING, MODEL_PRICING_METADATA, requestCostUsd, resolveModelPricing } from 'observability-toolkit-model-catalog';
+import { turnCriteria } from 'observability-toolkit-judge-provider';
+import {
+  JUDGE_ESTIMATE_CRITERIA,
+  JUDGE_ESTIMATE_OUTPUT_TOKENS_PER_CRITERION,
+  JUDGE_ESTIMATE_REQUEST,
+  batchesOnStoredKey,
+  describeJudgeEstimateRequest,
+  formatEstimateUsd,
+  formatJudgePriceDate,
+  formatJudgeRequestEstimate,
+  listJudgeModelGroups,
+  type JudgeModelOption,
+} from '../lib/judge-model-options.js';
+
+const NOW = new Date('2026-12-17T12:00:00Z');
+const MS_PER_DAY = 86_400_000;
+const TOKENS_PER_MILLION = 1_000_000;
+/** Decimal places `toBeCloseTo` compares the hand-computed estimate to: floating-point noise only. */
+const ESTIMATE_PRECISION_DIGITS = 12;
+/** USD amounts and how the page prints them. */
+const USD_FORMAT_CASES: ReadonlyArray<readonly [number, string]> = [
+  [0.00136, '$0.0014'],
+  [0.047, '$0.047'],
+  [0.47, '$0.47'],
+  [0.999, '$1.00'],
+  [1.254, '$1.25'],
+  [0, '$0.00'],
+];
+const HAIKU_ESTIMATE_USD = 0.00136;
+
+function options(now: Date = NOW): JudgeModelOption[] {
+  return listJudgeModelGroups(now).flatMap((group) => group.options);
+}
+
+function option(id: string, now: Date = NOW): JudgeModelOption {
+  const found = options(now).find((candidate) => candidate.id === id);
+  if (found === undefined) throw new Error(`${id} is not offered at ${now.toISOString()}`);
+  return found;
+}
+
+function daysAfter(isoDate: string, days: number): Date {
+  return new Date(new Date(`${isoDate}T12:00:00Z`).getTime() + days * MS_PER_DAY);
+}
+
+describe('listJudgeModelGroups: batch mark', () => {
+  // Today's registry: OpenAI and xAI batch on a stored key, Anthropic does not. When Anthropic's
+  // stored-key batches are proven this test is meant to fail, and its expectation to move.
+  it('marks an xAI and an OpenAI model as batching on a stored key, an Anthropic model as not', () => {
+    expect(option('grok-4.6').batchesOnStoredKey).toBe(true);
+    expect(option('gpt-5.4-nano').batchesOnStoredKey).toBe(true);
+    expect(option('claude-haiku-5-5').batchesOnStoredKey).toBe(false);
+  });
+
+  it('takes every mark from the vendor registry', () => {
+    for (const candidate of options()) expect(candidate.batchesOnStoredKey).toBe(batchesOnStoredKey(candidate.id));
+  });
+});
+
+describe('listJudgeModelGroups: stale price', () => {
+  const threshold = MODEL_PRICING_METADATA.staleThresholdDays;
+  const verifiedAt = MODEL_PRICING['claude-haiku-5-5']?.verifiedAt ?? MODEL_PRICING_METADATA.lastUpdated;
+
+  it('flags a price once the catalog threshold has passed since it was verified', () => {
+    const stale = option('claude-haiku-5-5', daysAfter(verifiedAt, threshold + 1));
+    expect(stale.priceIsStale).toBe(true);
+    expect(stale.priceVerifiedAt).toBe(verifiedAt);
+  });
+
+  it('does not flag a price verified within the threshold', () => {
+    const fresh = option('claude-haiku-5-5', daysAfter(verifiedAt, threshold - 1));
+    expect(fresh.priceIsStale).toBe(false);
+    expect(fresh.priceVerifiedAt).toBe(verifiedAt);
+  });
+
+  it('keeps a stale model in the list rather than hiding it', () => {
+    const now = daysAfter(verifiedAt, threshold + 1);
+    expect(options(now).map((candidate) => candidate.id)).toContain('claude-haiku-5-5');
+  });
+
+  it('formats a catalog date as the same calendar day', () => {
+    expect(formatJudgePriceDate('2026-08-13')).toBe('Aug 13, 2026');
+  });
+});
+
+describe('listJudgeModelGroups: per-request estimate', () => {
+  it('pins the representative request to the pipeline sources it mirrors', () => {
+    expect(JUDGE_ESTIMATE_CRITERIA).toBe(turnCriteria(true).length);
+    const usage = readFileSync(resolve(import.meta.dirname, '../../scripts/judge-usage.ts'), 'utf8');
+    expect(usage).toMatch(new RegExp(`export const EST_OUTPUT_TOKENS_PER_EVAL = ${JUDGE_ESTIMATE_OUTPUT_TOKENS_PER_CRITERION};`));
+    expect(JUDGE_ESTIMATE_REQUEST).toEqual({ input: 9_500, output: JUDGE_ESTIMATE_CRITERIA * JUDGE_ESTIMATE_OUTPUT_TOKENS_PER_CRITERION });
+    expect(describeJudgeEstimateRequest()).toBe('about 9,500 input and 1,920 output tokens');
+  });
+
+  it('is the catalog list price of the representative request, with no batch discount', () => {
+    const haiku = option('claude-haiku-5-5');
+    expect(haiku.estimatedRequestUsd).toBe(requestCostUsd('claude-haiku-5-5', JUDGE_ESTIMATE_REQUEST, NOW));
+    const rates = resolveModelPricing('claude-haiku-5-5', NOW);
+    expect(rates).toBeDefined();
+    if (rates === undefined) return;
+    expect(haiku.estimatedRequestUsd).toBeCloseTo((JUDGE_ESTIMATE_REQUEST.input * rates.input + JUDGE_ESTIMATE_REQUEST.output * rates.output) / TOKENS_PER_MILLION, ESTIMATE_PRECISION_DIGITS);
+    expect(haiku.estimatedRequestUsd).toBeGreaterThan(requestCostUsd('claude-haiku-5-5', JUDGE_ESTIMATE_REQUEST, NOW, 'batch') ?? Infinity);
+  });
+
+  it('prices every offered model the same way', () => {
+    for (const candidate of options()) expect(candidate.estimatedRequestUsd).toBe(requestCostUsd(candidate.id, JUDGE_ESTIMATE_REQUEST, NOW));
+  });
+
+  it('formats fractions of a cent to two significant digits and dollars to the cent', () => {
+    for (const [usd, printed] of USD_FORMAT_CASES) expect(formatEstimateUsd(usd)).toBe(printed);
+    expect(formatJudgeRequestEstimate({ ...option('claude-haiku-5-5'), estimatedRequestUsd: HAIKU_ESTIMATE_USD })).toBe('about $0.0014 per request');
+  });
+});
+
+describe('listJudgeModelGroups: offered models', () => {
+  it('excludes a model once its retirement date has passed', () => {
+    const retiredAt = MODEL_PRICING['claude-sonnet-4-5']?.retiredAt;
+    expect(retiredAt).toBeDefined();
+    if (retiredAt === undefined) return;
+    expect(options(daysAfter(retiredAt, -1)).map((candidate) => candidate.id)).toContain('claude-sonnet-4-5');
+    expect(options(daysAfter(retiredAt, 1)).map((candidate) => candidate.id)).not.toContain('claude-sonnet-4-5');
+  });
+
+  it('offers no model whose retirement date has passed', () => {
+    for (const candidate of options()) {
+      const retiredAt = MODEL_PRICING[candidate.id]?.retiredAt;
+      expect(retiredAt === undefined || new Date(retiredAt) > NOW).toBe(true);
+    }
+  });
+});

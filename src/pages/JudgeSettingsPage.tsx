@@ -16,7 +16,16 @@ import { apiFetch } from '../lib/api-client.js';
 import { DetailPageHeader } from '../components/DetailPageHeader.js';
 import { PageShell } from '../components/PageShell.js';
 import { SKELETON_HEIGHT_MD } from '../lib/constants.js';
-import { formatJudgeModelPrice, listJudgeModelGroups } from '../lib/judge-model-options.js';
+import { IssueCallout } from '../components/IssueCallout.js';
+import {
+  batchesOnStoredKey,
+  describeJudgeEstimateRequest,
+  formatJudgeModelPrice,
+  formatJudgePriceDate,
+  formatJudgeRequestEstimate,
+  listJudgeModelGroups,
+  type JudgeModelOption,
+} from '../lib/judge-model-options.js';
 import { CONTENT_TYPE_HEADER, ContentType } from '../lib/http-constants.js';
 import {
   JUDGE_CONFIG_API_PATH,
@@ -41,7 +50,42 @@ const ERR_KEY_REQUIRED = 'Paste the provider\'s API key.';
 const OTHER_MODEL = '__other__';
 const NO_MODEL = '';
 const OTHER_MODEL_LABEL = 'Other model id';
-const MODEL_PRICE_NOTICE = 'Prices are USD per 1M tokens from the model catalog.';
+const MODEL_PRICE_NOTICE = `Prices are list prices in USD per 1M tokens from the model catalog. A request estimate assumes ${describeJudgeEstimateRequest()}: one turn with tool results, scored on every criterion.`;
+const BATCH_MARK_RUNS = 'Runs on schedule';
+const BATCH_MARK_SKIPPED = 'Saved, but not run on schedule';
+const UNSCHEDULED_TITLE = 'Not run on schedule';
+
+/**
+ * Why a model of `provider` is marked: the pipeline's judge always batches, and this provider's
+ * batches do not yet run on a key an org stores, so a judge on it is saved and skipped every run.
+ */
+function unscheduledNotice(provider: JudgeProvider): string {
+  return `A judge on a ${PROVIDER_LABELS[provider]} model is saved but does not run in the scheduled pipeline, which always sends its requests in batches, until batches on a stored key are supported for ${PROVIDER_LABELS[provider]}.`;
+}
+
+/** The model list's explanation of the "not run on schedule" mark, when any listed model carries it. */
+function UnscheduledListNotice({ id, provider, shown }: { id: string; provider: JudgeProvider; shown: boolean }) {
+  if (!shown) return null;
+  return <span id={id} className="text-warning">{unscheduledNotice(provider)}</span>;
+}
+
+/** The model list's `aria-describedby`: the price notice, and the batch notice when it is shown. */
+function modelListNoticeIds(ids: { priceNotice: string; batchNotice: string }, hasUnscheduledModel: boolean): string {
+  return hasUnscheduledModel ? `${ids.priceNotice} ${ids.batchNotice}` : ids.priceNotice;
+}
+
+/** The marks beside one model: its per-request estimate, whether it runs on schedule, and a stale price. */
+function ModelOptionDetails({ option }: { option: JudgeModelOption }) {
+  return (
+    <>
+      <span className="text-muted">{formatJudgeModelPrice(option)}, {formatJudgeRequestEstimate(option)}</span>{' '}
+      {option.batchesOnStoredKey
+        ? <span className="text-secondary">{BATCH_MARK_RUNS}</span>
+        : <span className="text-warning">{BATCH_MARK_SKIPPED}</span>}
+      {option.priceIsStale && <>{' '}<span className="text-warning">price last verified {formatJudgePriceDate(option.priceVerifiedAt)}</span></>}
+    </>
+  );
+}
 const CONFIRM_REMOVE = 'Remove this organization\'s judge key? Judging on it stops at once; nothing falls back to another key.';
 const KEY_NOTICE = 'The key is stored in the gateway and never shown again.';
 const NO_PREVIEW = 'stored';
@@ -100,6 +144,11 @@ function CurrentJudge({ config }: { config: JudgeConfig }) {
         <div className="mt-2"><dt className="field-label text-muted">Active model</dt><dd className="mono">{config.model}</dd></div>
         <div className="mt-2"><dt className="field-label text-muted">Updated</dt><dd>{format(new Date(config.updatedAt), 'PPp')}</dd></div>
       </dl>
+      {!batchesOnStoredKey(config.model) && (
+        <div className="mt-2" role="note">
+          <IssueCallout severity="warning" title={UNSCHEDULED_TITLE}>{unscheduledNotice(config.provider)}</IssueCallout>
+        </div>
+      )}
       <button className="btn-sm mt-2" onClick={handleRemove} disabled={remove.isPending}>Remove key</button>
       {remove.error && <div className="text-xs text-critical mt-1" role="alert">{remove.error.message}</div>}
     </div>
@@ -124,11 +173,13 @@ function JudgeKeyForm({ storedProvider }: { storedProvider: JudgeProvider | null
   const [apiKey, setApiKey] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const baseId = useId();
-  const ids = { choice: `${baseId}-choice`, provider: `${baseId}-provider`, model: `${baseId}-model`, key: `${baseId}-key`, keyNotice: `${baseId}-key-notice`, priceNotice: `${baseId}-price-notice` };
+  const ids = { choice: `${baseId}-choice`, provider: `${baseId}-provider`, model: `${baseId}-model`, key: `${baseId}-key`, keyNotice: `${baseId}-key-notice`, priceNotice: `${baseId}-price-notice`, batchNotice: `${baseId}-batch-notice` };
   const isOther = choice === OTHER_MODEL;
   const hasStoredKey = provider === storedProvider;
   const showKey = !hasStoredKey || replacingKey;
   const providerOptions = groups.find((group) => group.provider === provider)?.options ?? [];
+  const hasUnscheduledModel = providerOptions.some((option) => !option.batchesOnStoredKey);
+  const modelListNotices = modelListNoticeIds(ids, hasUnscheduledModel);
 
   function handleProviderChange(next: JudgeProvider) {
     setProvider(next);
@@ -189,14 +240,14 @@ function JudgeKeyForm({ storedProvider }: { storedProvider: JudgeProvider | null
           />
           <span id={ids.keyNotice} className="text-muted">{keyNotice(provider, storedProvider)}</span>
         </div>}
-        <fieldset className="settings-form__field model-list text-xs" aria-describedby={ids.priceNotice} disabled={save.isPending}>
+        <fieldset className="settings-form__field model-list text-xs" aria-describedby={modelListNotices} disabled={save.isPending}>
           <legend className="field-label text-muted">Model</legend>
           <div className="model-list__items">
             {providerOptions.map((option) => (
               <label key={option.id} className="model-list__item">
                 <input type="radio" name={ids.choice} value={option.id} checked={choice === option.id} onChange={() => setChoice(option.id)} />
                 <span className="mono">{option.id}</span>{' '}
-                <span className="text-muted">{formatJudgeModelPrice(option)}</span>
+                <span><ModelOptionDetails option={option} /></span>
               </label>
             ))}
             <label className="model-list__item">
@@ -205,6 +256,7 @@ function JudgeKeyForm({ storedProvider }: { storedProvider: JudgeProvider | null
             </label>
           </div>
           <span id={ids.priceNotice} className="text-muted">{MODEL_PRICE_NOTICE}</span>
+          <UnscheduledListNotice id={ids.batchNotice} provider={provider} shown={hasUnscheduledModel} />
         </fieldset>
         {isOther && (
           <div className="settings-form__field text-xs">
