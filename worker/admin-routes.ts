@@ -57,7 +57,7 @@ import { requireParam } from '../src/lib/query-validator.js';
  * Org-admin gate: dashboard.admin + an org-scoped session. Binds the route to
  * session.activeOrgId, never a client parameter, so an org admin can only mutate their own org.
  */
-export const requireOrgAdmin = factory.createMiddleware(async (c, next) => {
+export const requireOrgAdmin = factory.defineMiddleware(async (c, next) => {
   const session = c.get('session');
   if (!hasPermission(session, PERMISSION.admin)) return forbidden(c);
   c.set('orgId', session.activeOrgId);
@@ -93,7 +93,7 @@ async function assertMayChangeMember(c: AppContext, supabase: PostgrestClient, u
 
 // The global user/role routes are staff-only: dashboard.admin is an org-scoped grant and
 // must not reach cross-org user_roles mutation.
-const requireGlobalAdmin = factory.createMiddleware(async (c, next) => {
+const requireGlobalAdmin = factory.defineMiddleware(async (c, next) => {
   if (!c.get('session').isStaff) return forbidden(c);
   return next();
 });

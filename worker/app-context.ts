@@ -105,7 +105,7 @@ export function abort(response: Response): never {
 
 /** Route guard: 403 unless the session holds `permission` (or dashboard.admin). */
 export function requirePermission(permission: DashboardPermission): MiddlewareHandler<AppEnv> {
-  return factory.createMiddleware(async (c, next) => {
+  return factory.defineMiddleware(async (c, next) => {
     if (!hasPermission(c.get('session'), permission)) return forbidden(c);
     return next();
   });

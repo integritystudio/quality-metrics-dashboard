@@ -407,9 +407,6 @@ type WorkflowGraphProps = {
 export function WorkflowGraphView({ graph, onNodeClick, height = WORKFLOW_GRAPH_HEIGHT, selectedAgents, criticalPath, containerRef }: WorkflowGraphProps) {
   const containerStyle = { '--workflow-graph-height': `${height}px` } as React.CSSProperties;
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
-  // The explicit <Edge> is not redundant despite matching the default: without it
-  // the empty literal infers never[] and every setEdges call fails to typecheck.
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-arguments -- see above
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [layoutError, setLayoutError] = useState<string | null>(null);
   const [collapsedClusters, setCollapsedClusters] = useState<ReadonlySet<string>>(() => new Set());

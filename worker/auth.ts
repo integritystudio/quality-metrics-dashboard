@@ -302,7 +302,7 @@ function orgScopedSession(
   });
 }
 
-export const authenticate = factory.createMiddleware(async (c, next) => {
+export const authenticate = factory.defineMiddleware(async (c, next) => {
   const jwt = bearerToken(c);
   if (applyTestBypass(c, jwt)) return next();
   if (!jwt) return unauthorized(c);
