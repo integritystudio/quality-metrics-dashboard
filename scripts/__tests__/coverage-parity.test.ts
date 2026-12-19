@@ -2,7 +2,7 @@
  * DASHBOARD-AGGREGATE-DUAL-IMPL: `/api/coverage` is the dev route in development
  * and the `coverage:<period>:<inputKey>` KV key in production. The route once used
  * `filterJudgeEvaluations` inline; the sync used `filterRuleEvals`. One fixture
- * through both paths must now give the same value (CVG-RULE-FILTER).
+ * through both paths must now give the same value.
  */
 import { describe, it, expect } from 'vitest';
 import type { EvaluationResult } from '../../../src/backends/index.js';
@@ -14,7 +14,7 @@ import { kvValue, serveParityFixture, syncEachTest } from './support/parity-fixt
 const NOW = new Date('2026-10-09T12:00:00.000Z');
 
 const evaluations: EvaluationResult[] = [
-  // LLM judge evaluations — included
+  // LLM judge evaluations
   evaluation('r1', '2026-10-08T10:00:00.000Z', {
     evaluationName: 'relevance', scoreValue: 0.8, traceId: 'trace-a',
     evaluatorKind: 'llm',
@@ -23,7 +23,7 @@ const evaluations: EvaluationResult[] = [
     evaluationName: 'relevance', scoreValue: 0.6, traceId: 'trace-b',
     evaluatorKind: 'llm',
   }),
-  // Rule-based evaluation — excluded from coverage
+  // Rule-based evaluation, counted like any other kind
   evaluation('rule1', '2026-10-08T11:00:00.000Z', {
     evaluationName: 'tool_correctness', scoreValue: 1.0, traceId: 'trace-c',
     evaluatorKind: 'rule',
@@ -49,11 +49,10 @@ describe('coverage parity (DASHBOARD-AGGREGATE-DUAL-IMPL)', () => {
     expect(fromKv).toEqual(fromRoute);
   });
 
-  it('excludes rule-based evaluations from the matrix', async () => {
+  it('includes rule-based evaluations in the matrix', async () => {
     const res = await coverageRoutes.request('/coverage?period=7d&inputKey=traceId');
     const body = await res.json() as { metrics?: string[] };
-    // rule evals are excluded; tool_correctness (rule-only) should not appear
-    expect(body.metrics).not.toContain('tool_correctness');
+    expect(body.metrics).toContain('tool_correctness');
     expect(body.metrics).toContain('relevance');
   });
 });

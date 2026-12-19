@@ -378,36 +378,30 @@ describe('addRecentSession', () => {
   });
 });
 
-describe('coverage matrix rule-eval filter (CVG-RULE-FILTER)', () => {
-  /** Rule evals on trace-rule, LLM judge eval on trace-llm — only trace-llm should appear in the matrix. */
+describe('coverage matrix evaluator kinds', () => {
+  /** Rule evals on trace-rule, LLM judge eval on trace-llm: both count toward the matrix. */
   const RECENT = '2026-10-07T12:00:00.000Z';
 
-  it('excludes rule-based evaluations and their inputs from the coverage matrix', async () => {
+  it('counts rule-based and judge evaluations alike', async () => {
     const result = await compute([
       evaluation('rule eval', RECENT, { evaluationName: 'tool_correctness', traceId: 'trace-rule', evaluatorKind: RULE_EVALUATOR_TYPE }),
       evaluation('llm eval', RECENT, { evaluationName: FIXTURE_METRIC, traceId: 'trace-llm', evaluatorKind: 'llm' }),
     ]);
 
-    const kvKey = `coverage:7d:traceId`;
-    const matrix = entryValue<{ metrics: string[]; inputs: string[] }>(result, kvKey);
-    expect(matrix).toBeDefined();
+    const matrix = entryValue<{ metrics: string[]; inputs: string[] }>(result, `coverage:7d:traceId`);
     assertDefined(matrix);
-    expect(matrix.metrics).not.toContain('tool_correctness');
-    expect(matrix.inputs).not.toContain('trace-rule');
-    expect(matrix.metrics).toContain(FIXTURE_METRIC);
-    expect(matrix.inputs).toContain('trace-llm');
+    expect(matrix.metrics.toSorted()).toEqual([FIXTURE_METRIC, 'tool_correctness'].toSorted());
+    expect(matrix.inputs.toSorted()).toEqual(['trace-llm', 'trace-rule']);
   });
 
-  it('produces an empty matrix when all evaluations are rule-based', async () => {
+  it('builds the matrix from rule-based evaluations alone', async () => {
     const result = await compute([
       evaluation('rule only', RECENT, { evaluationName: 'tool_correctness', traceId: 'trace-rule', evaluatorKind: RULE_EVALUATOR_TYPE }),
     ]);
 
     const matrix = entryValue<{ metrics: string[]; inputs: string[]; overallCoveragePercent: number }>(result, `coverage:7d:traceId`);
-    expect(matrix).toBeDefined();
     assertDefined(matrix);
-    expect(matrix.metrics).toHaveLength(0);
-    expect(matrix.inputs).toHaveLength(0);
-    expect(matrix.overallCoveragePercent).toBe(0);
+    expect(matrix.metrics).toEqual(['tool_correctness']);
+    expect(matrix.inputs).toEqual(['trace-rule']);
   });
 });

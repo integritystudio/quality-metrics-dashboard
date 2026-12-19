@@ -28,10 +28,10 @@ afterAll(async () => {
 
 const JUDGE_EVALUATOR_TYPE = 'llm';
 const EXCLUDED_METRIC_TRACE = 'trace-4';
-/** Rule-based per-span evaluations, which the route drops from the coverage universe. */
+/** Rule-based per-span evaluations, which count toward coverage like any other kind. */
 const RULE_EVALUATOR_TYPE = 'rule';
 
-/** relevance judged on two traces, coherence on one, plus a rule eval the route must drop. */
+/** relevance judged on two traces, coherence on one, plus a rule eval on a third trace. */
 function serveCoverageEvals(): void {
   fixture.setEvals([
     { evaluationName: 'relevance', traceId: 'trace-1', sessionId: 'sess-1', evaluatorType: JUDGE_EVALUATOR_TYPE },
@@ -69,21 +69,22 @@ describe('GET /coverage', () => {
     expect(res.status).toBe(HttpStatus.Ok);
     const body = await res.json<CoverageResponse>();
     expect(body.period).toBe('7d');
-    expect(body.metrics.toSorted()).toEqual(['coherence', 'relevance']);
-    expect(body.inputs.toSorted()).toEqual(['trace-1', 'trace-2']);
+    expect(body.metrics.toSorted()).toEqual(['coherence', 'relevance', 'tool_correctness']);
+    expect(body.inputs.toSorted()).toEqual(['trace-1', 'trace-2', 'trace-3']);
     expect(body.counts).toHaveLength(body.metrics.length);
     for (const row of body.counts) expect(row).toHaveLength(body.inputs.length);
-    // 3 of the 4 metric x input cells are evaluated.
-    const evaluatedCells = 3;
+    // 4 of the 9 metric x input cells are evaluated.
+    const evaluatedCells = 4;
     const totalCells = body.metrics.length * body.inputs.length;
-    expect(body.overallCoveragePercent).toBe((evaluatedCells / totalCells) * PERCENT_MULTIPLIER);
+    // The parent rounds the percentage, and 4/9 does not divide evenly.
+    expect(body.overallCoveragePercent).toBeCloseTo((evaluatedCells / totalCells) * PERCENT_MULTIPLIER, 1);
   });
 
-  it('drops rule-based evaluations from the coverage universe', async () => {
+  it('counts rule-based evaluations toward coverage', async () => {
     const res = await coverageRoutes.request('/coverage?period=7d');
     const body = await res.json<CoverageResponse>();
-    expect(body.metrics).not.toContain('tool_correctness');
-    expect(body.inputs).not.toContain('trace-3');
+    expect(body.metrics).toContain('tool_correctness');
+    expect(body.inputs).toContain('trace-3');
   });
 
   it('drops the survival-fitness metrics and the inputs only they cover', async () => {
@@ -97,7 +98,7 @@ describe('GET /coverage', () => {
   it('keys inputs by session with inputKey=sessionId', async () => {
     const res = await coverageRoutes.request('/coverage?period=7d&inputKey=sessionId');
     const body = await res.json<CoverageResponse>();
-    expect(body.inputs).toEqual(['sess-1']);
+    expect(body.inputs.toSorted()).toEqual(['sess-1', 'sess-2']);
   });
 
   it('does not ship the dense cell list that breached the KV value limit', async () => {
