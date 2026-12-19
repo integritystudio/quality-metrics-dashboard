@@ -38,9 +38,13 @@ type TonedBarShapeProps = Omit<BarShapeProps, 'payload'> & {
   payload?: TonedDailyUsage;
 };
 
-/** Per-bar colour from the datum (Recharts 3 deprecates `Cell` in favour of `shape`). */
+/**
+ * Per-bar colour from the datum (Recharts 3 deprecates `Cell` in favour of `shape`).
+ * Every datum carries a `fill`; Recharts types `payload` as optional, so the normal
+ * tone stands in rather than handing `Rectangle` an `undefined` fill.
+ */
 function tonedBar(props: TonedBarShapeProps) {
-  return <Rectangle {...props} fill={props.payload?.fill} />;
+  return <Rectangle {...props} fill={props.payload?.fill ?? TONE_FILL.normal} />;
 }
 
 type DailyUsageChartProps = {
