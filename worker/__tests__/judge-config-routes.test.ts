@@ -1,11 +1,12 @@
 /**
- * /api/admin/judge: the org's specified judge. Reads come from Supabase; saves and removals go,
- * signed, to the provisioning receiver, which is the network boundary stood in for here.
+ * /api/admin/judge and /api/admin/judge/keys/:vendor: the org's specified judge. Reads come from
+ * Supabase `org_judge_configs` and `org_judge_keys`; saves and removals go, signed, to the
+ * provisioning receiver, which is the network boundary stood in for here.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import app from '../index.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../src/lib/http-constants.js';
-import { JUDGE_CONFIG_API_PATH } from '../../src/lib/validation/judge-config-schemas.js';
+import { JUDGE_CONFIG_API_PATH, JUDGE_KEY_API_PATH } from '../../src/lib/validation/judge-config-schemas.js';
 import { RECEIVER_HEADER, signReceiverMessage } from '../receiver-client.js';
 import { serveSignedSession } from './support/signed-session.js';
 import { NO_STAFF_USER_IDS, makeCtx, makeWorkerEnv } from './support/worker-env.js';
@@ -26,12 +27,22 @@ const { fetchMock, authHeaders, bearerToken } = serveSignedSession(AUTH0_ID);
 
 const json = (body: unknown, status: number = HttpStatus.Ok): Response => new Response(JSON.stringify(body), { status });
 
-/** Supabase as the auth middleware and the read route see it, and the receiver answering `receiverStatus`. Permissions follow the membership role. */
-type ServeOptions = { membershipRole?: string; configRows?: unknown[]; receiverStatus?: number; receiverBody?: unknown };
+/**
+ * Supabase as the auth middleware and the read routes see it, and the receiver answering
+ * `receiverStatus`. `configRows` is `org_judge_configs`; `keyRows` is `org_judge_keys`.
+ */
+type ServeOptions = {
+  membershipRole?: string;
+  configRows?: unknown[];
+  keyRows?: unknown[];
+  receiverStatus?: number;
+  receiverBody?: unknown;
+};
 
-function serve({ membershipRole = 'admin', configRows = [], receiverStatus = HttpStatus.Ok, receiverBody = { ok: true } }: ServeOptions = {}): { receiverCalls: ReceiverCall[]; configReads: string[] } {
+function serve({ membershipRole = 'admin', configRows = [], keyRows = [], receiverStatus = HttpStatus.Ok, receiverBody = { ok: true } }: ServeOptions = {}): { receiverCalls: ReceiverCall[]; configReads: string[]; keyReads: string[] } {
   const receiverCalls: ReceiverCall[] = [];
   const configReads: string[] = [];
+  const keyReads: string[] = [];
   fetchMock.mockImplementation((input: string | URL | Request, init?: RequestInit) => Promise.resolve(answer(input, init)));
   function answer(input: string | URL | Request, init?: RequestInit): Response {
     const url = input instanceof Request ? input.url : String(input);
@@ -48,9 +59,13 @@ function serve({ membershipRole = 'admin', configRows = [], receiverStatus = Htt
       configReads.push(decodeURIComponent(url));
       return json(configRows);
     }
+    if (url.includes('/rest/v1/org_judge_keys')) {
+      keyReads.push(decodeURIComponent(url));
+      return json(keyRows);
+    }
     return json(null);
   }
-  return { receiverCalls, configReads };
+  return { receiverCalls, configReads, keyReads };
 }
 
 function env(overrides: Record<string, unknown> = {}) {
@@ -64,8 +79,8 @@ function env(overrides: Record<string, unknown> = {}) {
   });
 }
 
-async function request(method: string, body?: unknown, bindings = env()): Promise<Response> {
-  return app.request(JUDGE_CONFIG_API_PATH, {
+async function request(method: string, path: string, body?: unknown, bindings = env()): Promise<Response> {
+  return app.request(path, {
     method,
     headers: { ...authHeaders(), [CONTENT_TYPE_HEADER]: ContentType.Json },
     ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -73,7 +88,8 @@ async function request(method: string, body?: unknown, bindings = env()): Promis
 }
 
 const SAVE = { provider: 'anthropic', model: MODEL, apiKey: PROVIDER_KEY };
-const STORED_ROW = { provider: 'anthropic', model: MODEL, key_preview: 'sk-...-key', updated_at: UPDATED_AT };
+const ACTIVE_ROW = { provider: 'anthropic', model: MODEL, updated_at: UPDATED_AT };
+const KEY_ROW = { provider: 'anthropic', key_preview: 'sk-...-key', updated_at: UPDATED_AT };
 
 beforeEach(() => {
   serve();
@@ -86,37 +102,57 @@ describe('signReceiverMessage', () => {
 });
 
 describe(`GET ${JUDGE_CONFIG_API_PATH}`, () => {
-  it('reports no judge when the org has no row', async () => {
-    const res = await request('GET');
+  it('reports no active judge and no keys when both tables are empty', async () => {
+    const res = await request('GET', JUDGE_CONFIG_API_PATH);
 
     expect(res.status).toBe(HttpStatus.Ok);
-    expect(await res.json()).toEqual({ configured: false });
+    expect(await res.json()).toEqual({ active: null, keys: [] });
   });
 
-  it('reports the stored provider, model and masked preview, read for the active org only', async () => {
-    const { configReads } = serve({ configRows: [STORED_ROW] });
+  it('reports the active model and stored keys, read for the active org only', async () => {
+    const { configReads, keyReads } = serve({ configRows: [ACTIVE_ROW], keyRows: [KEY_ROW] });
 
-    const res = await request('GET');
+    const res = await request('GET', JUDGE_CONFIG_API_PATH);
 
-    expect(await res.json()).toEqual({ configured: true, provider: 'anthropic', model: MODEL, keyPreview: 'sk-...-key', updatedAt: UPDATED_AT });
+    expect(await res.json()).toEqual({
+      active: { vendor: 'anthropic', model: MODEL },
+      keys: [{ vendor: 'anthropic', keyPreview: 'sk-...-key', updatedAt: UPDATED_AT }],
+    });
     expect(configReads).toEqual([expect.stringContaining(`organization_id=eq.${ORG_ID}`)]);
+    expect(keyReads).toEqual([expect.stringContaining(`organization_id=eq.${ORG_ID}`)]);
+  });
+
+  it('maps the grok provider slug to the x_ai vendor id', async () => {
+    serve({ configRows: [{ provider: 'grok', model: 'grok-4.6', updated_at: UPDATED_AT }], keyRows: [{ provider: 'grok', key_preview: KEY_ROW.key_preview, updated_at: UPDATED_AT }] });
+
+    const res = await request('GET', JUDGE_CONFIG_API_PATH);
+
+    expect(await res.json()).toMatchObject({ active: { vendor: 'x_ai', model: 'grok-4.6' }, keys: [{ vendor: 'x_ai' }] });
+  });
+
+  it('reports keys even when there is no active selection', async () => {
+    serve({ configRows: [], keyRows: [KEY_ROW] });
+
+    const res = await request('GET', JUDGE_CONFIG_API_PATH);
+
+    expect(await res.json()).toEqual({ active: null, keys: [{ vendor: 'anthropic', keyPreview: 'sk-...-key', updatedAt: UPDATED_AT }] });
   });
 
   it('refuses a session without dashboard.admin', async () => {
     serve({ membershipRole: 'member' });
 
-    expect((await request('GET')).status).toBe(HttpStatus.Forbidden);
+    expect((await request('GET', JUDGE_CONFIG_API_PATH)).status).toBe(HttpStatus.Forbidden);
   });
 });
 
 describe(`PUT ${JUDGE_CONFIG_API_PATH}`, () => {
   it('forwards the save to the receiver, signed, with the caller\'s token and the active org', async () => {
-    const { receiverCalls } = serve({ configRows: [STORED_ROW] });
+    const { receiverCalls } = serve({ configRows: [ACTIVE_ROW], keyRows: [KEY_ROW] });
 
-    const res = await request('PUT', SAVE);
+    const res = await request('PUT', JUDGE_CONFIG_API_PATH, SAVE);
 
     expect(res.status).toBe(HttpStatus.Ok);
-    expect(await res.json()).toMatchObject({ configured: true, model: MODEL });
+    expect(await res.json()).toMatchObject({ active: { model: MODEL }, keys: [{ vendor: 'anthropic' }] });
     expect(receiverCalls).toHaveLength(1);
     const [call] = receiverCalls;
     expect(call?.url).toBe(`${RECEIVER_URL}/inbox`);
@@ -127,19 +163,19 @@ describe(`PUT ${JUDGE_CONFIG_API_PATH}`, () => {
   });
 
   it('forwards an xAI judge to the receiver as grok', async () => {
-    const { receiverCalls } = serve({ configRows: [{ ...STORED_ROW, provider: 'grok', model: 'grok-4.6' }] });
+    const { receiverCalls } = serve({ configRows: [{ provider: 'grok', model: 'grok-4.6', updated_at: UPDATED_AT }], keyRows: [{ provider: 'grok', key_preview: null, updated_at: UPDATED_AT }] });
 
-    const res = await request('PUT', { ...SAVE, provider: 'grok', model: 'grok-4.6' });
+    const res = await request('PUT', JUDGE_CONFIG_API_PATH, { ...SAVE, provider: 'grok', model: 'grok-4.6' });
 
     expect(res.status).toBe(HttpStatus.Ok);
-    expect(await res.json()).toMatchObject({ configured: true, provider: 'grok', model: 'grok-4.6' });
+    expect(await res.json()).toMatchObject({ active: { vendor: 'x_ai', model: 'grok-4.6' } });
     expect(receiverCalls[0]?.body).toMatchObject({ action: 'set_judge_config', provider: 'grok', model: 'grok-4.6' });
   });
 
   it('never returns the provider key', async () => {
-    serve({ configRows: [STORED_ROW] });
+    serve({ configRows: [ACTIVE_ROW], keyRows: [KEY_ROW] });
 
-    const res = await request('PUT', SAVE);
+    const res = await request('PUT', JUDGE_CONFIG_API_PATH, SAVE);
 
     expect(await res.text()).not.toContain(PROVIDER_KEY);
   });
@@ -151,7 +187,7 @@ describe(`PUT ${JUDGE_CONFIG_API_PATH}`, () => {
   ])('rejects %s before calling the receiver', async (_label, body) => {
     const { receiverCalls } = serve();
 
-    expect((await request('PUT', body)).status).toBe(HttpStatus.BadRequest);
+    expect((await request('PUT', JUDGE_CONFIG_API_PATH, body)).status).toBe(HttpStatus.BadRequest);
     expect(receiverCalls).toEqual([]);
   });
 
@@ -163,18 +199,18 @@ describe(`PUT ${JUDGE_CONFIG_API_PATH}`, () => {
   ])('answers a receiver %i with %i', async (receiverStatus, expected) => {
     serve({ receiverStatus });
 
-    expect((await request('PUT', SAVE)).status).toBe(expected);
+    expect((await request('PUT', JUDGE_CONFIG_API_PATH, SAVE)).status).toBe(expected);
   });
 
   it('calls a bound receiver through its service binding, never the global fetch', async () => {
-    const { receiverCalls } = serve({ configRows: [STORED_ROW] });
+    const { receiverCalls } = serve({ configRows: [ACTIVE_ROW], keyRows: [KEY_ROW] });
     const bound: ReceiverCall[] = [];
     const binding = { fetch: vi.fn((input: string, init?: RequestInit) => {
       bound.push({ url: input, headers: new Headers(init?.headers), body: JSON.parse(typeof init?.body === 'string' ? init.body : 'null') as Record<string, unknown> });
       return Promise.resolve(json({ ok: true }));
     }) };
 
-    const res = await request('PUT', SAVE, env({ PROVISIONING_RECEIVER: binding }));
+    const res = await request('PUT', JUDGE_CONFIG_API_PATH, SAVE, env({ PROVISIONING_RECEIVER: binding }));
 
     expect(res.status).toBe(HttpStatus.Ok);
     expect(receiverCalls).toEqual([]);
@@ -189,7 +225,7 @@ describe(`PUT ${JUDGE_CONFIG_API_PATH}`, () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const binding = { fetch: vi.fn(() => Promise.reject(new Error('binding down'))) };
 
-    const res = await request('PUT', SAVE, env({ PROVISIONING_RECEIVER: binding }));
+    const res = await request('PUT', JUDGE_CONFIG_API_PATH, SAVE, env({ PROVISIONING_RECEIVER: binding }));
 
     expect(res.status).toBe(HttpStatus.BadGateway);
     expect(errors.mock.calls.flat().join(' ')).toContain('binding down');
@@ -197,9 +233,9 @@ describe(`PUT ${JUDGE_CONFIG_API_PATH}`, () => {
   });
 
   it('forwards a model change without a key as a save that names no api_key', async () => {
-    const { receiverCalls } = serve({ configRows: [STORED_ROW] });
+    const { receiverCalls } = serve({ configRows: [ACTIVE_ROW], keyRows: [KEY_ROW] });
 
-    const res = await request('PUT', { provider: 'anthropic', model: 'claude-sonnet-5-5' });
+    const res = await request('PUT', JUDGE_CONFIG_API_PATH, { provider: 'anthropic', model: 'claude-sonnet-5-5' });
 
     expect(res.status).toBe(HttpStatus.Ok);
     expect(receiverCalls[0]?.body).toEqual({ action: 'set_judge_config', jwt: bearerToken(), organization_id: ORG_ID, provider: 'anthropic', model: 'claude-sonnet-5-5' });
@@ -211,7 +247,7 @@ describe(`PUT ${JUDGE_CONFIG_API_PATH}`, () => {
   ])('answers 409 in its own words for the receiver\'s %s', async (code, message) => {
     serve({ receiverStatus: HttpStatus.Conflict, receiverBody: { error: 'receiver wording', code } });
 
-    const res = await request('PUT', { provider: 'anthropic', model: MODEL });
+    const res = await request('PUT', JUDGE_CONFIG_API_PATH, { provider: 'anthropic', model: MODEL });
 
     expect(res.status).toBe(HttpStatus.Conflict);
     expect(await res.json()).toEqual({ error: message });
@@ -221,14 +257,14 @@ describe(`PUT ${JUDGE_CONFIG_API_PATH}`, () => {
     serve({ receiverStatus: HttpStatus.Conflict, receiverBody: { error: 'no such user', code: 'USER_NOT_FOUND' } });
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    expect((await request('PUT', SAVE)).status).toBe(HttpStatus.BadGateway);
+    expect((await request('PUT', JUDGE_CONFIG_API_PATH, SAVE)).status).toBe(HttpStatus.BadGateway);
     errors.mockRestore();
   });
 
   it('answers 503 and sends nothing when the receiver is not configured', async () => {
     const { receiverCalls } = serve();
 
-    const res = await request('PUT', SAVE, env({ PROVISIONING_SIGNING_SECRET: undefined }));
+    const res = await request('PUT', JUDGE_CONFIG_API_PATH, SAVE, env({ PROVISIONING_SIGNING_SECRET: undefined }));
 
     expect(res.status).toBe(HttpStatus.ServiceUnavailable);
     expect(receiverCalls).toEqual([]);
@@ -237,18 +273,97 @@ describe(`PUT ${JUDGE_CONFIG_API_PATH}`, () => {
   it('refuses a session without dashboard.admin before reading the body', async () => {
     const { receiverCalls } = serve({ membershipRole: 'member' });
 
-    expect((await request('PUT', SAVE)).status).toBe(HttpStatus.Forbidden);
+    expect((await request('PUT', JUDGE_CONFIG_API_PATH, SAVE)).status).toBe(HttpStatus.Forbidden);
     expect(receiverCalls).toEqual([]);
   });
 });
 
 describe(`DELETE ${JUDGE_CONFIG_API_PATH}`, () => {
-  it('forwards the removal for the active org and answers 204', async () => {
+  it('forwards the clear for the active org and answers 204', async () => {
     const { receiverCalls } = serve();
 
-    const res = await request('DELETE');
+    const res = await request('DELETE', JUDGE_CONFIG_API_PATH);
 
     expect(res.status).toBe(HttpStatus.NoContent);
     expect(receiverCalls.map(({ body }) => body)).toEqual([{ action: 'clear_judge_config', jwt: bearerToken(), organization_id: ORG_ID }]);
+  });
+});
+
+describe(`PUT ${JUDGE_KEY_API_PATH}/:vendor`, () => {
+  it('forwards set_judge_key to the receiver with the vendor and key, then returns the refreshed view', async () => {
+    const { receiverCalls } = serve({ keyRows: [{ provider: 'anthropic', key_preview: 'sk-...-key', updated_at: UPDATED_AT }] });
+
+    const res = await request('PUT', `${JUDGE_KEY_API_PATH}/anthropic`, { apiKey: PROVIDER_KEY });
+
+    expect(res.status).toBe(HttpStatus.Ok);
+    expect(await res.json()).toMatchObject({ active: null, keys: [{ vendor: 'anthropic' }] });
+    expect(receiverCalls).toHaveLength(1);
+    expect(receiverCalls[0]?.body).toEqual({ action: 'set_judge_key', jwt: bearerToken(), organization_id: ORG_ID, vendor: 'anthropic', api_key: PROVIDER_KEY });
+  });
+
+  it('forwards set_judge_key for x_ai vendor', async () => {
+    const { receiverCalls } = serve({ keyRows: [{ provider: 'grok', key_preview: null, updated_at: UPDATED_AT }] });
+
+    await request('PUT', `${JUDGE_KEY_API_PATH}/x_ai`, { apiKey: PROVIDER_KEY });
+
+    expect(receiverCalls[0]?.body).toMatchObject({ action: 'set_judge_key', vendor: 'x_ai' });
+  });
+
+  it('refuses an unknown vendor with 400 before calling the receiver', async () => {
+    const { receiverCalls } = serve();
+
+    const res = await request('PUT', `${JUDGE_KEY_API_PATH}/gemini`, { apiKey: PROVIDER_KEY });
+
+    expect(res.status).toBe(HttpStatus.BadRequest);
+    expect(receiverCalls).toEqual([]);
+  });
+
+  it('refuses an empty key with 400 before calling the receiver', async () => {
+    const { receiverCalls } = serve();
+
+    const res = await request('PUT', `${JUDGE_KEY_API_PATH}/anthropic`, { apiKey: '   ' });
+
+    expect(res.status).toBe(HttpStatus.BadRequest);
+    expect(receiverCalls).toEqual([]);
+  });
+
+  it('refuses a session without dashboard.admin', async () => {
+    serve({ membershipRole: 'member' });
+
+    expect((await request('PUT', `${JUDGE_KEY_API_PATH}/anthropic`, { apiKey: PROVIDER_KEY })).status).toBe(HttpStatus.Forbidden);
+  });
+});
+
+describe(`DELETE ${JUDGE_KEY_API_PATH}/:vendor`, () => {
+  it('forwards delete_judge_key to the receiver and answers 204', async () => {
+    const { receiverCalls } = serve();
+
+    const res = await request('DELETE', `${JUDGE_KEY_API_PATH}/anthropic`);
+
+    expect(res.status).toBe(HttpStatus.NoContent);
+    expect(receiverCalls[0]?.body).toEqual({ action: 'delete_judge_key', jwt: bearerToken(), organization_id: ORG_ID, vendor: 'anthropic' });
+  });
+
+  it('forwards delete_judge_key for x_ai', async () => {
+    const { receiverCalls } = serve();
+
+    await request('DELETE', `${JUDGE_KEY_API_PATH}/x_ai`);
+
+    expect(receiverCalls[0]?.body).toMatchObject({ action: 'delete_judge_key', vendor: 'x_ai' });
+  });
+
+  it('refuses an unknown vendor with 400 before calling the receiver', async () => {
+    const { receiverCalls } = serve();
+
+    const res = await request('DELETE', `${JUDGE_KEY_API_PATH}/unknown`);
+
+    expect(res.status).toBe(HttpStatus.BadRequest);
+    expect(receiverCalls).toEqual([]);
+  });
+
+  it('refuses a session without dashboard.admin', async () => {
+    serve({ membershipRole: 'member' });
+
+    expect((await request('DELETE', `${JUDGE_KEY_API_PATH}/anthropic`)).status).toBe(HttpStatus.Forbidden);
   });
 });

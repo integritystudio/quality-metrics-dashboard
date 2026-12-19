@@ -1,12 +1,13 @@
 /**
  * JudgeSettingsPage against the real useApiQuery + react-query + apiFetch stack. Substituted:
  * `useAuth`, `window.confirm`, and `fetch`, backed by an in-memory fake of `/api/admin/judge`
- * that keeps the config a save writes, so the page's refetch shows what the worker would.
+ * and `/api/admin/judge/keys/:vendor` that keeps the view a mutation writes, so the page's
+ * refetch shows what the worker would.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { JudgeSettingsPage } from '../pages/JudgeSettingsPage.js';
-import { JUDGE_CONFIG_API_PATH, type JudgeConfig } from '../lib/validation/judge-config-schemas.js';
+import { JUDGE_CONFIG_API_PATH, JUDGE_KEY_API_PATH, type JudgeConfigView } from '../lib/validation/judge-config-schemas.js';
 import { TEST_ACCESS_TOKEN, makeQueryWrapper } from './support/query-harness.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../lib/http-constants.js';
 import { MODEL_PRICING, MODEL_PRICING_METADATA } from 'observability-toolkit-model-catalog';
@@ -30,28 +31,65 @@ const MODEL = 'claude-haiku-5-5';
 const UPDATED_AT = '2026-11-22T10:00:00.000000+00:00';
 const FORBIDDEN_MESSAGE = 'Only an org owner or admin may change the judge';
 
-type Sent = { method: string; body: unknown };
+type Sent = { method: string; url: string; body: unknown };
 
-const UNCONFIGURED: JudgeConfig = { configured: false };
+const UNCONFIGURED: JudgeConfigView = { active: null, keys: [] };
 
-function startFakeWorker({ initial = UNCONFIGURED, refuseWith }: { initial?: JudgeConfig; refuseWith?: number } = {}) {
-  let config: JudgeConfig = initial;
+function startFakeWorker({ initial = UNCONFIGURED, refuseWith }: { initial?: JudgeConfigView; refuseWith?: number } = {}) {
+  let view: JudgeConfigView = initial;
   const sent: Sent[] = [];
   const json = (body: unknown, status: number = HttpStatus.Ok) => new Response(JSON.stringify(body), { status, headers: { [CONTENT_TYPE_HEADER]: ContentType.Json } });
 
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
-    if (url !== JUDGE_CONFIG_API_PATH) return Promise.resolve(json({ error: 'not found' }, HttpStatus.NotFound));
-    if (method === 'GET') return Promise.resolve(json(config));
-    sent.push({ method, body: typeof init?.body === 'string' ? JSON.parse(init.body) as unknown : undefined });
-    if (refuseWith) return Promise.resolve(json({ error: FORBIDDEN_MESSAGE }, refuseWith));
-    if (method === 'PUT') {
-      const { provider, model } = sent.at(-1)?.body as { provider: 'anthropic' | 'openai' | 'grok'; model: string };
-      config = { configured: true, provider, model, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT };
-      return Promise.resolve(json(config));
+    const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+
+    if (method === 'GET' && url === JUDGE_CONFIG_API_PATH) return Promise.resolve(json(view));
+
+    // Per-vendor key routes
+    if (url.startsWith(JUDGE_KEY_API_PATH + '/')) {
+      const vendor = url.slice(JUDGE_KEY_API_PATH.length + 1) as 'anthropic' | 'openai' | 'x_ai';
+      sent.push({ method, url, body });
+      if (refuseWith) return Promise.resolve(json({ error: FORBIDDEN_MESSAGE }, refuseWith));
+      if (method === 'PUT') {
+        // Replace key for this vendor
+        view = {
+          ...view,
+          keys: view.keys.some((k) => k.vendor === vendor)
+            ? view.keys.map((k) => k.vendor === vendor ? { ...k, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT } : k)
+            : [...view.keys, { vendor, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT }],
+        };
+        return Promise.resolve(json(view));
+      }
+      if (method === 'DELETE') {
+        view = { active: view.active?.vendor === vendor ? null : view.active, keys: view.keys.filter((k) => k.vendor !== vendor) };
+        return Promise.resolve(new Response(null, { status: HttpStatus.NoContent }));
+      }
+      return Promise.resolve(json({ error: 'not found' }, HttpStatus.NotFound));
     }
-    config = { configured: false };
-    return Promise.resolve(new Response(null, { status: HttpStatus.NoContent }));
+
+    // Main judge config route
+    if (url === JUDGE_CONFIG_API_PATH) {
+      sent.push({ method, url, body });
+      if (refuseWith) return Promise.resolve(json({ error: FORBIDDEN_MESSAGE }, refuseWith));
+      if (method === 'PUT') {
+        const { provider, model } = body as { provider: 'anthropic' | 'openai' | 'grok'; model: string };
+        const vendor = provider === 'grok' ? 'x_ai' : (provider as 'anthropic' | 'openai');
+        view = {
+          active: { vendor, model },
+          keys: view.keys.some((k) => k.vendor === vendor)
+            ? view.keys
+            : [...view.keys, { vendor, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT }],
+        };
+        return Promise.resolve(json(view));
+      }
+      if (method === 'DELETE') {
+        view = { active: null, keys: view.keys };
+        return Promise.resolve(new Response(null, { status: HttpStatus.NoContent }));
+      }
+    }
+
+    return Promise.resolve(json({ error: 'not found' }, HttpStatus.NotFound));
   });
   return { sent };
 }
@@ -64,7 +102,12 @@ function renderPage() {
 const keyInput = () => screen.getByLabelText(/API key$/);
 const queryKeyInput = () => screen.queryByLabelText(/API key$/);
 const submitForm = () => fireEvent.submit(screen.getByRole('form', { name: 'Judge settings' }));
-const STORED_XAI: JudgeConfig = { configured: true, provider: 'grok', model: 'grok-4.6', keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT };
+
+const STORED_XAI: JudgeConfigView = {
+  active: { vendor: 'x_ai', model: 'grok-4.6' },
+  keys: [{ vendor: 'x_ai', keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT }],
+};
+
 const providerSelect = () => screen.getByLabelText('Provider');
 const modelRadio = (model: string) => screen.getByRole('radio', { name: new RegExp(`^${model.replaceAll('.', String.raw`\.`)}( |$)`) });
 const modelValues = () => screen.getAllByRole('radio').map((radio) => (radio as HTMLInputElement).value);
@@ -102,11 +145,12 @@ describe('JudgeSettingsPage', () => {
     chooseAndSubmit('anthropic', MODEL, PROVIDER_KEY);
 
     await screen.findByText(KEY_PREVIEW);
-    expect(sent).toEqual([{ method: 'PUT', body: { provider: 'anthropic', model: MODEL, apiKey: PROVIDER_KEY } }]);
+    expect(sent).toEqual([{ method: 'PUT', url: JUDGE_CONFIG_API_PATH, body: { provider: 'anthropic', model: MODEL, apiKey: PROVIDER_KEY } }]);
     expect(document.body.textContent).not.toContain(PROVIDER_KEY);
-    // The provider now has a key, so the field is gone until it is asked for.
+    // The provider now has a key, so the field is gone. The stored key card shows Replace key.
     await waitFor(() => expect(queryKeyInput()).toBeNull());
-    expect(screen.getByRole('button', { name: 'Replace key' })).toBeInTheDocument();
+    // Replace key is now on the stored key card only (no longer in the model form).
+    expect(screen.getAllByRole('button', { name: 'Replace key' })).toHaveLength(1);
   });
 
   it('masks the key as it is typed', async () => {
@@ -128,6 +172,7 @@ describe('JudgeSettingsPage', () => {
   it('changes the model on the stored provider without asking for or sending a key', async () => {
     const { sent } = startFakeWorker({ initial: STORED_XAI });
     renderPage();
+    // The model form defaults to the active vendor's provider (xAI → grok).
     await screen.findByText('A key is stored for xAI. Choosing another model keeps it.');
 
     expect(providerSelect()).toHaveValue('grok');
@@ -135,31 +180,50 @@ describe('JudgeSettingsPage', () => {
     fireEvent.click(modelRadio('grok-4.20'));
     submitForm();
 
-    await waitFor(() => expect(sent).toEqual([{ method: 'PUT', body: { provider: 'grok', model: 'grok-4.20' } }]));
+    await waitFor(() => expect(sent).toEqual([{ method: 'PUT', url: JUDGE_CONFIG_API_PATH, body: { provider: 'grok', model: 'grok-4.20' } }]));
   });
 
-  it('shows the key field after Replace key, and sends the new key', async () => {
+  it('shows the Replace key button on the stored key card, not in the model form', async () => {
+    // The model form no longer shows "Replace key"; only the stored key card does.
+    // Key replacement and model selection are now separate operations.
+    startFakeWorker({ initial: STORED_XAI });
+    renderPage();
+
+    // The stored key card has a Replace key button.
+    expect(await screen.findByRole('button', { name: 'Replace key' })).toBeInTheDocument();
+    // The model form does not show a key input (there is a key stored for grok / xAI).
+    expect(queryKeyInput()).toBeNull();
+    // The model form shows "A key is stored for xAI".
+    expect(screen.getByText('A key is stored for xAI. Choosing another model keeps it.')).toBeInTheDocument();
+  });
+
+  it('replaces one vendor\'s key inline via the Replace key button on its stored key card', async () => {
     const { sent } = startFakeWorker({ initial: STORED_XAI });
     renderPage();
 
+    // The stored key card has the only "Replace key" button (the model form no longer has one).
     fireEvent.click(await screen.findByRole('button', { name: 'Replace key' }));
-    expect(screen.getByText(/Saving replaces the stored xAI key/)).toBeInTheDocument();
-    fireEvent.click(modelRadio('grok-4.6'));
-    submitWithKey(PROVIDER_KEY);
 
-    await waitFor(() => expect(sent).toEqual([{ method: 'PUT', body: { provider: 'grok', model: 'grok-4.6', apiKey: PROVIDER_KEY } }]));
-    await waitFor(() => expect(queryKeyInput()).toBeNull());
+    // The inline replace form appears.
+    const replaceForm = await screen.findByRole('form', { name: 'Replace xAI key' });
+    const keyField = replaceForm.querySelector('input[type="password"]') as HTMLInputElement;
+    fireEvent.change(keyField, { target: { value: PROVIDER_KEY } });
+    fireEvent.submit(replaceForm);
+
+    await waitFor(() => expect(sent).toEqual([{ method: 'PUT', url: `${JUDGE_KEY_API_PATH}/x_ai`, body: { apiKey: PROVIDER_KEY } }]));
   });
 
-  it('asks for a key for a provider that has none, and says which stored key it replaces', async () => {
+  it('asks for a key for a provider that has none, and says the other key is not changed', async () => {
     const { sent } = startFakeWorker({ initial: STORED_XAI });
     renderPage();
+    // Model form starts at xAI (the active vendor) showing no key input.
     await screen.findByText('A key is stored for xAI. Choosing another model keeps it.');
 
+    // Switching to anthropic (no key stored) shows the key input.
     fireEvent.change(providerSelect(), { target: { value: 'anthropic' } });
 
     expect(keyInput()).toBeInTheDocument();
-    expect(screen.getByText(/One key is held at a time: saving replaces the stored xAI key/)).toBeInTheDocument();
+    expect(screen.getByText(/Saving adds a Anthropic key; the xAI key is not changed/)).toBeInTheDocument();
     fireEvent.click(modelRadio(MODEL));
     submitForm();
     expect(await screen.findByRole('alert')).toHaveTextContent('Paste the provider');
@@ -174,8 +238,8 @@ describe('JudgeSettingsPage', () => {
     chooseAndSubmit('grok', 'grok-4.6', PROVIDER_KEY);
 
     await screen.findByText(KEY_PREVIEW);
-    expect(sent).toEqual([{ method: 'PUT', body: { provider: 'grok', model: 'grok-4.6', apiKey: PROVIDER_KEY } }]);
-    expect(screen.getByText('Provider', { selector: 'dt' }).nextElementSibling).toHaveTextContent('xAI');
+    expect(sent).toEqual([{ method: 'PUT', url: JUDGE_CONFIG_API_PATH, body: { provider: 'grok', model: 'grok-4.6', apiKey: PROVIDER_KEY } }]);
+    expect(screen.getByText('Active provider', { selector: 'dt' }).nextElementSibling).toHaveTextContent('xAI');
   });
 
   it('fills the model list from the chosen provider only, priced, without retired models', async () => {
@@ -243,15 +307,15 @@ describe('JudgeSettingsPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(FORBIDDEN_MESSAGE);
   });
 
-  it('removes the key after confirmation', async () => {
-    const { sent } = startFakeWorker({ initial: { configured: true, provider: 'anthropic', model: MODEL, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT } });
+  it('removes a vendor\'s key after confirmation', async () => {
+    const { sent } = startFakeWorker({ initial: { active: { vendor: 'anthropic', model: MODEL }, keys: [{ vendor: 'anthropic', keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT }] } });
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     renderPage();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Remove key' }));
 
     await screen.findByText('No judge key is stored for this organization.');
-    expect(sent).toEqual([{ method: 'DELETE', body: undefined }]);
+    expect(sent).toEqual([{ method: 'DELETE', url: `${JUDGE_KEY_API_PATH}/anthropic`, body: undefined }]);
   });
 
   describe('model marks', () => {
@@ -263,7 +327,10 @@ describe('JudgeSettingsPage', () => {
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(now);
     };
-    const STORED_ANTHROPIC: JudgeConfig = { configured: true, provider: 'anthropic', model: MODEL, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT };
+    const STORED_ANTHROPIC: JudgeConfigView = {
+      active: { vendor: 'anthropic', model: MODEL },
+      keys: [{ vendor: 'anthropic', keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT }],
+    };
     const UNSCHEDULED = /saved but does not run in the scheduled pipeline/;
 
     afterEach(() => { vi.useRealTimers(); });
@@ -340,7 +407,7 @@ describe('JudgeSettingsPage', () => {
   });
 
   it('sends nothing when the removal is not confirmed', async () => {
-    const { sent } = startFakeWorker({ initial: { configured: true, provider: 'anthropic', model: MODEL, keyPreview: null, updatedAt: UPDATED_AT } });
+    const { sent } = startFakeWorker({ initial: { active: { vendor: 'anthropic', model: MODEL }, keys: [{ vendor: 'anthropic', keyPreview: null, updatedAt: UPDATED_AT }] } });
     vi.spyOn(window, 'confirm').mockReturnValue(false);
     renderPage();
 

@@ -6,17 +6,26 @@
  *
  * The provider list and model pattern repeat the receiver's (`services/api-provisioning-receiver/
  * src/schemas.ts`) and the `org_judge_configs` CHECK constraints: three deployables, no shared
- * package. Change all three together.
+ * package. Change all three together. JUDGE_VENDORS repeats the receiver's JUDGE_VENDORS constant
+ * and the `org_judge_keys` table's CHECK constraint (vendor id `x_ai`, never the gateway slug
+ * `grok`).
  */
 import { z } from 'zod';
 import { SupabaseTimestampSchema } from './auth-schemas.js';
 
 /** The worker route the settings page reads and writes. */
 export const JUDGE_CONFIG_API_PATH = '/api/admin/judge';
+/** Per-vendor key routes: `${JUDGE_KEY_API_PATH}/:vendor`. */
+export const JUDGE_KEY_API_PATH = `${JUDGE_CONFIG_API_PATH}/keys`;
 
 export const JUDGE_PROVIDERS = ['anthropic', 'openai', 'grok'] as const; // AI Gateway's slugs; `grok` is xAI
 export const JudgeProviderSchema = z.enum(JUDGE_PROVIDERS);
 export type JudgeProvider = z.infer<typeof JudgeProviderSchema>;
+
+/** The vendor id: `x_ai` for xAI (not the gateway slug `grok`). Repeats the receiver's JUDGE_VENDORS. */
+export const JUDGE_VENDORS = ['anthropic', 'openai', 'x_ai'] as const;
+export const JudgeVendorIdSchema = z.enum(JUDGE_VENDORS);
+export type JudgeVendorId = z.infer<typeof JudgeVendorIdSchema>;
 
 export const JUDGE_MODEL_ID_PATTERN = /^[a-z0-9][a-z0-9.:-]{0,127}$/;
 export const MAX_JUDGE_API_KEY_LENGTH = 512;
@@ -31,22 +40,42 @@ export const SetJudgeConfigRequestSchema = z.object({
 });
 export type SetJudgeConfigRequest = z.infer<typeof SetJudgeConfigRequestSchema>;
 
+/** A `SET_JUDGE_KEY` inbox request: one vendor's key (the active model stays). */
+export const SetJudgeKeyRequestSchema = z.object({
+  apiKey: z.string().trim().min(1).max(MAX_JUDGE_API_KEY_LENGTH),
+});
+export type SetJudgeKeyRequest = z.infer<typeof SetJudgeKeyRequestSchema>;
+
 /** An `org_judge_configs` row as the worker selects it. */
 export const JudgeConfigRowSchema = z.object({
   provider: JudgeProviderSchema,
   model: z.string(),
+  updated_at: SupabaseTimestampSchema,
+});
+
+/** An `org_judge_keys` row as the worker selects it. */
+export const JudgeKeyRowSchema = z.object({
+  provider: JudgeProviderSchema,
   key_preview: z.string().nullable(),
   updated_at: SupabaseTimestampSchema,
 });
 
-export const JudgeConfigSchema = z.discriminatedUnion('configured', [
-  z.object({ configured: z.literal(false) }),
-  z.object({
-    configured: z.literal(true),
-    provider: JudgeProviderSchema,
-    model: z.string(),
-    keyPreview: z.string().nullable(),
-    updatedAt: SupabaseTimestampSchema,
-  }),
-]);
-export type JudgeConfig = z.infer<typeof JudgeConfigSchema>;
+/** One stored key record, as the GET response and the page exchange it. */
+export const JudgeKeyRecordSchema = z.object({
+  vendor: JudgeVendorIdSchema,
+  keyPreview: z.string().nullable(),
+  updatedAt: SupabaseTimestampSchema,
+});
+export type JudgeKeyRecord = z.infer<typeof JudgeKeyRecordSchema>;
+
+/**
+ * The GET response: the active selection and every stored key. `active` is null when the org has
+ * chosen no judge; `keys` is empty when it holds no keys. A key may exist without an active
+ * selection (the selection was cleared), and an active selection always has a matching key (the
+ * foreign key ensures it).
+ */
+export const JudgeConfigViewSchema = z.object({
+  active: z.object({ vendor: JudgeVendorIdSchema, model: z.string() }).nullable(),
+  keys: z.array(JudgeKeyRecordSchema),
+});
+export type JudgeConfigView = z.infer<typeof JudgeConfigViewSchema>;

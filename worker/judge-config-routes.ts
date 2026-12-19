@@ -1,14 +1,25 @@
 /**
  * `/api/admin/judge`: the active org's specified judge (parent docs/roadmap/judge-model-tiers.md,
- * Phase 4). A read comes straight from Supabase `org_judge_configs`; a save or removal is
- * forwarded, signed and with the caller's own Auth0 token, to the parent's
+ * Phase 4). A read comes straight from Supabase `org_judge_configs` and `org_judge_keys`; a save
+ * or removal is forwarded, signed and with the caller's own Auth0 token, to the parent's
  * api-provisioning-receiver, which checks the caller's membership again and alone holds the
  * credential that writes keys into AI Gateway. The provider key passes through in the save
  * request and is never stored, logged or echoed here.
  */
 import type { Hono } from 'hono';
 import { HttpStatus } from '../src/lib/http-constants.js';
-import { JUDGE_CONFIG_API_PATH, JudgeConfigRowSchema, SetJudgeConfigRequestSchema, type JudgeConfig } from '../src/lib/validation/judge-config-schemas.js';
+import {
+  JUDGE_CONFIG_API_PATH,
+  JUDGE_KEY_API_PATH,
+  JUDGE_PROVIDERS,
+  JUDGE_VENDORS,
+  JudgeConfigRowSchema,
+  JudgeKeyRowSchema,
+  SetJudgeConfigRequestSchema,
+  SetJudgeKeyRequestSchema,
+  type JudgeConfigView,
+  type JudgeVendorId,
+} from '../src/lib/validation/judge-config-schemas.js';
 import { requireOrgAdmin } from './admin-routes.js';
 import { internalError, parseRows, readJsonBody, unauthorized, type AppContext, type AppEnv } from './app-context.js';
 import { bearerToken } from './auth.js';
@@ -25,11 +36,29 @@ import {
 } from './error-messages.js';
 
 const JUDGE_CONFIGS_TABLE = 'org_judge_configs';
+const JUDGE_KEYS_TABLE = 'org_judge_keys';
 
 const RECEIVER_ACTION = {
   SET: 'set_judge_config',
   CLEAR: 'clear_judge_config',
+  SET_KEY: 'set_judge_key',
+  DELETE_KEY: 'delete_judge_key',
 } as const;
+
+/**
+ * Maps an AI Gateway provider slug to the vendor id clients use. Repeats the receiver's
+ * `vendorOfProvider` logic: `grok` is xAI's gateway slug, `x_ai` is its vendor id.
+ */
+const VENDOR_OF_PROVIDER: Record<(typeof JUDGE_PROVIDERS)[number], JudgeVendorId> = {
+  anthropic: 'anthropic',
+  openai: 'openai',
+  grok: 'x_ai',
+};
+
+/** True when `vendor` is a valid judge vendor id; narrows its type. */
+function isJudgeVendorId(vendor: string): vendor is JudgeVendorId {
+  return (JUDGE_VENDORS as readonly string[]).includes(vendor);
+}
 
 /** The receiver's 409 codes this worker words for the page; any other 409 is a 502 like the rest. */
 const RECEIVER_CONFLICT_MESSAGE: Record<string, string> = {
@@ -73,21 +102,41 @@ async function forward(c: AppContext, action: string, fields: Record<string, unk
   return { ok: false, response: c.json({ error: ERR_JUDGE_CONFIG_FAILED }, HttpStatus.BadGateway) };
 }
 
-async function readJudgeConfig(c: AppContext): Promise<JudgeConfig | null> {
-  const { data, error } = await db(c.env).from(JUDGE_CONFIGS_TABLE)
-    .select('provider,model,key_preview,updated_at')
-    .eq('organization_id', c.get('orgId'))
-    .limit(1);
-  if (error) return null;
-  const [row] = parseRows(JudgeConfigRowSchema, data);
-  if (!row) return { configured: false };
-  return { configured: true, provider: row.provider, model: row.model, keyPreview: row.key_preview, updatedAt: row.updated_at };
+/**
+ * Reads the org's active judge and all its stored keys from Supabase. Returns null on a read
+ * failure (the caller returns a 500).
+ */
+async function readJudgeConfigView(c: AppContext): Promise<JudgeConfigView | null> {
+  const orgId = c.get('orgId');
+  const [activeResult, keysResult] = await Promise.all([
+    db(c.env).from(JUDGE_CONFIGS_TABLE)
+      .select('provider,model,updated_at')
+      .eq('organization_id', orgId)
+      .limit(1),
+    db(c.env).from(JUDGE_KEYS_TABLE)
+      .select('provider,key_preview,updated_at')
+      .eq('organization_id', orgId)
+      .order('provider'),
+  ]);
+  if (activeResult.error || keysResult.error) return null;
+
+  const [activeRow] = parseRows(JudgeConfigRowSchema, activeResult.data);
+  const keyRows = parseRows(JudgeKeyRowSchema, keysResult.data);
+
+  return {
+    active: activeRow ? { vendor: VENDOR_OF_PROVIDER[activeRow.provider], model: activeRow.model } : null,
+    keys: keyRows.map(({ provider, key_preview, updated_at }) => ({
+      vendor: VENDOR_OF_PROVIDER[provider],
+      keyPreview: key_preview,
+      updatedAt: updated_at,
+    })),
+  };
 }
 
 export function registerJudgeConfigRoutes(app: Hono<AppEnv>): void {
   app.get(JUDGE_CONFIG_API_PATH, requireOrgAdmin, async (c) => {
-    const config = await readJudgeConfig(c);
-    return config ? c.json(config) : internalError(c, ERR_FETCH_JUDGE_CONFIG);
+    const view = await readJudgeConfigView(c);
+    return view ? c.json(view) : internalError(c, ERR_FETCH_JUDGE_CONFIG);
   });
 
   app.put(JUDGE_CONFIG_API_PATH, requireOrgAdmin, async (c) => {
@@ -95,14 +144,40 @@ export function registerJudgeConfigRoutes(app: Hono<AppEnv>): void {
     const outcome = await forward(c, RECEIVER_ACTION.SET, { provider, model, ...(apiKey !== undefined && { api_key: apiKey }) });
     if (!outcome.ok) return outcome.response;
     logAuditEvent(c, 'judge_config.set', c.get('session').appUserId, { organizationId: c.get('orgId') });
-    const config = await readJudgeConfig(c);
-    return config ? c.json(config) : internalError(c, ERR_FETCH_JUDGE_CONFIG);
+    const view = await readJudgeConfigView(c);
+    return view ? c.json(view) : internalError(c, ERR_FETCH_JUDGE_CONFIG);
   });
 
   app.delete(JUDGE_CONFIG_API_PATH, requireOrgAdmin, async (c) => {
     const outcome = await forward(c, RECEIVER_ACTION.CLEAR, {});
     if (!outcome.ok) return outcome.response;
     logAuditEvent(c, 'judge_config.clear', c.get('session').appUserId, { organizationId: c.get('orgId') });
+    return c.body(null, HttpStatus.NoContent);
+  });
+
+  /** `PUT /api/admin/judge/keys/:vendor`: store or replace one vendor's key; active model unchanged. */
+  app.put(`${JUDGE_KEY_API_PATH}/:vendor`, requireOrgAdmin, async (c) => {
+    const vendor = c.req.param('vendor');
+    if (!isJudgeVendorId(vendor)) {
+      return c.json({ error: ERR_JUDGE_CONFIG_FAILED }, HttpStatus.BadRequest);
+    }
+    const { apiKey } = await readJsonBody(c, SetJudgeKeyRequestSchema);
+    const outcome = await forward(c, RECEIVER_ACTION.SET_KEY, { vendor, api_key: apiKey });
+    if (!outcome.ok) return outcome.response;
+    logAuditEvent(c, 'judge_config.key_set', c.get('session').appUserId, { organizationId: c.get('orgId') });
+    const view = await readJudgeConfigView(c);
+    return view ? c.json(view) : internalError(c, ERR_FETCH_JUDGE_CONFIG);
+  });
+
+  /** `DELETE /api/admin/judge/keys/:vendor`: remove one vendor's key; clears the active selection when it named this vendor. */
+  app.delete(`${JUDGE_KEY_API_PATH}/:vendor`, requireOrgAdmin, async (c) => {
+    const vendor = c.req.param('vendor');
+    if (!isJudgeVendorId(vendor)) {
+      return c.json({ error: ERR_JUDGE_CONFIG_FAILED }, HttpStatus.BadRequest);
+    }
+    const outcome = await forward(c, RECEIVER_ACTION.DELETE_KEY, { vendor });
+    if (!outcome.ok) return outcome.response;
+    logAuditEvent(c, 'judge_config.key_removed', c.get('session').appUserId, { organizationId: c.get('orgId') });
     return c.body(null, HttpStatus.NoContent);
   });
 }
