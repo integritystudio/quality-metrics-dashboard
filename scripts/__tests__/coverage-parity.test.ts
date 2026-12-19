@@ -1,8 +1,8 @@
 /**
  * DASHBOARD-AGGREGATE-DUAL-IMPL: `/api/coverage` is the dev route in development
- * and the `coverage:<period>:<inputKey>` KV key in production. The route once used
- * `filterJudgeEvaluations` inline; the sync used `filterRuleEvals`. One fixture
- * through both paths must now give the same value.
+ * and the `coverage:<period>:<inputKey>` KV key in production. Both build the
+ * matrix with `computeCoverage` (`src/api/aggregates/coverage.ts`), so one fixture
+ * through both paths must give the same value.
  */
 import { describe, it, expect } from 'vitest';
 import type { EvaluationResult } from '../../../src/backends/index.js';
