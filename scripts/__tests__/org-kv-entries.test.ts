@@ -384,8 +384,8 @@ describe('coverage matrix rule-eval filter (CVG-RULE-FILTER)', () => {
 
   it('excludes rule-based evaluations and their inputs from the coverage matrix', async () => {
     const result = await compute([
-      evaluation('rule eval', RECENT, { evaluationName: 'tool_correctness', traceId: 'trace-rule', evaluatorType: RULE_EVALUATOR_TYPE }),
-      evaluation('llm eval', RECENT, { evaluationName: FIXTURE_METRIC, traceId: 'trace-llm', evaluatorType: 'llm' }),
+      evaluation('rule eval', RECENT, { evaluationName: 'tool_correctness', traceId: 'trace-rule', evaluatorKind: RULE_EVALUATOR_TYPE }),
+      evaluation('llm eval', RECENT, { evaluationName: FIXTURE_METRIC, traceId: 'trace-llm', evaluatorKind: 'llm' }),
     ]);
 
     const kvKey = `coverage:7d:traceId`;
@@ -400,7 +400,7 @@ describe('coverage matrix rule-eval filter (CVG-RULE-FILTER)', () => {
 
   it('produces an empty matrix when all evaluations are rule-based', async () => {
     const result = await compute([
-      evaluation('rule only', RECENT, { evaluationName: 'tool_correctness', traceId: 'trace-rule', evaluatorType: RULE_EVALUATOR_TYPE }),
+      evaluation('rule only', RECENT, { evaluationName: 'tool_correctness', traceId: 'trace-rule', evaluatorKind: RULE_EVALUATOR_TYPE }),
     ]);
 
     const matrix = entryValue<{ metrics: string[]; inputs: string[]; overallCoveragePercent: number }>(result, `coverage:7d:traceId`);

@@ -11,22 +11,30 @@ import type { EvaluationResult } from '../../types.js';
 import type { InputKey } from '../../lib/query-schemas.js';
 
 /** What the coverage matrix reads from a row; a full `EvaluationResult` qualifies. */
-export type CoverageRow = CoverageInput & Pick<EvaluationResult, 'evaluatorType'>;
+export type CoverageRow = CoverageInput & KindFields;
+
+/** The fields that say whether a row is rule-based: the OBP16 kind, and the legacy key older rows carry. */
+type KindFields = Pick<EvaluationResult, 'evaluatorKind' | 'evaluatorType'>;
+
+/** Rule-based by its kind (OBP16+) or, on a legacy row with no kind, by `evaluatorType`, as `CloudBackend` matches. */
+function isRuleEval(e: KindFields): boolean {
+  return e.evaluatorKind === RULE_EVALUATOR_TYPE || e.evaluatorType === RULE_EVALUATOR_TYPE;
+}
 
 /**
  * Remove rule-based evaluations before computing the coverage matrix.
  * Rule evals have per-span traceId granularity that inflates the input universe
- * (CVG-RULE-FILTER). Keeps LLM judge evals and seed evals (evaluatorType
- * undefined or any non-rule value), and drops every metric in
+ * (CVG-RULE-FILTER). Keeps LLM judge evals and seed evals (no `rule` in
+ * `evaluatorKind` or the legacy `evaluatorType`), and drops every metric in
  * `COVERAGE_EXCLUDED_METRICS`.
  */
-export function filterJudgeEvals<Row extends Pick<EvaluationResult, 'evaluatorType'>>(
+export function filterJudgeEvals<Row extends KindFields>(
   byMetric: Map<string, Row[]>,
 ): Map<string, Row[]> {
   const filtered = new Map<string, Row[]>();
   for (const [metric, evals] of byMetric) {
     if (COVERAGE_EXCLUDED_METRICS.has(metric)) continue;
-    const judgeEvals = evals.filter(e => e.evaluatorType !== RULE_EVALUATOR_TYPE);
+    const judgeEvals = evals.filter(e => !isRuleEval(e));
     if (judgeEvals.length > 0) filtered.set(metric, judgeEvals);
   }
   return filtered;
