@@ -129,6 +129,6 @@ describe('POST /api/activity: request body', () => {
 
     expect(res.status).toBe(HttpStatus.BadRequest);
     expect(await res.json()).toEqual({ error: 'Invalid request body' });
-    expect(findActivityCall(fetchMock.mock.calls as unknown[][])).toBeUndefined();
+    expect(findActivityCall(fetchMock.mock.calls)).toBeUndefined();
   });
 });

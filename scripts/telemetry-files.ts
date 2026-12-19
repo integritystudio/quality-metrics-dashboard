@@ -12,23 +12,17 @@ import { TIME_MS } from '../../src/lib/core/units.js';
 export const LOGS_FILE_PREFIX = 'logs';
 const JSONL_EXTENSION = '.jsonl';
 
-/** Dated JSONL filename for a prefix. */
 export function datedJsonlName(prefix: string, date: string): string {
   return `${prefix}-${date}${JSONL_EXTENSION}`;
 }
 
-/** `traces-YYYY-MM-DD.jsonl` — the stamped spans. */
 export const TRACE_FILE_PATTERN = /^traces-(\d{4}-\d{2}-\d{2})\.jsonl$/;
 
-/** Whether a dated file (`<prefix>-YYYY-MM-DD.jsonl`) is inside the window. */
 export function fileInWindow(file: string, pattern: RegExp, windowDays: number, nowMs: number): boolean {
   const date = pattern.exec(file)?.[1];
   if (date === undefined) return false;
-  // Compare on the date in the name, never mtime: a file can be rewritten or
-  // copied after its day, so mtime says nothing about which day's records are inside.
   return Date.parse(`${date}T23:59:59.999Z`) >= nowMs - windowDays * TIME_MS.DAY;
 }
-
 /** Every parseable line of the trace files `files` (names under `dir`). */
 export function* traceFileRecords(
   dir: string,

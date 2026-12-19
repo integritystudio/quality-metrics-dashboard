@@ -86,7 +86,7 @@ function UsageBar({ quota, bucketTotal, periodLabel, resetLabel }: {
 }) {
   const used = quota?.monthlyUsed ?? bucketTotal;
   const limit = enforcedLimit(quota);
-  const isUnlimited = quota !== null && quota.monthlyLimit === null;
+  const isUnlimited = quota?.monthlyLimit === null;
   const ratio = quotaRatio(used, limit);
   const percent = quotaPercent(used, limit);
   const level = quotaLevel(used, limit);

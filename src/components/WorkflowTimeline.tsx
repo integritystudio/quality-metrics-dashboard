@@ -1,4 +1,4 @@
-import React from 'react';
+import type React from 'react';
 import { scoreColor, agentColorScale } from '../lib/quality-utils.js';
 import { EmptyState } from './EmptyState.js';
 import type { TurnLevelResult, HandoffEvaluation } from '../types.js';

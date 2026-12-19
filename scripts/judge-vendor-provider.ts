@@ -24,10 +24,8 @@ const VENDOR_SPECS = createVendorSpecs({
   localBaseUrl: (runtime) => resolveLocalJudgeBaseUrl(runtime, process.env),
 });
 
-/** A spec vendor: every shared vendor but Anthropic, which keeps its SDK provider. */
 export type SpecJudgeVendor = Exclude<JudgeVendor, typeof REMOTE_JUDGE_VENDORS.ANTHROPIC>;
 
-/** The run's key and the NAME of the variable it came from (safe to log): Anthropic's, or a spec vendor's. */
 export type JudgeKey = VendorApiKey;
 
 export type VendorConsolidatedOptions = {
