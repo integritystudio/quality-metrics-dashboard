@@ -52,7 +52,7 @@
     "html-to-image": "^1.11.13",
     "jose": "^6.2.2",
     "observability-toolkit-judge-provider": "file:../packages/judge-provider",
-    "observability-toolkit-model-catalog": "^0.5.1",
+    "observability-toolkit-model-catalog": "^0.6.0",
     "p-limit": "^7.3.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
