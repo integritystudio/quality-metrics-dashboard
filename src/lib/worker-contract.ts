@@ -25,6 +25,13 @@ export const METRIC_DETAIL_KEY_PREFIX = 'metric:';
 export const TREND_KEY_PREFIX = 'trend:';
 export const AGENT_STATS_KEY_PREFIX = 'meta:agents:';
 
+/**
+ * The worker's 403 `error` for a signed-in user with no org membership (and not staff): every
+ * route, `/api/me` included. A new user has none until their first API key creates a personal
+ * org, so the client shows the no-organization page for it instead of treating it as signed out.
+ */
+export const WORKER_ERR_NO_ORG = 'No organization membership';
+
 /** The worker's 404 `error` when the org has no dashboard KV key synced yet. */
 export const WORKER_ERR_NO_DATA = 'No data available';
 

@@ -4,12 +4,15 @@
  * stated here rather than restated at each use site.
  */
 
+import { WORKER_ERR_NO_ORG } from '../src/lib/worker-contract.js';
+
 export const ERR_AUTH_UNAVAILABLE = 'Authentication service unavailable';
 export const ERR_AUTH_UNCONFIGURED = 'Authentication is not configured';
 export const ERR_UNAUTHORIZED = 'Unauthorized';
 export const ERR_FORBIDDEN = 'Forbidden';
 export const ERR_INTERNAL = 'Internal server error';
-export const ERR_NO_ORG = 'No organization membership';
+/** Defined in the client contract: the SPA tells this 403 apart from every other one. */
+export const ERR_NO_ORG = WORKER_ERR_NO_ORG;
 export const ERR_FAILED_LOAD_USER_ROLES = 'Failed to load user roles';
 
 export const ERR_INVALID_REQUEST_BODY = 'Invalid request body';

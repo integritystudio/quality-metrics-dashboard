@@ -200,3 +200,10 @@ export const CHART_Y_PAD_RATIO = 0.15;
 /** Y-axis headroom when every value is equal, so the range is 0. */
 export const CHART_Y_PAD_MIN = 0.05;
 export const CHART_YAXIS_TICK_FORMATTER = (v: number): string => v.toFixed(SCORE_CHIP_PRECISION);
+
+/**
+ * Where a signed-in user with no organization gets one: the landing app's sign-in, which goes on
+ * to key provisioning (IntegrityLandingPage `Routes.login` → `/provision`). The first API key
+ * creates the user's personal org. Production only; there is no dev landing app.
+ */
+export const LANDING_SIGN_IN_URL = 'https://integritystudio.ai/login';
