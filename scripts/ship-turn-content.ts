@@ -46,6 +46,7 @@ import {
   withholdDeniedPathResults,
   type RedactionClientConfig,
 } from '../../src/lib/privacy/client-config.js';
+import { realPathOnThisMachine } from '../../src/lib/privacy/path-resolution.js';
 import { fetchPrivacyStatus, readClientContentLevel, readRedactionClientConfigFile } from '../../src/lib/privacy/privacy-status.js';
 import { turnContentKey, type PrivacyStatus, type TurnContentRecord, type TurnToolPart } from '../../src/lib/validation/api-schemas.js';
 import { getAccountKey, getApiUrl } from '../../src/lib/core/constants.js';
@@ -123,7 +124,7 @@ function fieldLabels(contextCount: number, parts: readonly TurnToolPart[]): stri
  * refuse anyway), or when a field outgrows the cap.
  *
  * `config` adds the client's own redaction: a tool result read from a
- * denylisted path is withheld before anything else, and the custom rules run
+ * denylisted path (or through a symlink to one) is withheld before anything else, and the custom rules run
  * after the built-in ones. `disabled` are the categories the turn's org turned
  * off (`GET /v1/privacy`, migration 0038): their matches are left in place,
  * and the record says so, which ingest checks against the org's setting.
@@ -133,7 +134,8 @@ export function toTurnContentRecord(
   config: RedactionClientConfig = EMPTY_REDACTION_CLIENT_CONFIG,
   disabled: readonly DisableableRedactionCategory[] = [],
 ): RecordResult {
-  const denied = withholdDeniedPathResults(turn, config.pathDenylist);
+  // The transcripts are this machine's, so a call's symlinks are followed here.
+  const denied = withholdDeniedPathResults(turn, config.pathDenylist, { resolvePath: realPathOnThisMachine });
   const context = fitContextForJudge(denied.toolResults);
   const parts = fitToolPartsForJudge(denied.toolParts ?? []);
   const partTexts = parts.flatMap((part) => (part.type === TOOL_CALL_PART_TYPE ? [part.name, part.arguments] : [part.response]));
