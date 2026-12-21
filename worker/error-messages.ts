@@ -4,7 +4,7 @@
  * stated here rather than restated at each use site.
  */
 
-import { WORKER_ERR_NO_ORG } from '../src/lib/worker-contract.js';
+import { WORKER_ERR_NO_ORG, WORKER_ERR_NO_PRIVACY_DATA } from '../src/lib/worker-contract.js';
 
 export const ERR_AUTH_UNAVAILABLE = 'Authentication service unavailable';
 export const ERR_AUTH_UNCONFIGURED = 'Authentication is not configured';
@@ -23,6 +23,8 @@ export const ERR_INVALID_ROLE_ID = 'Invalid roleId';
 export const ERR_INVALID_KEY_ID = 'Invalid keyId';
 
 export const ERR_ROUTING_TELEMETRY_MALFORMED = 'Routing telemetry data is malformed';
+export const ERR_PRIVACY_NOT_SYNCED = WORKER_ERR_NO_PRIVACY_DATA;
+export const ERR_PRIVACY_MALFORMED = 'Privacy status data is malformed';
 export const ERR_CALIBRATION_MALFORMED = 'Calibration data is malformed';
 
 export const ERR_FETCH_MEMBERS = 'Failed to fetch members';

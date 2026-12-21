@@ -38,6 +38,9 @@ export const WORKER_ERR_NO_DATA = 'No data available';
 /** The worker's 404 `error` when no calibration has been synced for the org. A new org has none. */
 export const WORKER_ERR_NO_CALIBRATION_DATA = 'No calibration data available';
 
+/** The worker's 404 `error` when no privacy status has been synced for the org (GET /api/org/privacy). */
+export const WORKER_ERR_NO_PRIVACY_DATA = 'No privacy status has been synced for this organization yet';
+
 /**
  * Whether a 404 body is the worker's no-data answer carrying `message`: the org
  * exists but nothing has been synced for it yet. For `useApiQuery`'s `onNotFound`,

@@ -491,6 +491,9 @@ export function AdminPage() {
         <div className="card">
           <Link href={routes.adminJudge()} className="text-xs">Judge model settings</Link>
         </div>
+        <div className="card">
+          <Link href={routes.adminPrivacy()} className="text-xs">Content privacy</Link>
+        </div>
       </>
     );
   }

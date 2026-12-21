@@ -48,7 +48,8 @@ import {
 } from './app-context.js';
 import { db, logActivity } from './supabase.js';
 import { authenticate, canEnterOrg, orgGrant } from './auth.js';
-import { registerAdminRoutes } from './admin-routes.js';
+import { registerAdminRoutes, requireOrgAdmin } from './admin-routes.js';
+import { PRIVACY_API_PATH, PRIVACY_KV_KEY, PrivacyStatusSchema } from '../src/lib/validation/privacy-schemas.js';
 import { registerJudgeConfigRoutes } from './judge-config-routes.js';
 import { registerJudgeSettingsRoutes } from './judge-settings-routes.js';
 import {
@@ -56,6 +57,8 @@ import {
   ERR_INTERNAL,
   ERR_INVALID_AGENT_ID,
   ERR_ROUTING_TELEMETRY_MALFORMED,
+  ERR_PRIVACY_NOT_SYNCED,
+  ERR_PRIVACY_MALFORMED,
 } from './error-messages.js';
 
 const PeriodQuery = periodQuery(DEFAULT_PERIOD);
@@ -470,6 +473,15 @@ app.get('/api/routing-telemetry', canRead, validQuery(PeriodQuery), async (c) =>
   const { period } = c.req.valid('query');
   const raw = await getSessionKv<unknown>(c, `routing-telemetry:${period}`);
   return c.json({ ...parsedOrAbort(c, routingTelemetryKvSchema, raw ?? {}, ERR_ROUTING_TELEMETRY_MALFORMED), period });
+});
+
+// The active org's privacy status (REDACTION-CONTENT-LEVELS step 3), as the KV sync Workflow
+// last wrote it from D1. Org admins only: it lists who changed each setting. 404 until a sync
+// has written it (the Workflow walks the home org and every org with an evaluation in its window).
+app.get(PRIVACY_API_PATH, requireOrgAdmin, async (c) => {
+  const raw = await getSessionKv<unknown>(c, PRIVACY_KV_KEY);
+  if (raw === null) return c.json({ error: ERR_PRIVACY_NOT_SYNCED }, HttpStatus.NotFound);
+  return c.json(parsedOrAbort(c, PrivacyStatusSchema, raw, ERR_PRIVACY_MALFORMED));
 });
 
 registerAdminRoutes(app);

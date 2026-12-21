@@ -7,6 +7,10 @@
 
 import { bigintReplacer, KV_SCHEMA_VERSION } from '../api-constants.js';
 import { SECONDS } from '../parent/units.js';
+import { PRIVACY_KV_KEY } from '../../lib/validation/privacy-schemas.js';
+
+/** The org's privacy status (REDACTION-CONTENT-LEVELS step 3); the Worker reads it at GET /api/org/privacy. */
+export { PRIVACY_KV_KEY };
 
 const LOG_PREFIX = '[kv-entry]';
 
@@ -36,7 +40,7 @@ export const DEGRADATION_KV_KEY = 'meta/dashboard/degradation-signals';
  * The key families and whole keys the parent's KV sync Workflow writes, as each
  * logical key's prefix (no `org:<id>:`). It takes a change here at its next deploy.
  */
-export const WORKFLOW_OWNED_FAMILIES: readonly string[] = ['correlations:', 'coverage:', 'pipeline:', 'dashboard:', 'metric:', 'trend:', `${DEGRADATION_KV_KEY}:`, 'session:', 'trace:', 'evaluations:trace:', 'agent:', 'meta:agents:', 'meta:lastSync', 'system:lastSync'];
+export const WORKFLOW_OWNED_FAMILIES: readonly string[] = ['correlations:', 'coverage:', 'pipeline:', 'dashboard:', 'metric:', 'trend:', `${DEGRADATION_KV_KEY}:`, 'session:', 'trace:', 'evaluations:trace:', 'agent:', 'meta:agents:', 'meta:lastSync', 'system:lastSync', PRIVACY_KV_KEY];
 
 /** Whether the Workflow is the writer of this logical key (org prefix already stripped). */
 export function isWorkflowOwnedKey(logicalKey: string, families: readonly string[] = WORKFLOW_OWNED_FAMILIES): boolean {
