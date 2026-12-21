@@ -58,6 +58,7 @@ export const JudgeKeyRowSchema = z.object({
   provider: JudgeProviderSchema,
   key_preview: z.string().nullable(),
   updated_at: SupabaseTimestampSchema,
+  last_rejected_at: SupabaseTimestampSchema.nullable(),
 });
 
 /** One stored key record, as the GET response and the page exchange it. */
@@ -65,6 +66,8 @@ export const JudgeKeyRecordSchema = z.object({
   vendor: JudgeVendorIdSchema,
   keyPreview: z.string().nullable(),
   updatedAt: SupabaseTimestampSchema,
+  /** When the vendor last refused the key on a judge call (review finding 6); null when it never has. */
+  lastRejectedAt: SupabaseTimestampSchema.nullable(),
 });
 export type JudgeKeyRecord = z.infer<typeof JudgeKeyRecordSchema>;
 

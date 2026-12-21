@@ -15,7 +15,11 @@ export const RECEIVER_HEADER = {
   TIMESTAMP: 'x-timestamp',
   SIGNATURE: 'x-signature',
   KEY_ID: 'x-key-id',
+  FORWARDED_FOR: 'x-forwarded-for',
 } as const;
+
+/** Cloudflare's header naming the browser's address on the request this worker received. */
+export const CLIENT_IP_HEADER = 'cf-connecting-ip';
 
 export type ReceiverEnv = {
   // A service binding to the receiver. A Worker cannot reach another Worker on the same account
@@ -44,9 +48,11 @@ export async function signReceiverMessage(secret: string, message: string): Prom
 
 /**
  * POSTs `payload` to `/inbox`, signed, through the service binding when there is one; a transport
- * failure is logged and resolves to null rather than throwing.
+ * failure is logged and resolves to null rather than throwing. A binding call carries no
+ * `cf-connecting-ip` of its own, so the browser's address goes as `x-forwarded-for`: without it the
+ * receiver counts every org's saves in one per-address bucket, `unknown`.
  */
-export async function postToReceiver(access: ReceiverAccess, payload: Record<string, unknown>): Promise<Response | null> {
+export async function postToReceiver(access: ReceiverAccess, payload: Record<string, unknown>, clientIp?: string): Promise<Response | null> {
   const body = JSON.stringify(payload);
   const timestamp = Date.now().toString();
   const signature = await signReceiverMessage(access.secret, `${timestamp}.${body}`);
@@ -58,6 +64,7 @@ export async function postToReceiver(access: ReceiverAccess, payload: Record<str
       [RECEIVER_HEADER.TIMESTAMP]: timestamp,
       [RECEIVER_HEADER.SIGNATURE]: signature,
       [RECEIVER_HEADER.KEY_ID]: access.keyId,
+      ...(clientIp && { [RECEIVER_HEADER.FORWARDED_FOR]: clientIp }),
     },
     body,
     signal: AbortSignal.timeout(RECEIVER_TIMEOUT_MS),
