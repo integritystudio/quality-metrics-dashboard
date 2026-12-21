@@ -32,7 +32,7 @@
  * with the per-criterion path, judge-quality-eval.ts distance from a reference.
  */
 
-import { buildConsolidatedSchema, buildMultiCriterionPrompt, buildStepsPrompt, EVERY_TURN_CRITERIA, JUDGE_METRIC_NAMES, JUDGE_PRODUCERS, parseConsolidatedResponse, requireEvaluationSteps, TOOL_CORRECTNESS_CRITERIA, TOOL_SUB_CRITERIA, TOOL_TURN_CRITERIA, toNormalizedScore, toStoredScore, VERDICT_PARSE_FAILURE, VerdictParseError, type GenerateOptions, type GenerateResult, type JudgeCriterion, type LLMProvider, type ParsedConsolidatedResponse, type PreparedCriterion, type ResponseJsonSchema } from 'observability-toolkit-judge-provider';
+import { buildConsolidatedSchema, buildMultiCriterionPrompt, buildStepsPrompt, EVERY_TURN_CRITERIA, JUDGE_METRIC_NAMES, JUDGE_PRODUCERS, parseConsolidatedResponse, requireEvaluationSteps, TOOL_CORRECTNESS_CRITERIA, TOOL_SUB_CRITERIA, TOOL_TURN_CRITERIA, toolCallLines as providerToolCallLines, toNormalizedScore, toStoredScore, VERDICT_PARSE_FAILURE, VerdictParseError, type GenerateOptions, type GenerateResult, type JudgeCriterion, type LLMProvider, type ParsedConsolidatedResponse, type PreparedCriterion, type ResponseJsonSchema } from 'observability-toolkit-judge-provider';
 import { turnJudgedKey } from 'observability-toolkit-judge-provider/evaluation-record';
 import { settleBatchedTurns, type BatchLLMProvider } from './judge-batch-provider.js';
 import type { LLMJudge } from '../../src/lib/judge/llm-judge-config.js';
@@ -40,7 +40,6 @@ import { sanitizeForPrompt, sanitizeContextArray } from '../../src/lib/judge/llm
 import { PROMPT_SANITIZER } from '../../src/lib/judge/llm-judge-security.js';
 import { type Turn, judgeRecord } from './judge-turns.js';
 import type { TurnToolPart } from '../../src/lib/validation/api-schemas.js';
-import { TOOL_CALL_PART_TYPE } from '../../src/lib/core/obtool-contract.js';
 import {
   type EvalRecord,
   SESSION_ID_PREVIEW_LEN,
@@ -156,21 +155,10 @@ export function selectCriteria(
  * A turn's tool parts as numbered lines: each call with its tool's name and
  * arguments, then its result under it (marked when the tool reported an error).
  * A result whose call fell outside the kept parts is shown as such, not dropped.
+ * Delegates to the shared implementation in `observability-toolkit-judge-provider`.
  */
 export function toolCallLines(toolParts: readonly TurnToolPart[]): string[] {
-  const numberOf = new Map<string, number>();
-  const lines: string[] = [];
-  for (const part of toolParts) {
-    if (part.type === TOOL_CALL_PART_TYPE) {
-      numberOf.set(part.id, numberOf.size + 1);
-      lines.push(`${numberOf.size}. ${sanitizeForPrompt(part.name)} ${sanitizeForPrompt(part.arguments)}`);
-      continue;
-    }
-    const number = numberOf.get(part.id);
-    const label = `${number === undefined ? 'result of an earlier call' : `result of call ${number}`}${part.isError === true ? ' (the tool reported an error)' : ''}`;
-    lines.push(`   ${label}: ${sanitizeForPrompt(part.response)}`);
-  }
-  return lines;
+  return providerToolCallLines(toolParts, sanitizeForPrompt);
 }
 
 /** The turn's context section: its tool calls with their results when it has them, else its tool context. */
