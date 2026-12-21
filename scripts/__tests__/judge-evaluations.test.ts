@@ -3,22 +3,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import {
-  isSystemPrompt,
-  isToolResultOnly,
-  extractTextFromContent,
-  extractToolResults,
-  fitContextForJudge,
-  CONTEXT_TRUNCATION_MARKER,
-  MAX_TOOL_CONTEXT_ITEMS,
-  type Turn,
-} from '../judge-turns.js';
-import {
-  extractTurns,
-  FORK_SESSION_START_HOOK,
-  MAX_TOOL_RESULTS_PER_TURN,
-  MAX_TURN_TEXT_LEN,
-} from '../transcript-turns.js';
+import { type Turn } from '../judge-turns.js';
+import { extractTurns } from '../transcript-turns.js';
 import {
   evaluateTurn,
   evaluateTurnsBatched,
@@ -76,6 +62,7 @@ import { judgedKeys, makeSizedTurn, makeToolTurn, makeTurn, PER_CRITERION_TOOL_T
 import { createMockLLM, judgeOver, mockResponse } from './support/mock-judge.js';
 import { useTempDir } from './support/temp-dir.js';
 import { transcriptMessage, writeJsonl } from './support/transcripts.js';
+import { CONTEXT_TRUNCATION_MARKER, FORK_SESSION_START_HOOK, MAX_TOOL_CONTEXT_ITEMS, MAX_TOOL_RESULTS_PER_TURN, MAX_TURN_TEXT_LENGTH, extractTextFromContent, extractToolResults, fitContextForJudge, isSystemPrompt, isToolResultOnly } from 'observability-toolkit-turn-content';
 
 const DEFAULT_SCORE = 0.85;
 const PLAIN_CRITERIA = [JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE];
@@ -139,7 +126,7 @@ const CONTENT_TOOL_RESULTS: Array<[string, unknown, string[]]> = [
 
 describe('transcript content', () => {
   it.each(SYSTEM_PROMPTS)('isSystemPrompt: %s → %s', (_case, text, expected) => {
-    expect(isSystemPrompt(text as string)).toBe(expected);
+    expect(isSystemPrompt(text)).toBe(expected);
   });
 
   it.each(TOOL_RESULT_ONLY)('isToolResultOnly: %s → %s', (_case, content, expected) => {
@@ -306,13 +293,13 @@ describe('extractTurns', () => {
     expect(turns.map(t => t.userText)).toEqual(['Hello']);
   });
 
-  it('truncates each side of a turn to MAX_TURN_TEXT_LEN', async () => {
-    const longText = 'x'.repeat(MAX_TURN_TEXT_LEN + 1);
+  it('truncates each side of a turn to MAX_TURN_TEXT_LENGTH', async () => {
+    const longText = 'x'.repeat(MAX_TURN_TEXT_LENGTH + 1);
 
     const [turn] = await extract(user(longText), assistant(longText));
 
-    expect(defined(turn).userText).toHaveLength(MAX_TURN_TEXT_LEN);
-    expect(defined(turn).assistantText).toHaveLength(MAX_TURN_TEXT_LEN);
+    expect(defined(turn).userText).toHaveLength(MAX_TURN_TEXT_LENGTH);
+    expect(defined(turn).assistantText).toHaveLength(MAX_TURN_TEXT_LENGTH);
   });
 
   it('skips a malformed line and reads the rest', async () => {

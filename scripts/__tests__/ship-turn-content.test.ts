@@ -7,17 +7,19 @@ import { clientLevelRefusal, disabledCategoriesByAccount, formatPreview, formatP
 import { CONTENT_LEVEL_POLICIES } from '../../../src/lib/privacy/content-level.js';
 import { DENIED_PATH_PLACEHOLDER, EMPTY_REDACTION_CLIENT_CONFIG, loadRedactionClientConfig } from '../../../src/lib/privacy/client-config.js';
 import { turnFromRecord, turnsFromCloudRows } from '../judge-cloud-source.js';
-import { MAX_TOOL_ARGUMENTS_LENGTH, turnKey, type Turn } from '../judge-turns.js';
+import { turnKey, type Turn } from '../judge-turns.js';
 import {
   TURNS_PATH,
   TURN_CONTENT_MAX_BATCH_SIZE,
   TURN_CONTENT_OPTED_OUT_CODE,
 } from '../../../src/lib/core/obtool-contract.js';
 import { MAX_SANITIZE_LENGTH } from '../../../src/lib/errors/error-sanitizer.js';
-import { REDACTION_PLACEHOLDERS, REDACTION_RULESET_VERSION } from '../../../src/lib/privacy/content-redaction.js';
+import { REDACTION_PLACEHOLDERS } from '../../../src/lib/privacy/content-redaction.js';
+import { REDACTION_RULESET_VERSION } from '../../../src/lib/privacy/redaction-patterns.js';
 import { turnContentRecordSchema, type PrivacyStatus, type TurnContentRecord, type TurnToolPart } from '../../../src/lib/validation/api-schemas.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
 import { defined } from '../../src/__tests__/support/defined.js';
+import { MAX_TOOL_ARGUMENTS_LENGTH } from 'observability-toolkit-turn-content';
 
 const ACCOUNT = 'OBTOOL_API_KEY_SHIP_TEST';
 const OTHER_ACCOUNT = 'OBTOOL_API_KEY_SHIP_OTHER';

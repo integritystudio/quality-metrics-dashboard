@@ -39,11 +39,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { GEvalConfig } from '../../src/lib/judge/llm-as-judge.js';
 import type { PricingEntry } from '../../src/lib/cost/pricing-cache.js';
-import {
-  fitContextForJudge,
-  turnKey,
-  type Turn,
-} from './judge-turns.js';
+import { turnKey, type Turn } from './judge-turns.js';
 import { extractTurns } from './transcript-turns.js';
 import { transcriptsForSessions } from './judge-cloud-source.js';
 
@@ -102,6 +98,7 @@ import {
 } from './judge-usage.js';
 import { describeUnknown } from '../../src/lib/core/describe-unknown.js';
 import { CliArgError } from './cli-args.js';
+import { fitContextForJudge } from 'observability-toolkit-turn-content';
 
 // ---------------------------------------------------------------------------
 // Constants

@@ -19,7 +19,7 @@ import {
 } from '../../src/lib/agent-judge/agent-eval-metrics.js';
 import { transcriptEntrySchema, type TranscriptEntry } from '../../src/lib/validation/dashboard-schemas.js';
 import { streamJsonlWithValidation } from '../src/lib/dashboard-file-utils.js';
-import { extractTextFromContent, isSystemPrompt, isToolResultOnly } from './judge-turns.js';
+import { extractTextFromContent, isSystemPrompt, isToolResultOnly } from 'observability-toolkit-turn-content';
 
 const USER_ROLE = 'user';
 const ASSISTANT_ROLE = 'assistant';

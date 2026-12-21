@@ -36,8 +36,8 @@ import {
   TURN_CONTENT_OPTED_OUT_CODE,
   TOOL_CALL_PART_TYPE,
 } from '../../src/lib/core/obtool-contract.js';
-import { redactText, REDACTION_RULESET_VERSION, REDACTION_TRUNCATION_SENTINEL } from '../../src/lib/privacy/content-redaction.js';
-import { unredactedCategories, type RedactionCategory } from '../../src/lib/privacy/redaction-patterns.js';
+import { redactText, REDACTION_TRUNCATION_SENTINEL } from '../../src/lib/privacy/content-redaction.js';
+import { REDACTION_RULESET_VERSION, unredactedCategories, type RedactionCategory } from '../../src/lib/privacy/redaction-patterns.js';
 import { CONTENT_LEVEL_ENV, CONTENT_LEVEL_POLICIES, isDisableableCategory, type DisableableRedactionCategory } from '../../src/lib/privacy/content-level.js';
 import {
   DENIED_PATH_PLACEHOLDER,
@@ -48,7 +48,7 @@ import {
 } from '../../src/lib/privacy/client-config.js';
 import { realPathOnThisMachine } from '../../src/lib/privacy/path-resolution.js';
 import { fetchPrivacyStatus, readClientContentLevel, readRedactionClientConfigFile } from '../../src/lib/privacy/privacy-status.js';
-import { turnContentKey, type PrivacyStatus, type TurnContentRecord, type TurnToolPart } from '../../src/lib/validation/api-schemas.js';
+import type { PrivacyStatus, TurnContentRecord, TurnToolPart } from '../../src/lib/validation/api-schemas.js';
 import { getAccountKey, getApiUrl } from '../../src/lib/core/constants.js';
 import { describeUnknown } from '../../src/lib/core/describe-unknown.js';
 import { toDateOnly } from '../src/api/api-constants.js';
@@ -58,7 +58,7 @@ import { dateScopeBounds, queryEachAccount } from './cloud-trace-source.js';
 import { readScope, resolveDateScope } from './derive-evaluations.js';
 import { formatCounts, INGEST_URL_ENV, INGEST_URL_NOT_SET_MESSAGE, INTER_BATCH_DELAY_MS, postBatch } from './evaluation-delivery.js';
 import { discoverCloudSessions } from './judge-cloud-source.js';
-import { anchorTurns, fitContextForJudge, fitToolPartsForJudge, turnKey, type Turn } from './judge-turns.js';
+import { anchorTurns, turnKey, type Turn } from './judge-turns.js';
 import { extractTurns } from './transcript-turns.js';
 import { msToNs } from './hrt.js';
 import { DRY_RUN_FLAG, JUDGE_DEFAULT_DAYS, SHIP_TURNS_EXIT_DISCOVERY_FAILED, SHIP_TURNS_EXIT_POST_FAILED, rejectRemovedFlags } from './pipeline-stages.js';
@@ -66,6 +66,7 @@ import { exitOnCliArgError, parseCli, positiveIntArg } from './cli-args.js';
 import { runIfMain } from './cli-main.js';
 import { increment } from './collections.js';
 import { sleep } from './sleep.js';
+import { fitContextForJudge, fitToolPartsForJudge, turnContentKey } from 'observability-toolkit-turn-content';
 
 const CLI_PREFIX = '[ship-turns]';
 /** Upper bound on turn rows read back per account; a week holds ~2,000. */

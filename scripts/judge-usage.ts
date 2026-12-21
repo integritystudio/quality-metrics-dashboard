@@ -6,7 +6,8 @@ import { MAX_STATEMENTS } from '../../src/lib/judge/llm-judge-constants.js';
 import { getEffectivePricing, type PricingEntry } from '../../src/lib/cost/pricing-cache.js';
 import { JUDGE_METRIC_NAMES, META_EVAL_SAMPLE_RATE, turnCriteria } from 'observability-toolkit-judge-provider';
 import { HAIKU_MODEL, META_EVAL_ENABLED } from './judge-criteria.js';
-import { fitContextForJudge, type Turn } from './judge-turns.js';
+import { type Turn } from './judge-turns.js';
+import { fitContextForJudge } from 'observability-toolkit-turn-content';
 
 /** The `usage` of one Messages API response; cache counts are null on models without caching. */
 export type ProviderUsage = {

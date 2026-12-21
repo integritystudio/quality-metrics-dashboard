@@ -38,7 +38,7 @@ import { settleBatchedTurns, type BatchLLMProvider } from './judge-batch-provide
 import type { LLMJudge } from '../../src/lib/judge/llm-judge-config.js';
 import { sanitizeForPrompt, sanitizeContextArray } from '../../src/lib/judge/llm-as-judge.js';
 import { PROMPT_SANITIZER } from '../../src/lib/judge/llm-judge-security.js';
-import { type Turn, fitContextForJudge, fitToolPartsForJudge, judgeRecord } from './judge-turns.js';
+import { type Turn, judgeRecord } from './judge-turns.js';
 import type { TurnToolPart } from '../../src/lib/validation/api-schemas.js';
 import { TOOL_CALL_PART_TYPE } from '../../src/lib/core/obtool-contract.js';
 import {
@@ -75,6 +75,7 @@ export {
   validateVerdict,
   VerdictParseError,
 } from 'observability-toolkit-judge-provider';
+import { fitContextForJudge, fitToolPartsForJudge } from 'observability-toolkit-turn-content';
 export type { CriterionVerdict, ParsedConsolidatedResponse, PreparedCriterion } from 'observability-toolkit-judge-provider';
 
 // ---------------------------------------------------------------------------

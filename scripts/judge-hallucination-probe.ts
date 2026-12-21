@@ -31,13 +31,14 @@ import { evaluateTurnConsolidated, scoreCriterion, structuredReply } from './jud
 import { JUDGE_EFFORT_LEVELS, JUDGE_THINKING_MODES, type JudgeReasoningSettings } from './judge-anthropic-client.js';
 import { resolveJudgeApiKey } from './judge-credentials.js';
 import { resolveJudgeSpec, type JudgeSpec } from './judge-spec.js';
-import { fitContextForJudge, turnKey, type Turn } from './judge-turns.js';
+import { turnKey, type Turn } from './judge-turns.js';
 import { FROZEN_TURNS_PATH } from './judge-quality-eval.js';
 import { addCallUsage, createCallUsageTotals, judgePricing, tokenUsageCostUsd } from './judge-usage.js';
 import { createAnthropicConsolidatedJudge, processBatch } from './judge-evaluations.js';
 import { DOCS_DIR, NO_BATCH_DELAY_MS } from './one-shot-eval.js';
 import { compareScores, hallucinationLabels, DEFAULT_LABELS_PATH, type ConfigurationComparison } from './judge-hallucination-compare.js';
 import type { HallucinationTurn } from './judge-hallucination-eval.js';
+import { fitContextForJudge } from 'observability-toolkit-turn-content';
 
 export const METHOD_FLAG = '--method';
 export const LABELS_FLAG = '--labels';

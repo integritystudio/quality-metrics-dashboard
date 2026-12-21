@@ -92,12 +92,7 @@ import {
 import { JUDGE_MAX_TOKENS, JUDGE_TIMEOUT_MS, QAG_MODE_RECORDS, perCriterionRecordName } from './judge-criteria.js';
 import { DEFAULT_JUDGE_SPEC, isSpecJudgeProvider, resolveJudgeSpec, withMethod, type JudgeSpec } from './judge-spec.js';
 import { cliVendorApiKey, createVendorConsolidatedProvider, type JudgeKey, type VendorConsolidatedOptions } from './judge-vendor-provider.js';
-import {
-  anchorTurns,
-  fitContextForJudge,
-  judgeRecord,
-  type Turn,
-} from './judge-turns.js';
+import { anchorTurns, judgeRecord, type Turn } from './judge-turns.js';
 import {
   addUsage,
   createUsageTotals,
@@ -109,6 +104,7 @@ import {
 import { evalFailures, failureClasses, readRunState, resetFailureTracking, summarizeJudgeRun, trackFailure, writeRunState } from './judge-failures.js';
 import { appendEvaluationEvents, type EventBackup } from './evaluation-events.js';
 import { describeUnknown } from '../../src/lib/core/describe-unknown.js';
+import { fitContextForJudge } from 'observability-toolkit-turn-content';
 
 const CONCURRENCY = 3;
 const BATCH_DELAY_MS = 500;
