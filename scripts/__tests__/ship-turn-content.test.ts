@@ -3,9 +3,10 @@ import { startRecordingServer, inOrder, type RecordingServer } from './support/r
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { clientLevelRefusal, disabledCategoriesByAccount, formatPreview, formatPrivacyStatus, planShipment, sendPlan, toTurnContentRecord, type ShipmentPlan } from '../ship-turn-content.js';
+import { clientLevelRefusal, disabledCategoriesByAccount, formatPreview, formatPrivacyStatus, planShipment, sendPlan, type ShipmentPlan } from '../ship-turn-content.js';
 import { CONTENT_LEVEL_POLICIES } from '../../../src/lib/privacy/content-level.js';
-import { DENIED_PATH_PLACEHOLDER, EMPTY_REDACTION_CLIENT_CONFIG, loadRedactionClientConfig } from '../../../src/lib/privacy/client-config.js';
+import { DENIED_PATH_PLACEHOLDER, EMPTY_REDACTION_CLIENT_CONFIG, loadRedactionClientConfig, toTurnContentRecord, type TurnContentRecord } from 'observability-toolkit-turn-content/record';
+import { REDACTION_MAX_INPUT_LENGTH } from 'observability-toolkit-turn-content/redaction';
 import { turnFromRecord, turnsFromCloudRows } from '../judge-cloud-source.js';
 import { turnKey, type Turn } from '../judge-turns.js';
 import {
@@ -13,10 +14,9 @@ import {
   TURN_CONTENT_MAX_BATCH_SIZE,
   TURN_CONTENT_OPTED_OUT_CODE,
 } from '../../../src/lib/core/obtool-contract.js';
-import { MAX_SANITIZE_LENGTH } from '../../../src/lib/errors/error-sanitizer.js';
 import { REDACTION_PLACEHOLDERS } from '../../../src/lib/privacy/content-redaction.js';
 import { REDACTION_RULESET_VERSION } from '../../../src/lib/privacy/redaction-patterns.js';
-import { turnContentRecordSchema, type PrivacyStatus, type TurnContentRecord, type TurnToolPart } from '../../../src/lib/validation/api-schemas.js';
+import { turnContentRecordSchema, type PrivacyStatus, type TurnToolPart } from '../../../src/lib/validation/api-schemas.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
 import { defined } from '../../src/__tests__/support/defined.js';
 import { MAX_TOOL_ARGUMENTS_LENGTH } from 'observability-toolkit-turn-content';
@@ -116,7 +116,7 @@ describe('toTurnContentRecord', () => {
   });
 
   it('withholds a turn whose redaction was truncated', () => {
-    expect(toTurnContentRecord(turn({ toolResults: [], userText: 'x'.repeat(MAX_SANITIZE_LENGTH + 1) })))
+    expect(toTurnContentRecord(turn({ toolResults: [], userText: 'x'.repeat(REDACTION_MAX_INPUT_LENGTH + 1) })))
       .toEqual({ withheld: 'incomplete-redaction' });
   });
 });
@@ -146,7 +146,7 @@ describe('toTurnContentRecord with the client\'s redaction config', () => {
 
   it('applies the config\'s custom rules after the built-in ones', () => {
     const config = loadRedactionClientConfig({ customRules: [{ name: 'acme', pattern: 'ACME-\\d{6}', placeholder: '[ACME-ID]' }] });
-    const shipped = toTurnContentRecord(turn({ userText: `see ACME-123456 and ${EMAIL}` }), config);
+    const shipped = toTurnContentRecord(turn({ userText: `see ACME-123456 and ${EMAIL}` }), { config });
     if (!('record' in shipped)) throw new Error(`withheld: ${shipped.withheld}`);
 
     expect(shipped.record.userText).toBe(`see [ACME-ID] and ${REDACTION_PLACEHOLDERS.email}`);
@@ -171,7 +171,7 @@ describe('what a user can see of the redaction applied', () => {
 
   it('stamps the client config\'s fingerprint on the record, and the ingest schema accepts it', () => {
     const config = loadRedactionClientConfig({ pathDenylist: ['secrets.yaml'] });
-    const result = toTurnContentRecord(turn(), config);
+    const result = toTurnContentRecord(turn(), { config });
     if (!('record' in result)) throw new Error(`withheld: ${result.withheld}`);
 
     expect(result.record.redaction).toEqual({ version: REDACTION_RULESET_VERSION, changed: false, clientConfig: config.fingerprint });
@@ -194,7 +194,7 @@ describe('what a user can see of the redaction applied', () => {
   });
 
   it('leaves the categories the org turned off, says so on the record, and still redacts the rest', () => {
-    const result = toTurnContentRecord(turn({ userText: `mail ${EMAIL} from 10.0.0.1, key gh${'p_'}${'A'.repeat(GITHUB_TOKEN_BODY_LENGTH)}` }), undefined, ['email']);
+    const result = toTurnContentRecord(turn({ userText: `mail ${EMAIL} from 10.0.0.1, key gh${'p_'}${'A'.repeat(GITHUB_TOKEN_BODY_LENGTH)}` }), { disabled: ['email'] });
     if (!('record' in result)) throw new Error(`withheld: ${result.withheld}`);
 
     expect(result.record.userText).toBe(`mail ${EMAIL} from ${REDACTION_PLACEHOLDERS.ipAddress}, key ${REDACTION_PLACEHOLDERS.secret}`);
