@@ -16,10 +16,14 @@
  * with no account (unmapped or unanchored) is never sent. Re-sending is safe:
  * ingest keeps the first copy of each turn key.
  *
- * Usage: tsx ship-turn-content.ts [--days=N | --date=YYYY-MM-DD] [--dry-run] [--preview=N]
+ * Usage: tsx ship-turn-content.ts [--days=N | --date=YYYY-MM-DD] [--dry-run] [--preview=N] [--plan-out=<file>]
  * `--preview=N` prints, for up to N turns to send, each field redaction changed
  * (redacted text only), and asks obtool-api (`GET /v1/privacy`) for each
  * account's content level, so a user sees what would leave before it does.
+ * `--plan-out=<file>` writes one line per turn extracted, those the cloud holds
+ * included: its key, account, span, outcome and the digest of the record it
+ * would send, never its text. The hooks' plan-only turn stage writes the same
+ * lines from the same package, and the two are compared on turn key.
  * Needs OBTOOL_INGEST_URL, OBTOOL_API_URL and the OBTOOL_API_KEY* account keys.
  * OBTOOL_CONTENT_LEVEL=metadata (environment, then settings.json `env`) sends
  * no turns at all: at that level no prompt or model text leaves the machine.
@@ -28,6 +32,7 @@
  * that cannot be read or fails a check stops the run before anything is sent.
  */
 
+import { writeFileSync } from 'node:fs';
 import pLimit from 'p-limit';
 import { TURNS_PATH, TURN_CONTENT_MAX_BATCH_SIZE, TURN_CONTENT_OPTED_OUT_CODE } from '../../src/lib/core/obtool-contract.js';
 import { CONTENT_LEVEL_ENV, CONTENT_LEVEL_POLICIES } from '../../src/lib/privacy/content-level.js';
@@ -60,7 +65,9 @@ import {
   type RecordResult,
   type RedactionClientConfig,
   type TurnContentRecord,
+  turnRecordDigest,
   type TurnHoldReason,
+  type TurnPlanLine,
   type WithholdReason,
 } from 'observability-toolkit-turn-content/record';
 
@@ -145,6 +152,44 @@ export function planShipment(
     else increment(plan.withheld, decision.outcome);
   }
   return plan;
+}
+
+/** A plan line as the CLI writes it: `inCloud` marks a turn the cloud already holds, which the hooks cannot know. */
+export type CliPlanLine = TurnPlanLine & { inCloud?: true };
+
+/**
+ * One line per turn, in turn key order: what a run would do with it whether or
+ * not the cloud holds it, and the digest of the record it would send.
+ */
+export function planLines(
+  turns: readonly Turn[],
+  inCloud: ReadonlyMap<string, ReadonlySet<string>>,
+  env: NodeJS.ProcessEnv,
+  options: ShipmentOptions = {},
+): CliPlanLine[] {
+  const lines = turns.map((turn): CliPlanLine => {
+    const key = turnKey(turn);
+    const ref = turn.identityKeyRef;
+    const decision = decideTurn(turn, env, options);
+    return {
+      turnKey: key,
+      ...(ref !== undefined && { account: ref }),
+      ...(turn.spanId && { spanId: turn.spanId }),
+      outcome: decision.outcome,
+      ...(decision.outcome === 'send' && { recordDigest: turnRecordDigest(decision.built.record) }),
+      ...(typeof ref === 'string' && inCloud.get(ref)?.has(key) && { inCloud: true as const }),
+    };
+  });
+  return lines.toSorted((a, b) => (a.turnKey < b.turnKey ? -1 : Number(a.turnKey > b.turnKey)));
+}
+
+/** Writes the plan's lines to a file (`planLines`), for comparison with the hooks' plan-only stage. */
+export const PLAN_OUT_FLAG = '--plan-out';
+
+/** The plan's lines as JSONL at `path`. */
+function writePlanLines(path: string, lines: readonly CliPlanLine[]): void {
+  writeFileSync(path, lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
+  console.log(`${CLI_PREFIX} plan-out=${path} lines=${lines.length}`);
 }
 
 /** Queue a redacted record under its account, tallying its denied-path results and redaction changes. */
@@ -293,12 +338,34 @@ export function clientLevelRefusal(env: NodeJS.ProcessEnv): string | undefined {
   return `${CONTENT_LEVEL_ENV} is '${client.level}' (from ${client.source}${unrecognized}): no turn text leaves this machine, nothing sent`;
 }
 
+/**
+ * The turns on `dates`, their accounts' privacy status and the plan for them;
+ * with `planOut`, the plan's lines written there too.
+ */
+async function discoverAndPlan(
+  dates: ReadonlySet<string>,
+  env: NodeJS.ProcessEnv,
+  config: RedactionClientConfig,
+  planOut: string | undefined,
+): Promise<{ plan: ShipmentPlan; statuses: Map<string, AccountPrivacy> }> {
+  const turns = await discoverLocalTurns(dates, env);
+  const statuses = await loadAccountPrivacy(turns, env);
+  for (const [ref, status] of statuses) {
+    if ('error' in status) console.warn(`${CLI_PREFIX} ${ref}: privacy status unread (${status.error}); every category is redacted`);
+    else if (status.disabledCategories.length > 0) console.log(`${CLI_PREFIX} ${ref}: org turned off ${status.disabledCategories.join(', ')}`);
+  }
+  const inCloud = await loadCloudTurnKeys(dates, env);
+  const options = { config, disabledByAccount: disabledCategoriesByAccount(statuses) };
+  if (planOut !== undefined) writePlanLines(planOut, planLines(turns, inCloud, env, options));
+  return { plan: planShipment(turns, inCloud, env, options), statuses };
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  const { dryRun, previewLimit } = exitOnCliArgError(`${CLI_PREFIX} Error:`, () => {
+  const { dryRun, previewLimit, planOut } = exitOnCliArgError(`${CLI_PREFIX} Error:`, () => {
     rejectRemovedFlags(args);
-    const cli = parseCli(args, { switches: [DRY_RUN_FLAG], values: [PREVIEW_FLAG] });
-    return { dryRun: cli.has(DRY_RUN_FLAG), previewLimit: positiveIntArg(PREVIEW_FLAG, cli.value(PREVIEW_FLAG)) };
+    const cli = parseCli(args, { switches: [DRY_RUN_FLAG], values: [PREVIEW_FLAG, PLAN_OUT_FLAG] });
+    return { dryRun: cli.has(DRY_RUN_FLAG), previewLimit: positiveIntArg(PREVIEW_FLAG, cli.value(PREVIEW_FLAG)), planOut: cli.value(PLAN_OUT_FLAG) };
   });
   const dates = readScope(resolveDateScope(args), JUDGE_DEFAULT_DAYS);
   const env = process.env;
@@ -324,13 +391,7 @@ async function main(): Promise<void> {
   let plan: ShipmentPlan;
   let statuses: Map<string, AccountPrivacy>;
   try {
-    const turns = await discoverLocalTurns(dates, env);
-    statuses = await loadAccountPrivacy(turns, env);
-    for (const [ref, status] of statuses) {
-      if ('error' in status) console.warn(`${CLI_PREFIX} ${ref}: privacy status unread (${status.error}); every category is redacted`);
-      else if (status.disabledCategories.length > 0) console.log(`${CLI_PREFIX} ${ref}: org turned off ${status.disabledCategories.join(', ')}`);
-    }
-    plan = planShipment(turns, await loadCloudTurnKeys(dates, env), env, { config, disabledByAccount: disabledCategoriesByAccount(statuses) });
+    ({ plan, statuses } = await discoverAndPlan(dates, env, config, planOut));
   } catch (err) {
     // Nothing was sent; the next run covers the same window.
     console.error(`${CLI_PREFIX} discovery failed: ${describeUnknown(err)}`);

@@ -3,9 +3,9 @@ import { startRecordingServer, inOrder, type RecordingServer } from './support/r
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { clientLevelRefusal, disabledCategoriesByAccount, formatPreview, formatPrivacyStatus, planShipment, sendPlan, type ShipmentPlan } from '../ship-turn-content.js';
+import { clientLevelRefusal, disabledCategoriesByAccount, formatPreview, formatPrivacyStatus, planLines, planShipment, sendPlan, type ShipmentPlan } from '../ship-turn-content.js';
 import { CONTENT_LEVEL_POLICIES } from '../../../src/lib/privacy/content-level.js';
-import { DENIED_PATH_PLACEHOLDER, EMPTY_REDACTION_CLIENT_CONFIG, loadRedactionClientConfig, toTurnContentRecord, type TurnContentRecord } from 'observability-toolkit-turn-content/record';
+import { DENIED_PATH_PLACEHOLDER, EMPTY_REDACTION_CLIENT_CONFIG, loadRedactionClientConfig, toTurnContentRecord, turnRecordDigest, type TurnContentRecord } from 'observability-toolkit-turn-content/record';
 import { REDACTION_MAX_INPUT_LENGTH } from 'observability-toolkit-turn-content/redaction';
 import { turnFromRecord, turnsFromCloudRows } from '../judge-cloud-source.js';
 import { turnKey, type Turn } from '../judge-turns.js';
@@ -241,6 +241,34 @@ describe('what a user can see of the redaction applied', () => {
       writeFileSync(join(configDir, 'settings.json'), JSON.stringify({ env: { OBTOOL_CONTENT_LEVEL: 'metadata' } }));
       expect(clientLevelRefusal({ CLAUDE_CONFIG_DIR: configDir })).toContain(join(configDir, 'settings.json'));
     });
+  });
+});
+
+describe('planLines', () => {
+  const env = { [ACCOUNT]: API_KEY };
+  const sent = turn({ timestamp: at(1), userText: `mail ${EMAIL}` });
+  const held = turn({ timestamp: at(2), identityKeyRef: OTHER_ACCOUNT });
+  const ambiguous = turn({ timestamp: at(LAST_OFFSET_MS), ambiguousAccount: true });
+
+  it('writes one line per turn in key order: account, span, outcome, and the digest of what it would send', () => {
+    const lines = planLines([ambiguous, held, unanchored(turn({ timestamp: at(0) })), sent], new Map(), env);
+
+    expect(lines).toEqual([
+      { turnKey: turnKey(turn({ timestamp: at(0) })), spanId: '0123456789abcdef', outcome: 'no-account' },
+      { turnKey: turnKey(sent), account: ACCOUNT, spanId: '0123456789abcdef', outcome: 'send', recordDigest: turnRecordDigest(record(sent)) },
+      { turnKey: turnKey(held), account: OTHER_ACCOUNT, spanId: '0123456789abcdef', outcome: 'no-key' },
+      { turnKey: turnKey(ambiguous), account: ACCOUNT, spanId: '0123456789abcdef', outcome: 'ambiguous-account' },
+    ]);
+  });
+
+  it('plans a turn the cloud already holds as if it did not, and marks it', () => {
+    const [line] = planLines([sent], new Map([[ACCOUNT, new Set([turnKey(sent)])]]), env);
+
+    expect(line).toMatchObject({ outcome: 'send', inCloud: true, recordDigest: turnRecordDigest(record(sent)) });
+  });
+
+  it('carries no turn text', () => {
+    expect(JSON.stringify(planLines([sent], new Map(), env))).not.toMatch(/mail|someone|configure/u);
   });
 });
 
