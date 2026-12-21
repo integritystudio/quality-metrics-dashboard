@@ -14,7 +14,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "build:judge-provider": "npm run build --prefix ../packages/judge-provider",
-    "pretest:scripts": "npm run build:judge-provider",
+    "build:turn-content": "npm run build --prefix ../packages/turn-content",
+    "pretest:scripts": "npm run build:judge-provider && npm run build:turn-content",
     "test:scripts": "vitest run --config vitest.scripts.config.ts",
     "test:e2e": "playwright test --project chromium",
     "test:e2e:ui": "playwright test --project chromium --ui",
@@ -24,7 +25,7 @@
     "test:tenant-config": "playwright test -c playwright.signin-prod.config.ts --project tenant-config",
     "lint": "eslint -c eslint.config.mjs --max-warnings 0 src/ scripts/ worker/",
     "typecheck": "node node_modules/typescript7/bin/tsc --noEmit",
-    "pretypecheck:scripts": "npm run build:judge-provider",
+    "pretypecheck:scripts": "npm run build:judge-provider && npm run build:turn-content",
     "typecheck:scripts": "node node_modules/typescript7/bin/tsc --noEmit -p tsconfig.scripts.json",
     "populate": "tsx scripts/populate-dashboard.ts",
     "derive": "tsx scripts/derive-evaluations.ts",
@@ -53,6 +54,7 @@
     "jose": "^6.2.2",
     "observability-toolkit-judge-provider": "file:../packages/judge-provider",
     "observability-toolkit-model-catalog": "^0.6.0",
+    "observability-toolkit-turn-content": "file:../packages/turn-content",
     "p-limit": "^7.3.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
@@ -117,6 +119,7 @@
     "browser-tabs-lock@1.3.0": true,
     "esbuild@0.28.2": true,
     "fsevents@2.3.3": true,
-    "file:../packages/judge-provider": true
+    "file:../packages/judge-provider": true,
+    "file:../packages/turn-content": true
   }
 }
