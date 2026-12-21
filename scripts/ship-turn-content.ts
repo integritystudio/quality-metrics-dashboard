@@ -36,7 +36,7 @@ import { writeFileSync } from 'node:fs';
 import pLimit from 'p-limit';
 import { TURNS_PATH, TURN_CONTENT_MAX_BATCH_SIZE, TURN_CONTENT_OPTED_OUT_CODE } from '../../src/lib/core/obtool-contract.js';
 import { CONTENT_LEVEL_ENV, CONTENT_LEVEL_POLICIES } from '../../src/lib/privacy/content-level.js';
-import { isDisableableCategory, type DisableableRedactionCategory } from 'observability-toolkit-turn-content';
+import { isDisableableCategory, turnAccount, type DisableableRedactionCategory } from 'observability-toolkit-turn-content';
 import { fetchPrivacyStatus, readClientContentLevel, readRedactionClientConfigFile } from '../../src/lib/privacy/privacy-status.js';
 import type { PrivacyStatus } from '../../src/lib/validation/api-schemas.js';
 import { getAccountKey, getApiUrl } from '../../src/lib/core/constants.js';
@@ -97,13 +97,6 @@ export type ShipmentPlan = {
   changes: Map<string, FieldChange[]>;
 };
 
-/** The one account `turn` ships under, or why its account rules it out. */
-function shipAccount(turn: Turn): { ref: string } | { withheld: WithholdReason } {
-  if (turn.ambiguousAccount) return { withheld: 'ambiguous-account' };
-  if (turn.identityKeyRef === null) return { withheld: 'unmapped-account' };
-  if (turn.identityKeyRef === undefined) return { withheld: 'no-account' };
-  return { ref: turn.identityKeyRef };
-}
 
 /** What a run does with a turn, whether or not the cloud holds it already. */
 export type TurnDecision =
@@ -120,9 +113,9 @@ export function decideTurn(
   env: NodeJS.ProcessEnv,
   { config = EMPTY_REDACTION_CLIENT_CONFIG, disabledByAccount = new Map() }: ShipmentOptions = {},
 ): TurnDecision {
-  const account = shipAccount(turn);
-  if ('withheld' in account) return { outcome: account.withheld };
-  const { ref } = account;
+  const shipUnder = turnAccount(turn.accountStamps ?? []);
+  if ('withheld' in shipUnder) return { outcome: shipUnder.withheld };
+  const ref = shipUnder.account;
   if (getAccountKey(ref, env) === undefined) return { outcome: 'no-key' };
   const disabled = disabledByAccount.get(ref);
   // The transcripts are this machine's, so a call's symlinks are followed here.
@@ -142,9 +135,9 @@ export function planShipment(
 ): ShipmentPlan {
   const plan: ShipmentPlan = { byAccount: new Map(), discovered: turns.length, inCloud: 0, withheld: {}, heldForKey: {}, deniedPathResults: 0, changes: new Map() };
   for (const turn of turns) {
-    const account = shipAccount(turn);
-    if ('withheld' in account) { increment(plan.withheld, account.withheld); continue; }
-    const { ref } = account;
+    const shipUnder = turnAccount(turn.accountStamps ?? []);
+    if ('withheld' in shipUnder) { increment(plan.withheld, shipUnder.withheld); continue; }
+    const ref = shipUnder.account;
     if (inCloud.get(ref)?.has(turnKey(turn))) { plan.inCloud++; continue; }
     const decision = decideTurn(turn, env, options);
     if (decision.outcome === 'send') addToShipment(plan, ref, decision.built);

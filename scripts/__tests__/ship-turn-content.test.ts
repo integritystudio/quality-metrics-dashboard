@@ -39,10 +39,11 @@ function readParts(texts: readonly string[]): TurnToolPart[] {
   ]);
 }
 
-/** A turn whose tool results each come with their Read call, unless `overrides` names its own `toolParts`. */
+/** An anchored turn whose tool results each come with their Read call, unless `overrides` names its own `toolParts`. */
 function turn(overrides: Partial<Turn> = {}): Turn {
   const toolResults = overrides.toolResults ?? ['config read'];
   const toolParts = 'toolParts' in overrides ? overrides.toolParts : readParts(toolResults);
+  const account = 'identityKeyRef' in overrides ? overrides.identityKeyRef : ACCOUNT;
   return {
     sessionId: SESSION_ID,
     traceId: '',
@@ -51,6 +52,7 @@ function turn(overrides: Partial<Turn> = {}): Turn {
     assistantText: 'Set the cron.',
     identityKeyRef: ACCOUNT,
     spanId: '0123456789abcdef',
+    accountStamps: [account],
     ...overrides,
     toolResults,
     ...(toolParts.length > 0 && { toolParts }),
@@ -61,7 +63,7 @@ const LAST_OFFSET_MS = 3;
 const at = (i: number): string => new Date(Date.parse(TIMESTAMP) + i).toISOString();
 
 /** The turn as anchoring leaves one no stamped span covers: no account at all. */
-function unanchored({ identityKeyRef: _account, ...rest }: Turn): Turn {
+function unanchored({ identityKeyRef: _account, accountStamps: _stamps, ...rest }: Turn): Turn {
   return rest;
 }
 
@@ -248,7 +250,7 @@ describe('planLines', () => {
   const env = { [ACCOUNT]: API_KEY };
   const sent = turn({ timestamp: at(1), userText: `mail ${EMAIL}` });
   const held = turn({ timestamp: at(2), identityKeyRef: OTHER_ACCOUNT });
-  const ambiguous = turn({ timestamp: at(LAST_OFFSET_MS), ambiguousAccount: true });
+  const ambiguous = turn({ timestamp: at(LAST_OFFSET_MS), accountStamps: [ACCOUNT, OTHER_ACCOUNT] });
 
   it('writes one line per turn in key order: account, span, outcome, and the digest of what it would send', () => {
     const lines = planLines([ambiguous, held, unanchored(turn({ timestamp: at(0) })), sent], new Map(), env);
@@ -299,7 +301,7 @@ describe('planShipment', () => {
   });
 
   it('never sends a turn whose window holds two accounts, even when its first account\'s key is set', () => {
-    const plan = planShipment([turn({ ambiguousAccount: true })], new Map(), env);
+    const plan = planShipment([turn({ accountStamps: [ACCOUNT, OTHER_ACCOUNT] })], new Map(), env);
 
     expect(plan.byAccount.size).toBe(0);
     expect(plan.withheld).toEqual({ 'ambiguous-account': 1 });

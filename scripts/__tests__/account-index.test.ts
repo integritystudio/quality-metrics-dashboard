@@ -126,7 +126,7 @@ describe('TKR8 Phase 1 — account stamps on evaluations', () => {
       const turns = [turn('2026-09-23T09:59:59.000Z')];
       anchorTurns(turns, switchedSession());
       expect(turnStamps(switchedSession(), SESSION, at('09:59'))).toEqual([HOME_REF, GMAIL_REF]);
-      expect(turns[0]).toMatchObject({ identityKeyRef: HOME_REF, ambiguousAccount: true });
+      expect(turns[0]).toMatchObject({ identityKeyRef: HOME_REF, accountStamps: [HOME_REF, GMAIL_REF] });
     });
 
     it('counts an unmapped stamp as an account of its own, and ignores unstamped spans', () => {
@@ -138,7 +138,7 @@ describe('TKR8 Phase 1 — account stamps on evaluations', () => {
       expect(turnStamps(idx, SESSION, at('09:59'))).toEqual([HOME_REF, null]);
       const single = [turn('2026-09-23T09:59:59.000Z')];
       anchorTurns(single, index([{ spanId: 'u1', traceId: 't1', atMs: at('10:00') }, { spanId: 'a1', traceId: 't1', atMs: at('10:01'), ref: HOME_REF }]));
-      expect(single[0]).not.toHaveProperty('ambiguousAccount');
+      expect(single[0]?.accountStamps).toEqual([HOME_REF]);
     });
 
     it('leaves a turn with no covering span unanchored', () => {
