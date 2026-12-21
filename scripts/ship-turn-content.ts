@@ -56,7 +56,7 @@ import { exitOnCliArgError, parseCli, positiveIntArg } from './cli-args.js';
 import { runIfMain } from './cli-main.js';
 import { increment } from './collections.js';
 import { sleep } from './sleep.js';
-import { realPathOnThisMachine } from 'observability-toolkit-turn-content/path-resolution';
+import { existsOnThisMachine, realPathOnThisMachine } from 'observability-toolkit-turn-content/path-resolution';
 import {
   EMPTY_REDACTION_CLIENT_CONFIG,
   REDACTION_CONFIG_ENV,
@@ -118,8 +118,8 @@ export function decideTurn(
   const ref = shipUnder.account;
   if (getAccountKey(ref, env) === undefined) return { outcome: 'no-key' };
   const disabled = disabledByAccount.get(ref);
-  // The transcripts are this machine's, so a call's symlinks are followed here.
-  const built = toTurnContentRecord(turn, { config, resolvePath: realPathOnThisMachine, ...(disabled && { disabled }) });
+  // The transcripts are this machine's, so a call's symlinks are followed here, and a call path that is gone is withheld.
+  const built = toTurnContentRecord(turn, { config, resolvePath: realPathOnThisMachine, pathExists: existsOnThisMachine, ...(disabled && { disabled }) });
   return 'withheld' in built ? { outcome: built.withheld } : { outcome: 'send', ref, built };
 }
 

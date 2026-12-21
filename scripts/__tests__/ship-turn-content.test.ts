@@ -31,10 +31,20 @@ const EMAIL = 'someone@example.com';
 /** Characters after `ghp_` in a GitHub token the secret rule matches. */
 const GITHUB_TOKEN_BODY_LENGTH = 36;
 
+/** Where the fixture Reads read: the CLI withholds a result whose call path is gone, so each file is really there. */
+const READ_DIR = mkdtempSync(join(tmpdir(), 'ship-turn-reads-'));
+
+/** A file a fixture Read names, created so the CLI's existence check finds it. */
+function readFile(i: number): string {
+  const path = join(READ_DIR, `f${i}.ts`);
+  writeFileSync(path, '');
+  return path;
+}
+
 /** A Read call and its result for each text, as a transcript pairs them: a result with no call is withheld. */
 function readParts(texts: readonly string[]): TurnToolPart[] {
   return texts.flatMap((response, i): TurnToolPart[] => [
-    { type: 'tool_call', id: `toolu_read${i}`, name: 'Read', arguments: JSON.stringify({ file_path: `/repo/f${i}.ts` }) },
+    { type: 'tool_call', id: `toolu_read${i}`, name: 'Read', arguments: JSON.stringify({ file_path: readFile(i) }) },
     { type: 'tool_call_response', id: `toolu_read${i}`, response },
   ]);
 }
@@ -152,6 +162,20 @@ describe('toTurnContentRecord with the client\'s redaction config', () => {
     if (!('record' in shipped)) throw new Error(`withheld: ${shipped.withheld}`);
 
     expect(shipped.record.userText).toBe(`see [ACME-ID] and ${REDACTION_PLACEHOLDERS.email}`);
+  });
+
+  it('withholds a result whose call path is gone from disk, as a link removed since cannot be followed', () => {
+    const goneRead = turn({
+      toolResults: [ENV_TEXT],
+      toolParts: [
+        { type: 'tool_call', id: 'toolu_gone', name: 'Read', arguments: JSON.stringify({ file_path: join(READ_DIR, 'removed-link.txt') }) },
+        { type: 'tool_call_response', id: 'toolu_gone', response: ENV_TEXT },
+      ],
+    });
+    const kept = turn({ toolResults: [ENV_TEXT] });
+
+    expect(planShipment([goneRead], new Map(), { [ACCOUNT]: API_KEY }).deniedPathResults).toBe(1);
+    expect(planShipment([kept], new Map(), { [ACCOUNT]: API_KEY }).deniedPathResults).toBe(0);
   });
 
   it('counts denied results in the plan', () => {
