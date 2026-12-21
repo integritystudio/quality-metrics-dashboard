@@ -1,4 +1,5 @@
 import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
+import { JUDGE_RECORD_ATTRS } from 'observability-toolkit-judge-provider/evaluation-record';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -120,6 +121,13 @@ describe('judgedKeys', () => {
     const legacy = (name: string) => judged(name, { timestamp: receivedNs, attributes: { evaluatedAtMs: TURN_MS } });
 
     expect(isJudged(judgedKeys([legacy(JUDGE_METRIC_NAMES.RELEVANCE), legacy(JUDGE_METRIC_NAMES.COHERENCE)]))).toBe(true);
+  });
+
+  it('dates a row by its turn timestamp attribute when no evaluatedAtMs is set', () => {
+    const receivedNs = BigInt(TURN_MS + RECEIPT_LAG_HOURS * TIME_MS.HOUR) * NS_PER_MS;
+    const withTurnTs = (name: string) => judged(name, { timestamp: receivedNs, attributes: { [JUDGE_RECORD_ATTRS.TURN_TIMESTAMP]: TURN_MS } });
+
+    expect(isJudged(judgedKeys([withTurnTs(JUDGE_METRIC_NAMES.RELEVANCE), withTurnTs(JUDGE_METRIC_NAMES.COHERENCE)]))).toBe(true);
   });
 
   it('skips a row with no session, which scores no transcript turn', () => {

@@ -7,6 +7,7 @@ import { useOrgOptional } from '../contexts/OrgContext.js';
 import { apiFetch } from '../lib/api-client.js';
 import { DetailPageHeader } from '../components/DetailPageHeader.js';
 import { PageShell } from '../components/PageShell.js';
+import { JudgePromptPrivacySection } from '../components/JudgePromptPrivacySection.js';
 import { MonoTableHead } from '../components/MonoTableHead.js';
 import { SKELETON_HEIGHT_MD } from '../lib/constants.js';
 import { RotateKeyResponseSchema, type AdminUser, type AdminRole, type AdminMember, type ApiKey } from '../lib/validation/auth-schemas.js';
@@ -486,6 +487,7 @@ export function AdminPage() {
       <>
         <OrgMembersSection />
         <ApiKeysSection />
+        <JudgePromptPrivacySection />
         <div className="card">
           <Link href={routes.adminJudge()} className="text-xs">Judge model settings</Link>
         </div>

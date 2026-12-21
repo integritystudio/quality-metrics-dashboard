@@ -47,6 +47,7 @@ export function addUsage(totals: JudgeTokenUsage, usage: JudgeTokenUsage): void 
 
 export type CallUsageTotals = {
   calls: number;
+  perCallInputTokens: number[];
 } & JudgeTokenUsage
 
 /** {@link CallUsageTotals} priced at list rates. */
@@ -55,11 +56,12 @@ export type CallUsageReport = {
 } & CallUsageTotals
 
 export function createCallUsageTotals(): CallUsageTotals {
-  return { calls: 0, ...createUsageTotals() };
+  return { calls: 0, perCallInputTokens: [], ...createUsageTotals() };
 }
 
 export function addCallUsage(totals: CallUsageTotals, usage: JudgeTokenUsage): void {
   totals.calls += 1;
+  totals.perCallInputTokens.push(usage.inputTokens);
   addUsage(totals, usage);
 }
 

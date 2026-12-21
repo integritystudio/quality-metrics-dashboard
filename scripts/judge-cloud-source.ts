@@ -22,7 +22,7 @@
  */
 
 import { DASHBOARD_JUDGE_PRODUCERS, inMetaEvalSample, isMetaEvalTarget, JUDGE_METRIC_NAMES, JUDGED_SET_PRODUCERS, META_EVAL_ORIGINAL_EVALUATION_ATTR } from 'observability-toolkit-judge-provider';
-import { judgedByKey, metaEvaluationKeyName, turnKeyOf } from 'observability-toolkit-judge-provider/evaluation-record';
+import { JUDGE_RECORD_ATTRS, judgedByKey, metaEvaluationKeyName, turnKeyOf } from 'observability-toolkit-judge-provider/evaluation-record';
 import type { EvaluationResult } from '../../src/backends/index.js';
 import type { CloudTurn } from '../../src/backends/cloud.js';
 import type { TurnContentRecord } from '../../src/lib/validation/api-schemas.js';
@@ -78,10 +78,13 @@ export function indexCloudSpans(loaded: LoadedSpans): AccountIndex {
   }));
 }
 
-/** When the scored turn happened: the row's event time, or the legacy attribute on a receipt-time row. */
+/** When the scored turn happened: the legacy event-time attribute, then the turn's own timestamp (since hooks 1.3.0), then the row's receipt time. */
 function evaluationEventMs(row: EvaluationResult): number {
   const legacy = row.attributes?.[LEGACY_EVENT_TIME_ATTR];
-  return typeof legacy === 'number' ? legacy : nsToMs(row.timestamp);
+  if (typeof legacy === 'number') return legacy;
+  const turnTimestamp = row.attributes?.[JUDGE_RECORD_ATTRS.TURN_TIMESTAMP];
+  if (typeof turnTimestamp === 'number') return turnTimestamp;
+  return nsToMs(row.timestamp);
 }
 
 /** The evaluation an `explanation_quality` row explains. */

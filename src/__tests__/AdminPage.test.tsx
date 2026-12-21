@@ -91,6 +91,7 @@ function startFakeWorker(initial: { users?: AdminUser[]; members?: AdminMember[]
     users: structuredClone(initial.users ?? []),
     members: structuredClone(initial.members ?? []),
     keys: structuredClone(initial.keys ?? []),
+    judgeSettings: { promptsPrivate: false },
   };
   const requests: RecordedRequest[] = [];
   const control: { refuse: Refusal | null } = { refuse: null };
@@ -105,6 +106,15 @@ function startFakeWorker(initial: { users?: AdminUser[]; members?: AdminMember[]
     { method: 'GET', pattern: /^\/api\/admin\/roles$/, handle: () => [VIEWER, OPERATOR] },
     { method: 'GET', pattern: /^\/api\/admin\/members$/, handle: () => state.members },
     { method: 'GET', pattern: /^\/api\/admin\/keys$/, handle: () => state.keys },
+    { method: 'GET', pattern: /^\/api\/org\/judge-settings$/, handle: () => state.judgeSettings },
+    {
+      method: 'PUT',
+      pattern: /^\/api\/org\/judge-settings$/,
+      handle: (_ids, body) => {
+        state.judgeSettings = body as { promptsPrivate: boolean };
+        return state.judgeSettings;
+      },
+    },
     {
       method: 'POST',
       pattern: /^\/api\/admin\/keys\/([^/]+)\/rotate$/,
@@ -621,5 +631,45 @@ describe('AdminPage — API keys section (org mode)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Rotate' }));
 
     expect(await screen.findByText('Network error')).toBeTruthy();
+  });
+});
+
+describe('AdminPage — judge prompt setting (org mode)', () => {
+  const PRIVATE_LABEL = 'Keep judge prompts private';
+
+  it('shows the prompts as public by default', async () => {
+    startFakeWorker({ members: [BOB] });
+    await renderAdminPage({ orgRole: 'admin' });
+
+    const toggle = await screen.findByLabelText<HTMLInputElement>(PRIVATE_LABEL);
+    await waitFor(() => expect(toggle.disabled).toBe(false));
+    expect(toggle.checked).toBe(false);
+  });
+
+  it('sends the change under the active org and shows it once the setting reloads', async () => {
+    const worker = startFakeWorker({ members: [BOB] });
+    await renderAdminPage({ orgRole: 'admin' });
+    const toggle = await screen.findByLabelText<HTMLInputElement>(PRIVATE_LABEL);
+    await waitFor(() => expect(toggle.disabled).toBe(false));
+
+    fireEvent.click(toggle);
+
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>(PRIVATE_LABEL).checked).toBe(true));
+    const [put] = worker.mutations();
+    expect(put).toMatchObject({ method: 'PUT', path: '/api/org/judge-settings', body: { promptsPrivate: true } });
+    expect(put?.headers[ORG_ID_HEADER]).toBe(ORG_ID);
+  });
+
+  it('shows an error and keeps the setting when the save is refused', async () => {
+    const worker = startFakeWorker({ members: [BOB] });
+    await renderAdminPage({ orgRole: 'admin' });
+    const toggle = await screen.findByLabelText<HTMLInputElement>(PRIVATE_LABEL);
+    await waitFor(() => expect(toggle.disabled).toBe(false));
+    worker.control.refuse = { status: HttpStatus.InternalServerError, body: '' };
+
+    fireEvent.click(toggle);
+
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>(PRIVATE_LABEL).checked).toBe(false));
   });
 });

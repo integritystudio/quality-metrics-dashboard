@@ -43,6 +43,8 @@ export const ERR_JUDGE_KEY_MISSING = 'No key is stored for this provider; enter 
 export const ERR_JUDGE_CONFIG_CONFLICT = 'The judge changed while this was saving; reload and try again';
 export const ERR_JUDGE_CONFIG_UNAVAILABLE = 'Judge key storage is not configured';
 export const ERR_JUDGE_CONFIG_OWNER_OR_ADMIN = 'Only an org owner or admin may change the judge';
+export const ERR_FETCH_JUDGE_SETTINGS = 'Failed to fetch the judge prompt setting';
+export const ERR_SAVE_JUDGE_SETTINGS = 'Failed to save the judge prompt setting';
 
 /** Stands in for the status in a log line when `fetch` produced no response at all. */
 export const NO_RESPONSE_STATUS = 'network error';
