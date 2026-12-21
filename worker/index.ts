@@ -477,7 +477,8 @@ app.get('/api/routing-telemetry', canRead, validQuery(PeriodQuery), async (c) =>
 
 // The active org's privacy status (REDACTION-CONTENT-LEVELS step 3), as the KV sync Workflow
 // last wrote it from D1. Org admins only: it lists who changed each setting. 404 until a sync
-// has written it (the Workflow walks the home org and every org with an evaluation in its window).
+// has written it (the Workflow writes it for the home org, every org with an evaluation in its
+// window and every org with a privacy row in D1; an org with none has the default status).
 app.get(PRIVACY_API_PATH, requireOrgAdmin, async (c) => {
   const raw = await getSessionKv<unknown>(c, PRIVACY_KV_KEY);
   if (raw === null) return c.json({ error: ERR_PRIVACY_NOT_SYNCED }, HttpStatus.NotFound);
