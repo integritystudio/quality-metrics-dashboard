@@ -19,6 +19,7 @@ import { IssueCallout } from '../components/IssueCallout.js';
 import {
   batchesOnStoredKey,
   describeJudgeEstimateRequest,
+  formatJudgeBatchPrice,
   formatJudgeModelPrice,
   formatJudgePriceDate,
   formatJudgeRequestEstimate,
@@ -56,8 +57,7 @@ const ERR_KEY_REQUIRED = 'Paste the provider\'s API key.';
 const OTHER_MODEL = '__other__';
 const NO_MODEL = '';
 const OTHER_MODEL_LABEL = 'Other model id';
-const MODEL_PRICE_NOTICE = `Prices are list prices in USD per 1M tokens from the model catalog. A request estimate assumes ${describeJudgeEstimateRequest()}: one turn with tool results, scored on every criterion.`;
-const BATCH_MARK_RUNS = 'Runs on schedule';
+const MODEL_PRICE_NOTICE = `Prices are list prices in USD per 1M tokens from the model catalog. A request estimate assumes ${describeJudgeEstimateRequest()}: one turn with tool results, scored on every criterion. The scheduled pipeline always batches, so it pays the batch price: the catalog's batch discount off the list price.`;
 const BATCH_MARK_SKIPPED = 'Saved, but not run on schedule';
 const UNSCHEDULED_TITLE = 'Not run on schedule';
 
@@ -80,13 +80,16 @@ function modelListNoticeIds(ids: { priceNotice: string; batchNotice: string }, h
   return hasUnscheduledModel ? `${ids.priceNotice} ${ids.batchNotice}` : ids.priceNotice;
 }
 
-/** The marks beside one model: its per-request estimate, whether it runs on schedule, and a stale price. */
+/**
+ * The marks beside one model: its per-request estimate, then its batch discount and batched estimate when its
+ * scheduled judge can batch, or that it will not run on schedule when it cannot, and a stale price.
+ */
 function ModelOptionDetails({ option }: { option: JudgeModelOption }) {
   return (
     <>
       <span className="text-muted">{formatJudgeModelPrice(option)}, {formatJudgeRequestEstimate(option)}</span>{' '}
       {option.batchesOnStoredKey
-        ? <span className="text-secondary">{BATCH_MARK_RUNS}</span>
+        ? <span className="text-secondary">{formatJudgeBatchPrice(option)}</span>
         : <span className="text-warning">{BATCH_MARK_SKIPPED}</span>}
       {option.priceIsStale && <>{' '}<span className="text-warning">price last verified {formatJudgePriceDate(option.priceVerifiedAt)}</span></>}
     </>
@@ -262,7 +265,7 @@ function StoredKeys({ keys, replacingVendor, onReplace, onCancelReplace }: {
 
 /** The vendor id for a provider slug, for the key-presence check in the model form. */
 function vendorOfProvider(p: JudgeProvider): JudgeVendorId {
-  return p === 'grok' ? 'x_ai' : (p as JudgeVendorId);
+  return p === 'grok' ? 'x_ai' : p;
 }
 
 /** The notice about a provider's key given the full list of stored vendors. */

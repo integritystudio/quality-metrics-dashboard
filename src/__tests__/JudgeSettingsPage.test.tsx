@@ -11,12 +11,18 @@ import { JUDGE_CONFIG_API_PATH, JUDGE_KEY_API_PATH, type JudgeConfigView } from 
 import { TEST_ACCESS_TOKEN, makeQueryWrapper } from './support/query-harness.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../lib/http-constants.js';
 import { MODEL_PRICING, MODEL_PRICING_METADATA } from 'observability-toolkit-model-catalog';
-import { formatJudgePriceDate, formatJudgeRequestEstimate, listJudgeModelGroups } from '../lib/judge-model-options.js';
+import { formatJudgeBatchPrice, formatJudgePriceDate, formatJudgeRequestEstimate, listJudgeModelGroups } from '../lib/judge-model-options.js';
 
 const MS_PER_DAY = 86_400_000;
 
 function fail(what: string): never {
   throw new Error(`${what} is not offered`);
+}
+
+const REGEXP_SPECIAL_CHARACTERS = /[.*+?^${}()|[\]\\]/g;
+
+function escapeRegExp(text: string): string {
+  return text.replaceAll(REGEXP_SPECIAL_CHARACTERS, String.raw`\$&`);
 }
 
 const getAccessToken = () => Promise.resolve(TEST_ACCESS_TOKEN);
@@ -40,55 +46,54 @@ function startFakeWorker({ initial = UNCONFIGURED, refuseWith }: { initial?: Jud
   const sent: Sent[] = [];
   const json = (body: unknown, status: number = HttpStatus.Ok) => new Response(JSON.stringify(body), { status, headers: { [CONTENT_TYPE_HEADER]: ContentType.Json } });
 
+  const keyRoute = (url: string, method: string, body: unknown): Response => {
+    const vendor = url.slice(JUDGE_KEY_API_PATH.length + 1) as 'anthropic' | 'openai' | 'x_ai';
+    sent.push({ method, url, body });
+    if (refuseWith) return json({ error: FORBIDDEN_MESSAGE }, refuseWith);
+    if (method === 'PUT') {
+      // Replace key for this vendor
+      view = {
+        ...view,
+        keys: view.keys.some((k) => k.vendor === vendor)
+          ? view.keys.map((k) => k.vendor === vendor ? { ...k, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT } : k)
+          : [...view.keys, { vendor, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT }],
+      };
+      return json(view);
+    }
+    if (method === 'DELETE') {
+      view = { active: view.active?.vendor === vendor ? null : view.active, keys: view.keys.filter((k) => k.vendor !== vendor) };
+      return new Response(null, { status: HttpStatus.NoContent });
+    }
+    return json({ error: 'not found' }, HttpStatus.NotFound);
+  };
+
+  const configRoute = (url: string, method: string, body: unknown): Response => {
+    sent.push({ method, url, body });
+    if (refuseWith) return json({ error: FORBIDDEN_MESSAGE }, refuseWith);
+    if (method === 'PUT') {
+      const { provider, model } = body as { provider: 'anthropic' | 'openai' | 'grok'; model: string };
+      const vendor = provider === 'grok' ? 'x_ai' : provider;
+      view = {
+        active: { vendor, model },
+        keys: view.keys.some((k) => k.vendor === vendor)
+          ? view.keys
+          : [...view.keys, { vendor, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT }],
+      };
+      return json(view);
+    }
+    if (method === 'DELETE') {
+      view = { active: null, keys: view.keys };
+      return new Response(null, { status: HttpStatus.NoContent });
+    }
+    return json({ error: 'not found' }, HttpStatus.NotFound);
+  };
+
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
-
     if (method === 'GET' && url === JUDGE_CONFIG_API_PATH) return Promise.resolve(json(view));
-
-    // Per-vendor key routes
-    if (url.startsWith(JUDGE_KEY_API_PATH + '/')) {
-      const vendor = url.slice(JUDGE_KEY_API_PATH.length + 1) as 'anthropic' | 'openai' | 'x_ai';
-      sent.push({ method, url, body });
-      if (refuseWith) return Promise.resolve(json({ error: FORBIDDEN_MESSAGE }, refuseWith));
-      if (method === 'PUT') {
-        // Replace key for this vendor
-        view = {
-          ...view,
-          keys: view.keys.some((k) => k.vendor === vendor)
-            ? view.keys.map((k) => k.vendor === vendor ? { ...k, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT } : k)
-            : [...view.keys, { vendor, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT }],
-        };
-        return Promise.resolve(json(view));
-      }
-      if (method === 'DELETE') {
-        view = { active: view.active?.vendor === vendor ? null : view.active, keys: view.keys.filter((k) => k.vendor !== vendor) };
-        return Promise.resolve(new Response(null, { status: HttpStatus.NoContent }));
-      }
-      return Promise.resolve(json({ error: 'not found' }, HttpStatus.NotFound));
-    }
-
-    // Main judge config route
-    if (url === JUDGE_CONFIG_API_PATH) {
-      sent.push({ method, url, body });
-      if (refuseWith) return Promise.resolve(json({ error: FORBIDDEN_MESSAGE }, refuseWith));
-      if (method === 'PUT') {
-        const { provider, model } = body as { provider: 'anthropic' | 'openai' | 'grok'; model: string };
-        const vendor = provider === 'grok' ? 'x_ai' : (provider as 'anthropic' | 'openai');
-        view = {
-          active: { vendor, model },
-          keys: view.keys.some((k) => k.vendor === vendor)
-            ? view.keys
-            : [...view.keys, { vendor, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT }],
-        };
-        return Promise.resolve(json(view));
-      }
-      if (method === 'DELETE') {
-        view = { active: null, keys: view.keys };
-        return Promise.resolve(new Response(null, { status: HttpStatus.NoContent }));
-      }
-    }
-
+    if (url.startsWith(`${JUDGE_KEY_API_PATH}/`)) return Promise.resolve(keyRoute(url, method, body));
+    if (url === JUDGE_CONFIG_API_PATH) return Promise.resolve(configRoute(url, method, body));
     return Promise.resolve(json({ error: 'not found' }, HttpStatus.NotFound));
   });
   return { sent };
@@ -346,7 +351,7 @@ describe('JudgeSettingsPage', () => {
       expect(screen.getByText(/until batches on a stored key are supported for Anthropic/)).toBeInTheDocument();
     });
 
-    it('marks an xAI model as run on schedule, with no warning', async () => {
+    it('shows an xAI model\'s batch discount from the catalog, with no warning', async () => {
       pinNow(NOW);
       startFakeWorker();
       renderPage();
@@ -354,7 +359,9 @@ describe('JudgeSettingsPage', () => {
 
       fireEvent.change(providerSelect(), { target: { value: 'grok' } });
 
-      expect(modelRadio('grok-4.6')).toHaveAccessibleName(/Runs on schedule/);
+      const grok = listJudgeModelGroups(NOW).flatMap((group) => group.options).find((option) => option.id === 'grok-4.6') ?? fail('grok-4.6');
+      expect(modelRadio('grok-4.6')).toHaveAccessibleName(new RegExp(escapeRegExp(formatJudgeBatchPrice(grok))));
+      expect(modelRadio('grok-4.6')).toHaveAccessibleName(/batch: \d+% off/);
       expect(modelRadio('grok-4.6')).not.toHaveAccessibleName(/not run on schedule/);
       expect(screen.queryByText(UNSCHEDULED)).toBeNull();
     });

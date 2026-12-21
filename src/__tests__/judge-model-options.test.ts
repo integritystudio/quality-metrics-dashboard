@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { MODEL_PRICING, MODEL_PRICING_METADATA, requestCostUsd, resolveModelPricing } from 'observability-toolkit-model-catalog';
+import { MODEL_PRICING, MODEL_PRICING_METADATA, batchMultiplierFor, requestCostUsd, resolveModelPricing } from 'observability-toolkit-model-catalog';
 import { turnCriteria } from 'observability-toolkit-judge-provider';
 import {
   JUDGE_ESTIMATE_CRITERIA,
@@ -14,6 +14,7 @@ import {
   batchesOnStoredKey,
   describeJudgeEstimateRequest,
   formatEstimateUsd,
+  formatJudgeBatchPrice,
   formatJudgePriceDate,
   formatJudgeRequestEstimate,
   listJudgeModelGroups,
@@ -35,6 +36,11 @@ const USD_FORMAT_CASES: ReadonlyArray<readonly [number, string]> = [
   [0, '$0.00'],
 ];
 const HAIKU_ESTIMATE_USD = 0.00136;
+const PERCENT_PER_UNIT = 100;
+
+function fail(id: string): never {
+  throw new Error(`${id} has no catalog row`);
+}
 
 function options(now: Date = NOW): JudgeModelOption[] {
   return listJudgeModelGroups(now).flatMap((group) => group.options);
@@ -87,6 +93,34 @@ describe('listJudgeModelGroups: stale price', () => {
 
   it('formats a catalog date as the same calendar day', () => {
     expect(formatJudgePriceDate('2026-08-13')).toBe('Aug 13, 2026');
+  });
+});
+
+describe('listJudgeModelGroups: batch discount', () => {
+  it('is one minus the catalog batch multiplier of each model', () => {
+    for (const candidate of options()) {
+      const row = resolveModelPricing(candidate.id, NOW) ?? fail(candidate.id);
+      expect(candidate.batchDiscount).toBe(1 - batchMultiplierFor(row));
+    }
+  });
+
+  it('prices the batched estimate at the catalog batch rate', () => {
+    for (const candidate of options()) {
+      expect(candidate.estimatedBatchRequestUsd).toBe(requestCostUsd(candidate.id, JUDGE_ESTIMATE_REQUEST, NOW, 'batch'));
+    }
+    const haiku = option('claude-haiku-5-5');
+    expect(haiku.estimatedBatchRequestUsd).toBeLessThan(haiku.estimatedRequestUsd);
+  });
+
+  it('prints the discount as a whole percent beside the batched estimate', () => {
+    // xAI's discount, one minus its multiplier, is not a whole percent in floating point.
+    const grok = option('grok-4.6');
+    const percent = Math.round(grok.batchDiscount * PERCENT_PER_UNIT);
+    expect(formatJudgeBatchPrice(grok)).toBe(`batch: ${percent}% off, about ${formatEstimateUsd(grok.estimatedBatchRequestUsd)} per request`);
+  });
+
+  it('says a batch has no discount when the vendor bills it at list price', () => {
+    expect(formatJudgeBatchPrice({ ...option('grok-4.6'), batchDiscount: 0 })).toBe('batch: no discount');
   });
 });
 

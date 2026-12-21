@@ -9,6 +9,7 @@
 import { format, parseISO } from 'date-fns';
 import {
   MODEL_PRICING,
+  batchMultiplierFor,
   checkPricingStaleness,
   requestCostUsd,
   resolveModelPricing,
@@ -67,6 +68,10 @@ export type JudgeModelOption = {
   outputUsdPerMillion: number;
   /** The catalog's list price of one `JUDGE_ESTIMATE_REQUEST` on this model, with no batch discount. */
   estimatedRequestUsd: number;
+  /** The share of the list price a batch saves on this model, `1 - batchMultiplierFor(row)`; 0 when its vendor gives none. */
+  batchDiscount: number;
+  /** The catalog's batch price of one `JUDGE_ESTIMATE_REQUEST` on this model. */
+  estimatedBatchRequestUsd: number;
   /** {@link batchesOnStoredKey} for this model; false means a judge on it never runs in the scheduled pipeline. */
   batchesOnStoredKey: boolean;
   /** ISO date the catalog's price for this model was last checked at its source. */
@@ -76,6 +81,9 @@ export type JudgeModelOption = {
 };
 
 export type JudgeModelGroup = { provider: JudgeProvider; options: readonly JudgeModelOption[] };
+
+/** A multiplier of 1: the list price, which a batch discount is taken off. */
+const FULL_PRICE = 1;
 
 function isServed(retiredAt: string | undefined, now: Date): boolean {
   return retiredAt === undefined || new Date(retiredAt) > now;
@@ -88,10 +96,9 @@ export function listJudgeModelGroups(now: Date = new Date()): JudgeModelGroup[] 
     const provider = JUDGE_PROVIDER_OF_CATALOG_PROVIDER[entry.provider];
     if (provider === undefined || !JUDGE_MODEL_ID_PATTERN.test(id) || !isServed(entry.retiredAt, now)) continue;
     const price = resolveModelPricing(id, now);
-    // List price: the catalog's `mode` argument stays at its default, `'call'`. A batch discount
-    // (`requestCostUsd(id, counts, now, 'batch')`) would be applied here and nowhere else.
     const estimatedRequestUsd = requestCostUsd(id, JUDGE_ESTIMATE_REQUEST, now);
-    if (price === undefined || estimatedRequestUsd === undefined) continue;
+    const estimatedBatchRequestUsd = requestCostUsd(id, JUDGE_ESTIMATE_REQUEST, now, 'batch');
+    if (price === undefined || estimatedRequestUsd === undefined || estimatedBatchRequestUsd === undefined) continue;
     // Scoped to this one model, the catalog's check dates the row from its own `verifiedAt`.
     const staleness = checkPricingStaleness(now, [id]);
     byProvider.get(provider)?.push({
@@ -100,6 +107,8 @@ export function listJudgeModelGroups(now: Date = new Date()): JudgeModelGroup[] 
       inputUsdPerMillion: price.input,
       outputUsdPerMillion: price.output,
       estimatedRequestUsd,
+      batchDiscount: FULL_PRICE - batchMultiplierFor(price),
+      estimatedBatchRequestUsd,
       batchesOnStoredKey: batchesOnStoredKey(id),
       priceVerifiedAt: staleness.pricedAt,
       priceIsStale: staleness.isStale,
@@ -136,6 +145,19 @@ export function formatEstimateUsd(usd: number): string {
 
 export function formatJudgeRequestEstimate({ estimatedRequestUsd }: JudgeModelOption): string {
   return `about ${formatEstimateUsd(estimatedRequestUsd)} per request`;
+}
+
+const WHOLE_PERCENT_DIGITS = 0;
+const percentFormat = new Intl.NumberFormat(USD_LOCALE, { style: 'percent', maximumFractionDigits: WHOLE_PERCENT_DIGITS });
+const NO_BATCH_DISCOUNT = 0;
+
+/**
+ * What a batch costs on this model, from the catalog's batch multiplier: `batch: 50% off, about $0.00068 per request`,
+ * or `batch: no discount` when its vendor bills a batch at the list price. Says nothing of whether the batch can run.
+ */
+export function formatJudgeBatchPrice({ batchDiscount, estimatedBatchRequestUsd }: JudgeModelOption): string {
+  if (batchDiscount <= NO_BATCH_DISCOUNT) return 'batch: no discount';
+  return `batch: ${percentFormat.format(batchDiscount)} off, about ${formatEstimateUsd(estimatedBatchRequestUsd)} per request`;
 }
 
 const tokenCountFormat = new Intl.NumberFormat(USD_LOCALE);
