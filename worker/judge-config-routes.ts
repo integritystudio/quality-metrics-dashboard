@@ -11,7 +11,7 @@ import { HttpStatus } from '../src/lib/http-constants.js';
 import {
   JUDGE_CONFIG_API_PATH,
   JUDGE_KEY_API_PATH,
-  JUDGE_PROVIDERS,
+  type JUDGE_PROVIDERS,
   JUDGE_VENDORS,
   JudgeConfigRowSchema,
   JudgeKeyRowSchema,
