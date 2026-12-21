@@ -9,6 +9,7 @@ import { useApiQuery } from '../hooks/useApiQuery.js';
 import { DetailPageHeader } from '../components/DetailPageHeader.js';
 import { PageShell } from '../components/PageShell.js';
 import { EmptyState } from '../components/EmptyState.js';
+import { FieldList, FieldRow } from '../components/FieldList.js';
 import { MonoTableHead, type TableColumn } from '../components/MonoTableHead.js';
 import { TimestampCell } from '../components/TimestampCell.js';
 import { SKELETON_HEIGHT_MD } from '../lib/constants.js';
@@ -37,11 +38,11 @@ function LevelSection({ status }: { status: PrivacyStatus }) {
     <div className="card">
       <h3 className="text-sm font-semibold mb-1">Content level: {status.contentLevel}</h3>
       <div className="text-xs text-secondary">{status.description}</div>
-      <dl className="text-xs mt-2">
-        <div><dt className="field-label text-muted">Set</dt><dd>{status.levelSetAt === null ? 'Default (never set)' : <TimestampCell timestamp={status.levelSetAt} />}</dd></div>
-        <div className="mt-2"><dt className="field-label text-muted">Turn text for the judge</dt><dd>{turnTextLabel(status)}</dd></div>
-        <div className="mt-2"><dt className="field-label text-muted">Redaction ruleset</dt><dd>Version {status.rulesetVersion}</dd></div>
-      </dl>
+      <FieldList className="mt-2">
+        <FieldRow label="Set">{status.levelSetAt === null ? 'Default (never set)' : <TimestampCell timestamp={status.levelSetAt} />}</FieldRow>
+        <FieldRow label="Turn text for the judge">{turnTextLabel(status)}</FieldRow>
+        <FieldRow label="Redaction ruleset">Version {status.rulesetVersion}</FieldRow>
+      </FieldList>
       <details className="text-xs mt-2">
         <summary>All levels</summary>
         <ul>

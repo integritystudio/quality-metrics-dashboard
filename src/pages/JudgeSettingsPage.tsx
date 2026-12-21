@@ -15,6 +15,7 @@ import { apiFetch } from '../lib/api-client.js';
 import { DetailPageHeader } from '../components/DetailPageHeader.js';
 import { PageShell } from '../components/PageShell.js';
 import { SKELETON_HEIGHT_MD } from '../lib/constants.js';
+import { FieldList, FieldRow } from '../components/FieldList.js';
 import { IssueCallout } from '../components/IssueCallout.js';
 import {
   batchesOnStoredKey,
@@ -145,10 +146,10 @@ function ActiveJudge({ active }: { active: JudgeConfigView['active'] }) {
   }
   return (
     <div className="card mb-4">
-      <dl className="text-xs">
-        <div><dt className="field-label text-muted">Active provider</dt><dd>{VENDOR_LABELS[active.vendor]}</dd></div>
-        <div className="mt-2"><dt className="field-label text-muted">Active model</dt><dd className="mono">{active.model}</dd></div>
-      </dl>
+      <FieldList>
+        <FieldRow label="Active provider">{VENDOR_LABELS[active.vendor]}</FieldRow>
+        <FieldRow label="Active model" mono>{active.model}</FieldRow>
+      </FieldList>
       {!batchesOnStoredKey(active.model) && (
         <div className="mt-2" role="note">
           <IssueCallout severity="warning" title={UNSCHEDULED_TITLE}>
@@ -171,14 +172,11 @@ function StoredKeyRow({ keyRecord, onReplace }: { keyRecord: JudgeKeyRecord; onR
 
   return (
     <div className="card mb-2">
-      <dl className="text-xs">
-        <div><dt className="field-label text-muted">Provider</dt><dd>{VENDOR_LABELS[keyRecord.vendor]}</dd></div>
-        <div className="mt-2">
-          <dt className="field-label text-muted">{VENDOR_LABELS[keyRecord.vendor]} key</dt>
-          <dd className="mono">{keyRecord.keyPreview ?? NO_PREVIEW}</dd>
-        </div>
-        <div className="mt-2"><dt className="field-label text-muted">Stored</dt><dd>{format(new Date(keyRecord.updatedAt), 'PPp')}</dd></div>
-      </dl>
+      <FieldList>
+        <FieldRow label="Provider">{VENDOR_LABELS[keyRecord.vendor]}</FieldRow>
+        <FieldRow label={`${VENDOR_LABELS[keyRecord.vendor]} key`} mono>{keyRecord.keyPreview ?? NO_PREVIEW}</FieldRow>
+        <FieldRow label="Stored">{format(new Date(keyRecord.updatedAt), 'PPp')}</FieldRow>
+      </FieldList>
       <div className="mt-2 flex gap-1">
         <button className="btn-sm" onClick={() => onReplace(keyRecord.vendor)} disabled={remove.isPending}>Replace key</button>
         <button className="btn-sm" onClick={handleRemove} disabled={remove.isPending}>Remove key</button>

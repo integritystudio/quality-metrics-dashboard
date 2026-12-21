@@ -1883,3 +1883,7 @@ summary.section-rail {
 }
 .customer-spinner--centered { margin: var(--space-6) auto; }
 @keyframes customer-spin { to { transform: rotate(360deg); } }
+
+/* FieldList (components/FieldList.tsx): a settings card's label / value rows, spaced like .mt-2. */
+.field-list { font-size: var(--font-size-xs); }
+.field-list > div + div { margin-top: var(--space-2); }
