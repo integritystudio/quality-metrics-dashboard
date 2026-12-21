@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 
-import { indexSpanRecords, turnAccount, turnSpan, type AccountIndex } from '../account-index.js';
+import { indexSpanRecords, turnAccount, turnSpan, turnStamps, type AccountIndex } from '../account-index.js';
 import { anchorTurns, turnSourceFields, type Turn } from '../judge-turns.js';
 import { EVALUATION_RESULT_EVENT } from 'observability-toolkit-judge-provider/evaluation-record';
 import { toOTelRecord, type EvalRecord } from '../eval-record.js';
@@ -78,6 +78,17 @@ describe('TKR8 Phase 1 — account stamps on evaluations', () => {
   });
 
   describe('turnSpan', () => {
+    it('orders spans that started in the same millisecond by span id, whatever order they were read in', () => {
+      const tied = [
+        { spanId: 'b-span', traceId: 't-b', atMs: at('10:00'), ref: GMAIL_REF },
+        { spanId: 'a-span', traceId: 't-a', atMs: at('10:00'), ref: HOME_REF },
+      ];
+      for (const spans of [tied, tied.toReversed()]) {
+        expect(turnSpan(index(spans), SESSION, at('09:59'))).toEqual({ spanId: 'a-span', traceId: 't-a' });
+        expect(turnAccount(index(spans), SESSION, at('09:59'))).toBe(HOME_REF);
+      }
+    });
+
     it("returns the first span in the turn's window, stamped or not", () => {
       const idx = index([
         { spanId: 'u1', traceId: 't-turn1', atMs: at('10:00') },
@@ -109,6 +120,25 @@ describe('TKR8 Phase 1 — account stamps on evaluations', () => {
       const turns = [turn('2026-09-23T09:59:59.000Z'), turn('2026-09-23T10:59:59.000Z')];
       anchorTurns(turns, idx);
       expect(turns.map((t) => [t.traceId, t.spanId])).toEqual([['t-prompt1', 's-a'], ['t-prompt2', 's-b']]);
+    });
+
+    it('marks a turn whose window holds two accounts as ambiguous, keeping the first for its evaluations', () => {
+      const turns = [turn('2026-09-23T09:59:59.000Z')];
+      anchorTurns(turns, switchedSession());
+      expect(turnStamps(switchedSession(), SESSION, at('09:59'))).toEqual([HOME_REF, GMAIL_REF]);
+      expect(turns[0]).toMatchObject({ identityKeyRef: HOME_REF, ambiguousAccount: true });
+    });
+
+    it('counts an unmapped stamp as an account of its own, and ignores unstamped spans', () => {
+      const idx = index([
+        { spanId: 'u1', traceId: 't1', atMs: at('10:00') },
+        { spanId: 'a1', traceId: 't1', atMs: at('10:01'), ref: HOME_REF },
+        { spanId: 'n1', traceId: 't1', atMs: at('10:02'), ref: null },
+      ]);
+      expect(turnStamps(idx, SESSION, at('09:59'))).toEqual([HOME_REF, null]);
+      const single = [turn('2026-09-23T09:59:59.000Z')];
+      anchorTurns(single, index([{ spanId: 'u1', traceId: 't1', atMs: at('10:00') }, { spanId: 'a1', traceId: 't1', atMs: at('10:01'), ref: HOME_REF }]));
+      expect(single[0]).not.toHaveProperty('ambiguousAccount');
     });
 
     it('leaves a turn with no covering span unanchored', () => {

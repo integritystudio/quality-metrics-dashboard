@@ -269,6 +269,13 @@ describe('planShipment', () => {
     expect(plan.withheld).toEqual({ 'no-account': 1, 'unmapped-account': 1 });
     expect(plan.heldForKey).toEqual({ [OTHER_ACCOUNT]: 1 });
   });
+
+  it('never sends a turn whose window holds two accounts, even when its first account\'s key is set', () => {
+    const plan = planShipment([turn({ ambiguousAccount: true })], new Map(), env);
+
+    expect(plan.byAccount.size).toBe(0);
+    expect(plan.withheld).toEqual({ 'ambiguous-account': 1 });
+  });
 });
 
 describe('sendPlan', () => {

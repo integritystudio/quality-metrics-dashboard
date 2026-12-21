@@ -7,7 +7,7 @@
 
 import { group } from 'd3-array';
 import { evaluationContentHash, JUDGE_PROVIDER_VERSION, stableEvaluationKey, type ExplainedEvaluation } from 'observability-toolkit-judge-provider/evaluation-record';
-import { turnAccount, turnSpan, type AccountIndex, type AccountRef } from './account-index.js';
+import { turnSpan, turnStamps, type AccountIndex, type AccountRef } from './account-index.js';
 import {
   LLM_EVALUATOR_KIND,
   NORMAL_COHORT,
@@ -33,6 +33,11 @@ export type Turn = Omit<TranscriptTurn, 'toolParts'> & {
   identityKeyRef?: AccountRef;
   /** The turn's first span (`anchorTurns`), which its evaluations are parented to. */
   spanId?: string;
+  /**
+   * Spans stamped with more than one account fall in the turn's window
+   * (`anchorTurns`): its text is never shipped, since either org could be wrong.
+   */
+  ambiguousAccount?: true;
 };
 
 /**
@@ -112,7 +117,9 @@ export function turnKey(turn: { sessionId: string; timestamp: string }): string 
  * Anchor each turn to its own spans: the session's spans between the turn's
  * start and the next turn's. The first of them gives the turn its trace and
  * the span its evaluations are parented to (Phase 2); the first stamped one
- * gives its account (Phase 1).
+ * gives its account (Phase 1). Spans that started together count in span id
+ * order. A window whose spans carry two stamps keeps the first and is marked
+ * `ambiguousAccount`, so its text is never shipped to either org.
  *
  * Never from the transcript's trace id. A transcript's turns all share the
  * trace id of whichever prompt the token-metrics log recorded first, so it
@@ -127,8 +134,10 @@ export function anchorTurns(turns: Turn[], index: AccountIndex): void {
       .toSorted((a, b) => a.atMs - b.atMs);
     timed.forEach(({ turn, atMs }, i) => {
       const nextMs = timed[i + 1]?.atMs;
-      const ref = turnAccount(index, sessionId, atMs, nextMs);
+      const stamps = turnStamps(index, sessionId, atMs, nextMs);
+      const [ref] = stamps;
       if (ref !== undefined) turn.identityKeyRef = ref;
+      if (stamps.length > 1) turn.ambiguousAccount = true;
       const span = turnSpan(index, sessionId, atMs, nextMs);
       if (span) {
         turn.traceId = span.traceId;

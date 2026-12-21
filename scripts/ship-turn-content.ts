@@ -60,6 +60,8 @@ import {
   type RecordResult,
   type RedactionClientConfig,
   type TurnContentRecord,
+  type TurnHoldReason,
+  type WithholdReason,
 } from 'observability-toolkit-turn-content/record';
 
 const CLI_PREFIX = '[ship-turns]';
@@ -88,6 +90,39 @@ export type ShipmentPlan = {
   changes: Map<string, FieldChange[]>;
 };
 
+/** The one account `turn` ships under, or why its account rules it out. */
+function shipAccount(turn: Turn): { ref: string } | { withheld: WithholdReason } {
+  if (turn.ambiguousAccount) return { withheld: 'ambiguous-account' };
+  if (turn.identityKeyRef === null) return { withheld: 'unmapped-account' };
+  if (turn.identityKeyRef === undefined) return { withheld: 'no-account' };
+  return { ref: turn.identityKeyRef };
+}
+
+/** What a run does with a turn, whether or not the cloud holds it already. */
+export type TurnDecision =
+  | { outcome: WithholdReason | TurnHoldReason }
+  | { outcome: 'send'; ref: string; built: Extract<RecordResult, { record: unknown }> };
+
+/**
+ * Withhold `turn`, hold it for its account's key, or build the record to send:
+ * the account rules first, then the key, then redaction under the account's own
+ * disabled categories.
+ */
+export function decideTurn(
+  turn: Turn,
+  env: NodeJS.ProcessEnv,
+  { config = EMPTY_REDACTION_CLIENT_CONFIG, disabledByAccount = new Map() }: ShipmentOptions = {},
+): TurnDecision {
+  const account = shipAccount(turn);
+  if ('withheld' in account) return { outcome: account.withheld };
+  const { ref } = account;
+  if (getAccountKey(ref, env) === undefined) return { outcome: 'no-key' };
+  const disabled = disabledByAccount.get(ref);
+  // The transcripts are this machine's, so a call's symlinks are followed here.
+  const built = toTurnContentRecord(turn, { config, resolvePath: realPathOnThisMachine, ...(disabled && { disabled }) });
+  return 'withheld' in built ? { outcome: built.withheld } : { outcome: 'send', ref, built };
+}
+
 /**
  * Sort turns into what to send and why the rest stay. A turn whose key the
  * cloud already holds for its account is skipped before it is redacted.
@@ -96,26 +131,24 @@ export function planShipment(
   turns: readonly Turn[],
   inCloud: ReadonlyMap<string, ReadonlySet<string>>,
   env: NodeJS.ProcessEnv,
-  { config = EMPTY_REDACTION_CLIENT_CONFIG, disabledByAccount = new Map() }: ShipmentOptions = {},
+  options: ShipmentOptions = {},
 ): ShipmentPlan {
   const plan: ShipmentPlan = { byAccount: new Map(), discovered: turns.length, inCloud: 0, withheld: {}, heldForKey: {}, deniedPathResults: 0, changes: new Map() };
   for (const turn of turns) {
-    const ref = turn.identityKeyRef;
-    if (ref === undefined) { increment(plan.withheld, 'no-account'); continue; }
-    if (ref === null) { increment(plan.withheld, 'unmapped-account'); continue; }
+    const account = shipAccount(turn);
+    if ('withheld' in account) { increment(plan.withheld, account.withheld); continue; }
+    const { ref } = account;
     if (inCloud.get(ref)?.has(turnKey(turn))) { plan.inCloud++; continue; }
-    if (getAccountKey(ref, env) === undefined) { increment(plan.heldForKey, ref); continue; }
-    const disabled = disabledByAccount.get(ref);
-    // The transcripts are this machine's, so a call's symlinks are followed here.
-    const result = toTurnContentRecord(turn, { config, resolvePath: realPathOnThisMachine, ...(disabled && { disabled }) });
-    if ('withheld' in result) { increment(plan.withheld, result.withheld); continue; }
-    addToShipment(plan, ref, result);
+    const decision = decideTurn(turn, env, options);
+    if (decision.outcome === 'send') addToShipment(plan, ref, decision.built);
+    else if (decision.outcome === 'no-key') increment(plan.heldForKey, ref);
+    else increment(plan.withheld, decision.outcome);
   }
   return plan;
 }
 
 /** Queue a redacted record under its account, tallying its denied-path results and redaction changes. */
-function addToShipment(plan: ShipmentPlan, ref: string, result: Exclude<RecordResult, { withheld: unknown }>): void {
+function addToShipment(plan: ShipmentPlan, ref: string, result: Extract<RecordResult, { record: unknown }>): void {
   plan.deniedPathResults += result.deniedPathResults;
   if (result.changes.length > 0) plan.changes.set(result.record.turnKey, result.changes);
   const records = plan.byAccount.get(ref) ?? [];

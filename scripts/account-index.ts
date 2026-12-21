@@ -64,10 +64,23 @@ export type SpanRef = {
 }
 
 export type AccountIndex = {
-  /** Every span of a session, stamped or not, sorted by start time. */
+  /** Every span of a session, stamped or not, sorted by start time, then span id. */
   sessionSpans: Map<string, SessionSpan[]>;
   /** The stamp of one span, by span id. */
   bySpan: Map<string, AccountRef>;
+}
+
+/**
+ * Start order, and span id order for spans that started in the same millisecond,
+ * so the span a turn anchors to does not depend on the order spans were read in.
+ * The hooks' span index orders its entries the same way. A span with no id sorts last.
+ */
+function byStartThenSpanId(a: SessionSpan, b: SessionSpan): number {
+  if (a.atMs !== b.atMs) return a.atMs - b.atMs;
+  if (a.spanId === b.spanId) return 0;
+  if (a.spanId === undefined) return 1;
+  if (b.spanId === undefined) return -1;
+  return a.spanId < b.spanId ? -1 : 1;
 }
 
 export function asString(value: unknown): string | undefined {
@@ -123,7 +136,7 @@ export function indexSpanRecords(records: Iterable<unknown>): AccountIndex {
     if (ref !== undefined && spanId) index.bySpan.set(spanId, ref);
     if (sessionId) pushTo(index.sessionSpans, sessionId, { atMs, spanId, traceId, ref });
   }
-  for (const spans of index.sessionSpans.values()) spans.sort((a, b) => a.atMs - b.atMs);
+  for (const spans of index.sessionSpans.values()) spans.sort(byStartThenSpanId);
   return index;
 }
 
@@ -144,7 +157,21 @@ export function turnAccount(
   fromMs: number,
   toMs: number = UNTIMED_MS,
 ): AccountRef | undefined {
-  return spansInTurn(index, sessionId, fromMs, toMs).find((s) => s.ref !== undefined)?.ref;
+  return turnStamps(index, sessionId, fromMs, toMs)[0];
+}
+
+/**
+ * Every distinct stamp in a turn's window, first-stamped first. More than one
+ * means the account changed inside the turn (a `/login`), so either org could be
+ * the wrong one for its text.
+ */
+export function turnStamps(
+  index: AccountIndex,
+  sessionId: string,
+  fromMs: number,
+  toMs: number = UNTIMED_MS,
+): AccountRef[] {
+  return [...new Set(spansInTurn(index, sessionId, fromMs, toMs).flatMap((s) => (s.ref === undefined ? [] : [s.ref])))];
 }
 
 /**
