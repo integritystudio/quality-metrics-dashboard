@@ -42,9 +42,16 @@ export const DEGRADATION_KV_KEY = 'meta/dashboard/degradation-signals';
  */
 export const WORKFLOW_OWNED_FAMILIES: readonly string[] = ['correlations:', 'coverage:', 'pipeline:', 'dashboard:', 'metric:', 'trend:', `${DEGRADATION_KV_KEY}:`, 'session:', 'trace:', 'evaluations:trace:', 'agent:', 'meta:agents:', 'meta:lastSync', 'system:lastSync', PRIVACY_KV_KEY];
 
-/** Whether the Workflow is the writer of this logical key (org prefix already stripped). */
+/** A family entry ending in this is a key prefix; any other entry names one exact key. */
+const FAMILY_PREFIX_END = ':';
+
+/**
+ * Whether the Workflow is the writer of this logical key (org prefix already stripped). An entry
+ * ending in `:` owns every key under it; any other entry (`privacy`, `meta:lastSync`) owns that key
+ * alone, so a later key that merely starts with the same text is not claimed.
+ */
 export function isWorkflowOwnedKey(logicalKey: string, families: readonly string[] = WORKFLOW_OWNED_FAMILIES): boolean {
-  return families.some(prefix => logicalKey.startsWith(prefix));
+  return families.some(family => (family.endsWith(FAMILY_PREFIX_END) ? logicalKey.startsWith(family) : logicalKey === family));
 }
 
 /**
