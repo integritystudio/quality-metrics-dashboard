@@ -1,6 +1,6 @@
 /** Token accounting, list pricing and pre-run cost estimates for the judge. */
 
-import { quantile, sum } from 'd3-array';
+import { quantileSorted, sum } from 'd3-array';
 import { rowRequestCostUsd, TOKENS_PER_CHAR, type RequestMode } from '../../src/lib/core/constants-models.js';
 import { MAX_STATEMENTS } from '../../src/lib/judge/llm-judge-constants.js';
 import { getEffectivePricing, type PricingEntry } from '../../src/lib/cost/pricing-cache.js';
@@ -74,8 +74,8 @@ export function inputTokenPercentiles(totals: CallUsageTotals): { median: number
   if (tokens.length === 0) return undefined;
   const sorted = [...tokens].sort((a, b) => a - b);
   return {
-    median: Math.round(quantile(sorted, 0.5) ?? 0),
-    p90: Math.round(quantile(sorted, 0.9) ?? 0),
+    median: Math.round(quantileSorted(sorted, 0.5) ?? 0),
+    p90: Math.round(quantileSorted(sorted, 0.9) ?? 0),
   };
 }
 
