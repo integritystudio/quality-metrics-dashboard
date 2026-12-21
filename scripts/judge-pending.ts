@@ -1,6 +1,7 @@
 /**
- * Records from a judge run whose post failed. The next run posts them before
- * its own and counts their turns as judged, so nothing a failed post dropped
+ * Records from a judge run whose post failed or never finished: each run saves
+ * its records here before posting and clears the file after a successful post.
+ * The next run posts them before its own and counts their turns as judged, so nothing a failed post dropped
  * is lost or paid for twice. Every record goes in, not only the unsent ones:
  * each carries its `stableEvaluationKey`, so ingest drops a re-post of one
  * that landed.

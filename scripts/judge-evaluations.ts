@@ -13,10 +13,10 @@
  * anchors was never shipped, so it is not judged. Judged, withheld and
  * held-for-key turns are dropped before `--limit` (judge-selection.ts).
  *
- * Results are posted straight to ingest (post-evaluations.ts). Each record
- * routed to a mapped account is first appended to `logs-<today>.jsonl` as a log
- * event (evaluation-events.ts), which the span shipper carries at the next
- * session Stop if the post fails.
+ * Results are posted straight to ingest (post-evaluations.ts). Each run's
+ * records are saved to the pending file (judge-pending.ts) before the post and
+ * cleared after it succeeds, so a failed or killed post is retried by the next
+ * run without judging the turns again.
  *
  * Usage:
  *   npx tsx dashboard/scripts/judge-evaluations.ts --dry-run
@@ -102,7 +102,6 @@ import {
   type ProviderUsage,
 } from './judge-usage.js';
 import { evalFailures, failureClasses, readRunState, resetFailureTracking, summarizeJudgeRun, trackFailure, writeRunState } from './judge-failures.js';
-import { appendEvaluationEvents, type EventBackup } from './evaluation-events.js';
 import { describeUnknown } from '../../src/lib/core/describe-unknown.js';
 import { fitContextForJudge } from 'observability-toolkit-turn-content';
 
@@ -467,18 +466,6 @@ function releaseLock(lockFile: string): void {
 }
 
 
-/** The backup is a fallback: failing to write it is logged and never stops the post. */
-function writeEventBackup(routed: readonly RoutedRecord[]): EventBackup | undefined {
-  try {
-    const backup = appendEvaluationEvents(routed);
-    console.log(`[judge] backup: ${backup.written}/${routed.length} records as log events in ${backup.file}`);
-    return backup;
-  } catch (err) {
-    console.error(`[judge] backup not written (${describeUnknown(err)}); the post is the only delivery`);
-    return undefined;
-  }
-}
-
 /** Best effort: a record the file cannot keep is judged again by the next run, which the log says. */
 function savePending(records: readonly EvalRecord[]): void {
   try {
@@ -490,21 +477,19 @@ function savePending(records: readonly EvalRecord[]): void {
 }
 
 /**
- * Back this run's records up as log events, then post them after the ones a
- * failed post left. A failed post keeps every record for the next run and sets
- * the soft exit code; a successful one clears the pending file.
+ * Save this run's records with the ones a failed post left, then post them all.
+ * A failed post leaves every record for the next run and sets the soft exit
+ * code; a successful one clears the pending file.
  */
 async function deliverEvaluations(fresh: EvalRecord[], pending: EvalRecord[], accounts: AccountIndex): Promise<void> {
   const route = (evals: EvalRecord[]): RoutedRecord[] => routeEvaluationRecords(evals.map(ev => toOTelRecord(ev)), accounts);
-  const freshRouted = route(fresh);
-  // Written before the post, so a run killed mid-post still ships them; the
-  // pending records were backed up by the run that judged them.
-  if (freshRouted.length > 0) writeEventBackup(freshRouted);
   const all = [...pending, ...fresh];
-  const posted = await postRoutedRecords([...route(pending), ...freshRouted], false);
+  // Saved before the post, so a run killed mid-post leaves them for the next run.
+  if (fresh.length > 0) savePending(all);
+  const posted = await postRoutedRecords([...route(pending), ...route(fresh)], false);
   console.log(`[judge] posted ${formatPostSummary(posted)}`);
   if (!posted.failure) {
-    if (pending.length > 0) savePending([]);
+    if (all.length > 0) savePending([]);
     return;
   }
   savePending(all);

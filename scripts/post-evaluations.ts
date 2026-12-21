@@ -43,8 +43,7 @@ export type PostOptions = {
 }
 
 /**
- * One record, mapped and routed once for everything that reads it: the post,
- * and the judge's log-event backup, whose id is then the posted one by construction.
+ * One record, mapped and routed once for everything that reads it.
  */
 export type RoutedRecord =
   | { skip: MapSkip }

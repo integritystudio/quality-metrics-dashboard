@@ -4,16 +4,17 @@ import {
   evaluationIdOf,
   JUDGE_METHODS,
   JUDGE_PROVIDER_VERSION,
+  evaluationEventLine,
   JUDGE_RECORD_ATTRS,
   judgeEvaluationAttributes,
   type EvaluationAttributes,
+  type EvaluationEventLine,
 } from 'observability-toolkit-judge-provider/evaluation-record';
 import { describe, it, expect } from 'vitest';
 import { WEBHOOK_MAX_EXPLANATION_LENGTH } from '../../../src/lib/core/obtool-contract.js';
-import { assertDefined, defined } from '../../src/__tests__/support/defined.js';
+import { defined } from '../../src/__tests__/support/defined.js';
 import { toOTelRecord, type EvalRecord } from '../eval-record.js';
-import { mapRecord, recordEvaluationId, type EvaluationPayload } from '../evaluation-delivery.js';
-import { toEvaluationEventLine, type RoutedEventLine } from '../evaluation-events.js';
+import { EVALUATION_SERVICE_NAME, recordEvaluationId, type EvaluationPayload } from '../evaluation-delivery.js';
 import { verdictRecords } from '../judge-consolidated.js';
 import { metaEvalOriginal, metaEvalRecord } from '../judge-meta-eval.js';
 import { emptyAccountIndex, routeEvaluationRecords } from '../post-evaluations.js';
@@ -163,11 +164,18 @@ describe('a record as a post and as a log event', () => {
     [JUDGE_RECORD_ATTRS.ID]: 'evaluationId',
   };
 
-  function bothCopies(record: EvalRecord): { payload: EvaluationPayload; event: RoutedEventLine } {
+  /** The post's payload and the package's event line for one record, as the hooks write it. */
+  function bothCopies(record: EvalRecord): { payload: EvaluationPayload; event: EvaluationEventLine } {
     const entry = defined(routeEvaluationRecords([toOTelRecord(record)], emptyAccountIndex())[0]);
-    const event = toEvaluationEventLine(entry, JUDGED_AT_MS);
-    assertDefined(event);
-    return { payload: defined(mapRecord(toOTelRecord(record)).payload), event };
+    if (entry.skip) throw new Error(`record not mappable: ${entry.skip}`);
+    const { payload } = entry;
+    const attributes = { ...(entry.record.attributes as EvaluationAttributes), [JUDGE_RECORD_ATTRS.ID]: defined(payload.evaluationId) };
+    const event = evaluationEventLine(attributes, {
+      eventTimeMs: defined(payload.evaluatedAtMs),
+      observedMs: JUDGED_AT_MS,
+      resource: { serviceName: EVALUATION_SERVICE_NAME },
+    });
+    return { payload, event };
   }
 
   const [consolidated] = consolidatedRecords(DEFAULT_JUDGE_SPEC);

@@ -1,7 +1,6 @@
 /**
  * Map, route and send evaluation records to the ingest worker. Shared by
- * `post-evaluations` (derive and the judge post through it) and the judge's
- * log-event backup (`evaluation-events`).
+ * `post-evaluations` (derive and the judge post through it).
  *
  * Each record is routed by the account that produced it (`routeRecord`): its
  * own `identityKeyRef` stamp (TKR8 Phase 1), else the stamp of the span it
@@ -72,7 +71,7 @@ const MAX_SEND_ATTEMPTS = SEND_RETRY_DELAYS_MS.length + 1;
 const REQUEST_TIMEOUT_MS = 30_000;
 
 /**
- * Recorded on every posted row and backup event. The value keeps the name of
+ * Recorded on every posted row. The value keeps the name of
  * the uploader it came from, so rows from before and after stay one series.
  */
 export const EVALUATION_SERVICE_NAME = 'dashboard:upload-evaluations';
