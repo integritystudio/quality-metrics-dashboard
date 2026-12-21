@@ -33,7 +33,7 @@ import { resolveJudgeApiKey } from './judge-credentials.js';
 import { resolveJudgeSpec, type JudgeSpec } from './judge-spec.js';
 import { turnKey, type Turn } from './judge-turns.js';
 import { FROZEN_TURNS_PATH } from './judge-quality-eval.js';
-import { addCallUsage, createCallUsageTotals, judgePricing, tokenUsageCostUsd } from './judge-usage.js';
+import { addCallUsage, createCallUsageTotals, inputTokenPercentiles, judgePricing, tokenUsageCostUsd } from './judge-usage.js';
 import { createAnthropicConsolidatedJudge, processBatch } from './judge-evaluations.js';
 import { DOCS_DIR, NO_BATCH_DELAY_MS } from './one-shot-eval.js';
 import { compareScores, hallucinationLabels, DEFAULT_LABELS_PATH, type ConfigurationComparison } from './judge-hallucination-compare.js';
@@ -231,6 +231,8 @@ async function main(): Promise<void> {
   }, null, JSON_INDENT)}\n`);
 
   console.log(`${LOG_PREFIX} ${formatComparison(comparison, GRADED_METHODS.has(method))}`);
+  const pct = inputTokenPercentiles(totals);
+  if (pct) console.log(`${LOG_PREFIX} input tokens/call median ${pct.median.toLocaleString()}, p90 ${pct.p90.toLocaleString()}`);
   console.log(`${LOG_PREFIX} failures ${failures.length}, spent $${usd.toFixed(USD_DIGITS)}; results: ${outPath}`);
 }
 

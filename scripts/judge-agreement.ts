@@ -67,6 +67,7 @@ import {
   createCallUsageTotals,
   estimatePerCriterionTurn,
   estimateTurnTokens,
+  inputTokenPercentiles,
   judgePricing,
   listCostUsd,
   tokenUsageCostUsd,
@@ -337,6 +338,8 @@ function printTable(
   console.log(`\n${tableRow(TABLE_CELL_WIDTH, ...USAGE_HEADER)}`);
   for (const [name, report] of Object.entries(configurations)) {
     console.log(tableRow(TABLE_CELL_WIDTH, name, report.calls, report.inputTokens, report.outputTokens, report.usd.toFixed(USD_DECIMALS)));
+    const pct = inputTokenPercentiles(report);
+    if (pct) console.log(`  ${name}: input tokens/call median ${pct.median.toLocaleString()}, p90 ${pct.p90.toLocaleString()}`);
   }
 }
 

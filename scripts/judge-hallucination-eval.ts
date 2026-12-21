@@ -85,6 +85,7 @@ import {
 import {
   addCallUsage,
   createCallUsageTotals,
+  inputTokenPercentiles,
   judgePricing,
   listCostUsd,
   tokenUsageCostUsd,
@@ -370,6 +371,10 @@ async function main(): Promise<void> {
 
   const outPath = writeResults(runGuard, startedAt, results);
   printTable(summaries, closest, complements);
+  for (const [name, t] of Object.entries(totals)) {
+    const pct = inputTokenPercentiles(t);
+    if (pct) console.log(`[hallucination] ${name}: input tokens/call median ${pct.median.toLocaleString()}, p90 ${pct.p90.toLocaleString()}`);
+  }
   console.log(`\n[hallucination] spent ${formatUsd(spentUsd())}; results written: ${outPath}`);
 }
 

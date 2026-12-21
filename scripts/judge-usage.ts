@@ -1,6 +1,6 @@
 /** Token accounting, list pricing and pre-run cost estimates for the judge. */
 
-import { sum } from 'd3-array';
+import { quantile, sum } from 'd3-array';
 import { rowRequestCostUsd, TOKENS_PER_CHAR, type RequestMode } from '../../src/lib/core/constants-models.js';
 import { MAX_STATEMENTS } from '../../src/lib/judge/llm-judge-constants.js';
 import { getEffectivePricing, type PricingEntry } from '../../src/lib/cost/pricing-cache.js';
@@ -63,6 +63,20 @@ export function addCallUsage(totals: CallUsageTotals, usage: JudgeTokenUsage): v
   totals.calls += 1;
   totals.perCallInputTokens.push(usage.inputTokens);
   addUsage(totals, usage);
+}
+
+/**
+ * Median and p90 of the per-call input token counts in a {@link CallUsageTotals}.
+ * Returns `undefined` when no calls were recorded. Rounds to the nearest integer.
+ */
+export function inputTokenPercentiles(totals: CallUsageTotals): { median: number; p90: number } | undefined {
+  const tokens = totals.perCallInputTokens;
+  if (tokens.length === 0) return undefined;
+  const sorted = [...tokens].sort((a, b) => a - b);
+  return {
+    median: Math.round(quantile(sorted, 0.5) ?? 0),
+    p90: Math.round(quantile(sorted, 0.9) ?? 0),
+  };
 }
 
 /**
