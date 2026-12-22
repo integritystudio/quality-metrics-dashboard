@@ -54,6 +54,10 @@ export type OwnUserRow = z.infer<typeof OwnUserRowSchema>;
 
 export const OrgMembershipRoleSchema = z.enum(['owner', 'admin', 'member', 'billing_admin', 'viewer']);
 
+/** `organization_memberships.status`. Only an `active` membership grants access to the org. */
+export const OrgMembershipStatusSchema = z.enum(['active', 'invited', 'suspended']);
+export const ACTIVE_MEMBERSHIP_STATUS = OrgMembershipStatusSchema.enum.active;
+
 export const DashboardRoleSchema = z.enum(['owner', 'admin', 'read', 'e2e-dashboard-reader']);
 
 export const DashboardPermissionSchema = z.enum(PERMISSION);
@@ -87,6 +91,7 @@ export const OrgSwitchRequestSchema = z.object({
 export const AdminMemberRowSchema = z.object({
   user_id: UuidSchema,
   role: OrgMembershipRoleSchema,
+  status: OrgMembershipStatusSchema,
   users: z.object({
     id: UuidSchema,
     email: z.email().optional().nullable(),
@@ -97,6 +102,7 @@ export const AdminMemberRowSchema = z.object({
 export const AdminMemberSchema = z.object({
   userId: UuidSchema,
   email: z.email().optional(),
+  status: OrgMembershipStatusSchema,
   membershipRole: OrgMembershipRoleSchema,
   dashboardRole: DashboardRoleSchema,
 });

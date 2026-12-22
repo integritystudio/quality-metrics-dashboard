@@ -10,7 +10,7 @@ import { PageShell } from '../components/PageShell.js';
 import { JudgePromptPrivacySection } from '../components/JudgePromptPrivacySection.js';
 import { MonoTableHead } from '../components/MonoTableHead.js';
 import { SKELETON_HEIGHT_MD } from '../lib/constants.js';
-import { RotateKeyResponseSchema, type AdminUser, type AdminRole, type AdminMember, type ApiKey } from '../lib/validation/auth-schemas.js';
+import { ACTIVE_MEMBERSHIP_STATUS, RotateKeyResponseSchema, type AdminUser, type AdminRole, type AdminMember, type ApiKey } from '../lib/validation/auth-schemas.js';
 import type { OrgMembershipRole } from '../types/auth.js';
 import { CONTENT_TYPE_HEADER, ContentType } from '../lib/http-constants.js';
 import { Link } from 'wouter';
@@ -38,6 +38,7 @@ const ADMIN_TABLE_COLUMNS = [
 
 const MEMBER_TABLE_COLUMNS = [
   { label: 'Email', align: 'left' as const },
+  { label: 'Status', align: 'left' as const },
   { label: 'Membership Role', align: 'left' as const },
   { label: 'Dashboard Role', align: 'left' as const },
   { label: 'Actions', align: 'right' as const },
@@ -228,6 +229,11 @@ function UserRow({
   );
 }
 
+/** Only an active membership grants access, so any other status says so. */
+function membershipStatusText(status: AdminMember['status']): string {
+  return status === ACTIVE_MEMBERSHIP_STATUS ? status : `${status} (no access)`;
+}
+
 function MemberRow({
   member,
   canTouchOwner,
@@ -260,6 +266,9 @@ function MemberRow({
       <td className="cell-pad text-left">
         <span className="mono">{member.email ?? <span className="text-muted">(no email)</span>}</span>
         {error && <div className="text-xs text-critical mt-1">{error}</div>}
+      </td>
+      <td className="cell-pad text-left text-xs nowrap">
+        {membershipStatusText(member.status)}
       </td>
       <td className="cell-pad text-left">
         <select

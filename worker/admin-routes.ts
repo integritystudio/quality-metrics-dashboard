@@ -114,13 +114,14 @@ function activeOrgKeys(env: SupabaseEnv, userId: string, orgId: string, columns:
 export function registerAdminRoutes(app: Hono<AppEnv>): void {
   app.get('/api/admin/members', requireOrgAdmin, async (c) => {
     const { data, error } = await db(c.env).from(MEMBERSHIPS_TABLE)
-      .select('user_id,role,users(id,email)')
+      .select('user_id,role,status,users(id,email)')
       .eq('organization_id', c.get('orgId'));
     if (error) return internalError(c, ERR_FETCH_MEMBERS);
 
     return c.json(parseRows(AdminMemberRowSchema, data).map((row) => ({
       userId: row.user_id,
       ...(row.users?.email ? { email: row.users.email } : {}),
+      status: row.status,
       membershipRole: row.role,
       dashboardRole: DASHBOARD_ROLE_BY_MEMBERSHIP[row.role],
     })));

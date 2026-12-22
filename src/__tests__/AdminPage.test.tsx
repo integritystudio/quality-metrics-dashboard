@@ -36,12 +36,14 @@ const ANN: AdminUser = { id: 'd0000000-0000-4000-8000-00000000000d', email: 'ann
 const BOB: AdminMember = {
   userId: 'f0000000-0000-4000-8000-00000000000f',
   email: 'bob@example.com',
+  status: 'active',
   membershipRole: 'member',
   dashboardRole: 'read',
 };
 const OLGA: AdminMember = {
   userId: 'f0000000-0000-4000-8000-000000000010',
   email: 'olga@example.com',
+  status: 'active',
   membershipRole: 'owner',
   dashboardRole: 'owner',
 };
@@ -294,6 +296,18 @@ describe('AdminPage — organization members (active org)', () => {
 
     expect(screen.getByText('Organization Members')).toBeTruthy();
     expect(worker.requestedPaths()).not.toContain('/api/admin/users');
+  });
+
+  it.each([
+    ['active', 'active'],
+    ['invited', 'invited (no access)'],
+    ['suspended', 'suspended (no access)'],
+  ] as const)('shows the status of a member who is %s', async (status, shown) => {
+    startFakeWorker({ members: [{ ...BOB, status }] });
+
+    await renderAdminPage({ orgRole: 'admin' });
+
+    expect(screen.getByRole('cell', { name: shown })).toBeTruthy();
   });
 
   it('keeps Update disabled until a different role is chosen', async () => {

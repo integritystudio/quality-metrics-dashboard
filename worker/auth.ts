@@ -6,7 +6,7 @@
 import { createRemoteJWKSet, jwtVerify, errors as joseErrors } from 'jose';
 import type { PostgrestClient } from '@supabase/postgrest-js';
 import type { OrgMembershipSummary } from '../src/types/auth.js';
-import { OrgMembershipRowSchema, PublicUserSchema, UserRoleRowSchema } from '../src/lib/validation/auth-schemas.js';
+import { ACTIVE_MEMBERSHIP_STATUS, OrgMembershipRowSchema, PublicUserSchema, UserRoleRowSchema } from '../src/lib/validation/auth-schemas.js';
 import { DASHBOARD_ROLE_BY_MEMBERSHIP, PERMISSION, PERMISSIONS_BY_DASHBOARD_ROLE, viewsForPermissions } from '../src/lib/org-rbac.js';
 import { ORG_ID_HEADER, UUID_PATTERN } from '../src/lib/worker-contract.js';
 import { HttpStatus } from '../src/lib/http-constants.js';
@@ -242,9 +242,6 @@ async function loadAppUser(
     defaultOrgId: userResult.data.default_organization_id ?? null,
   };
 }
-
-/** The `organization_memberships.status` that grants access; `invited` and `suspended` grant none. */
-const ACTIVE_MEMBERSHIP_STATUS = 'active';
 
 /** Roles and active memberships fetch in parallel, inside one auth deadline. */
 // eslint-disable-next-line @typescript-eslint/explicit-function-return-type -- a tuple of two postgrest-js responses; restating it would duplicate the builder internals

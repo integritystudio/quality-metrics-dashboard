@@ -140,7 +140,7 @@ Successful admin mutations, judge and privacy changes included, write to `audit_
 - **Staff only, enforced elsewhere** (`/admin/customers*`) — the admin customer view (`StaffGuard`, `src/components/StaffGuard.tsx`) is gated on `session.isStaff`, not `dashboard.admin`, and reads api-gateway's `/v1/admin/orgs*` routes directly, which enforce the gateway's own `STAFF_USER_IDS` and write `admin.org_viewed` to `audit_log` there. This worker serves none of its data. See CLAUDE.md § Admin customer view.
 
 - **Org-scoped** (`/api/admin/members`) — bound to `session.activeOrgId`, never a client parameter:
-  - `GET /api/admin/members` — list members of the active org
+  - `GET /api/admin/members` — list members of the active org, each with its `status` (`active`, `invited` or `suspended`; only `active` has access)
   - `POST /api/admin/members/:userId/role` — change membership role (`member.role_change`)
   - `DELETE /api/admin/members/:userId` — remove member (`member.remove`)
   - Granting, changing or removing an `owner` membership requires `owner` or staff
@@ -161,7 +161,7 @@ The schemas below are in `src/lib/validation/auth-schemas.ts`; judge and privacy
 | `PublicUserSchema` | `public.users` rows — lookup by `auth0_id` |
 | `OwnUserRowSchema`, `OwnUserRowsSchema` | the caller's own `users` row, as the browser reads it |
 | `UserRoleRowSchema` | `user_roles` joined with `roles` — the role names `/api/me` lists |
-| `OrgMembershipRoleSchema`, `DashboardRoleSchema` | membership role and derived dashboard role enums |
+| `OrgMembershipRoleSchema`, `OrgMembershipStatusSchema`, `DashboardRoleSchema` | membership role, membership status and derived dashboard role enums |
 | `OrgMembershipRowSchema`, `OrgMembershipSummarySchema` | `organization_memberships` rows and their session summary |
 | `OrgSwitchRequestSchema` | `POST /api/org/switch` payload |
 | `MeResponseSchema` | `/api/me` response (email, roles, permissions, allowedViews; the org fields are still `.optional()` in the schema, though every session now sends them) |

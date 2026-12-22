@@ -108,6 +108,33 @@ describe.each(ADMIN_ROUTES)('%s %s', (method, path) => {
   });
 });
 
+// ─── GET /api/admin/members ────────────────────────────────────────────────────
+
+describe('GET /api/admin/members', () => {
+  it('lists every membership of the org with its status, active or not', async () => {
+    const statuses = ['active', 'invited', 'suspended'];
+    const rows = statuses.map((status, i) => {
+      const id = `f0000000-0000-4000-8000-00000000000${i}`;
+      return { user_id: id, role: 'member', status, users: { id, email: `${status}@test.com` } };
+    });
+    const authenticated = withAdminAuth(() => Promise.resolve(new Response(null, { status: HttpStatus.Ok })));
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      const select = url.includes('/rest/v1/organization_memberships') ? new URL(url).searchParams.get('select') : null;
+      // Rows carry only the columns asked for, as PostgREST answers.
+      if (!select?.includes('users(id,email)')) return authenticated(url, init);
+      const answered = select.split(',').includes('status') ? rows : rows.map(({ status: _status, ...row }) => row);
+      return Promise.resolve(new Response(JSON.stringify(answered), { status: HttpStatus.Ok }));
+    });
+
+    const res = await app.request('/api/admin/members', { headers: authHeaders() }, staffEnv());
+
+    expect(res.status).toBe(HttpStatus.Ok);
+    expect(await res.json()).toEqual(rows.map(({ user_id, status }) => ({
+      userId: user_id, email: `${status}@test.com`, status, membershipRole: 'member', dashboardRole: 'read',
+    })));
+  });
+});
+
 // ─── GET /api/admin/users ──────────────────────────────────────────────────────
 
 describe('GET /api/admin/users', () => {
