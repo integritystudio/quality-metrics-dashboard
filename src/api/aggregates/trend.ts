@@ -14,10 +14,11 @@ import { computeMetricDetail } from '../parent/quality-views.js';
 import { computeMetricDynamics } from '../parent/qfe-dynamics.js';
 import { computePercentileDistribution } from '../parent/qfe-percentiles.js';
 import { buildEvenBucketBoundaries, getEvenBucketIndex } from '../parent/bucket-utils.js';
-import { CONCENTRATION_THRESHOLD, SCORE_ROUND_FACTOR, extractFiniteScores, timestampToMs } from '../api-constants.js';
+import { CONCENTRATION_THRESHOLD, SCORE_ROUND_FACTOR, extractFiniteScores } from '../api-constants.js';
 import { PERIOD_MS, TIME_MS } from '../../lib/constants.js';
 import type { EvaluationResult, MetricDynamics, MetricTrend, Period } from '../../types.js';
 import { TREND_KEY_PREFIX } from '../../lib/worker-contract.js';
+import { evaluationTurnMs } from '../../lib/evaluation-turn-time.js';
 import type { QualityMetricConfig } from './metric-detail.js';
 
 /** One KV key per metric and period. */
@@ -82,7 +83,8 @@ export function computeTrend(
   const periodStartMs = now.getTime() - periodMs;
 
   const scored = evaluations
-    .map(ev => ({ ev, ts: timestampToMs(ev.timestamp), score: ev.scoreValue }))
+    // Bucketed by the scored turn's time, not the row's: a judge row is dated when the judge finished.
+    .map(ev => ({ ev, ts: evaluationTurnMs(ev), score: ev.scoreValue }))
     .filter(isScored);
 
   const [dataMin, dataMax] = scored.length > 0

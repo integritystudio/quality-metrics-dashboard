@@ -53,6 +53,7 @@ export function normalizeScore(score: number): number {
 
 /** Canonical evaluation record. Also used by derive-evaluations.ts. */
 export type EvalRecord = {
+  /** The scored turn's or run's time. A judge's event is dated `judgeCompletedAt` instead (see `eventTimestamp`); this stays its turn attribute. */
   timestamp: string;
   evaluationName: string;
   scoreValue: number;
@@ -170,6 +171,17 @@ function envelopeContextFields(ev: EvalRecord): Record<string, unknown> {
   };
 }
 
+/**
+ * When the event occurred, as OpenTelemetry requires: for a judge's record, when the judge finished
+ * (`judgeCompletedAt`), its turn's time being `integritystudio.evaluation.turn.timestamp`
+ * (EVAL-EVENT-TIME-JUDGE-FINISHED); for every other record, its own time. The webhook's
+ * `evaluatedAtMs` is read from it. Judge records carry a `stableEvaluationKey`, so their ids do
+ * not hash this.
+ */
+function eventTimestamp(ev: EvalRecord): string {
+  return ev.judgeModel && ev.judgeCompletedAt ? ev.judgeCompletedAt : ev.timestamp;
+}
+
 export function toOTelRecord(ev: EvalRecord): object {
   const attrs: Record<string, unknown> = {
     [JUDGE_RECORD_ATTRS.NAME]: ev.evaluationName,
@@ -182,7 +194,7 @@ export function toOTelRecord(ev: EvalRecord): object {
     ...scoreContextAttributes(ev),
   };
   return {
-    timestamp: ev.timestamp,
+    timestamp: eventTimestamp(ev),
     name: EVALUATION_RESULT_EVENT,
     attributes: attrs,
     // Envelope metadata, as the hooks' appendEvaluation writes it.

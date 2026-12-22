@@ -196,6 +196,21 @@ describe('a record as a post and as a log event', () => {
     expect(payload).not.toHaveProperty('metadata');
   });
 
+  it.each(CASES)('dates the event when the judge finished, keeping the turn as its attribute: %s', (_case, record) => {
+    const otel = toOTelRecord(record) as { timestamp: string; attributes: Record<string, unknown> };
+    const completedAt = defined(record.judgeCompletedAt);
+
+    expect(otel.timestamp).toBe(completedAt);
+    expect(otel.attributes[JUDGE_RECORD_ATTRS.TURN_TIMESTAMP]).toBe(TURN.timestamp);
+    expect(bothCopies(record).payload.evaluatedAtMs).toBe(Date.parse(completedAt));
+  });
+
+  it('keeps its own time on a record no judge model produced', () => {
+    const { judgeModel: _model, ...rest } = perCriterionRecord('relevance');
+
+    expect((toOTelRecord(rest) as { timestamp: string }).timestamp).toBe(TURN.timestamp);
+  });
+
   it('gives both copies the whole explanation\'s hash when the post cuts it', () => {
     const explanation = 'x'.repeat(WEBHOOK_MAX_EXPLANATION_LENGTH + 1);
 

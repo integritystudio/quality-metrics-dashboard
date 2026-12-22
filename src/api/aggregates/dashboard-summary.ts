@@ -10,7 +10,7 @@ import { rollup, mean } from 'd3-array';
 import { computeDashboardSummary } from '../parent/quality-metrics.js';
 import { computeRoleView } from '../parent/quality-views.js';
 import { computeCQI } from '../parent/qfe-cqi.js';
-import { NANOS_TO_MS } from '../api-constants.js';
+import { evaluationTurnMs } from '../../lib/evaluation-turn-time.js';
 import { ROLES, type Role } from '../../lib/roles.js';
 import type { EvaluationResult, CompositeQualityIndex } from '../../types.js';
 
@@ -25,9 +25,9 @@ export type DashboardFullResult = ReturnType<typeof computeDashboardSummary> & {
 };
 
 /** What a sparkline reads from a row: when it happened and what it scored. */
-export type SparklineInput = Pick<EvaluationResult, 'scoreValue' | 'timestamp'>;
+export type SparklineInput = Pick<EvaluationResult, 'scoreValue' | 'timestamp' | 'attributes'>;
 
-/** One metric's sparkline: the mean score per even bucket over `[startMs, endMs)`, `null` where a bucket is empty. */
+/** One metric's sparkline: the mean score per even bucket over `[startMs, endMs)`, by each scored turn's time, `null` where a bucket is empty. */
 export function computeMetricSparkline(
   evals: SparklineInput[],
   startMs: number,
@@ -41,7 +41,7 @@ export function computeMetricSparkline(
   const bucketMap = rollup(
     valid,
     es => mean(es, e => e.scoreValue as number) ?? null,
-    e => Math.min(Math.floor((Number(e.timestamp) / NANOS_TO_MS - startMs) / bucketWidth), buckets - 1),
+    e => Math.min(Math.floor((evaluationTurnMs(e) - startMs) / bucketWidth), buckets - 1),
   );
   return Array.from({ length: buckets }, (_, i) => bucketMap.get(i) ?? null);
 }
