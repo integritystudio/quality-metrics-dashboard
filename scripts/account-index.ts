@@ -22,7 +22,8 @@
  *   stamp and `turnSpan` for the span it is parented to (Phase 2).
  *
  * This module never touches the filesystem; the local trace-file readers live
- * in `telemetry-files.ts` and are used only by `trace-coverage`.
+ * in `telemetry-files.ts`, used by `trace-coverage` and, for the stamps written
+ * here (`local-stamps.ts`), by `ship-turn-content`.
  */
 
 import { asHrTime, hrtToMs, type HrTime } from './hrt.js';
@@ -77,7 +78,7 @@ export type AccountIndex = {
  * so the span a turn anchors to does not depend on the order spans were read in.
  * The hooks' span index orders its entries the same way. A span with no id sorts last.
  */
-function byStartThenSpanId(a: SessionSpan, b: SessionSpan): number {
+export function byStartThenSpanId(a: SessionSpan, b: SessionSpan): number {
   if (a.atMs !== b.atMs) return a.atMs - b.atMs;
   if (a.spanId === b.spanId) return 0;
   if (a.spanId === undefined) return 1;

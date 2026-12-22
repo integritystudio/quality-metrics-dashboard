@@ -1,8 +1,8 @@
 /**
  * Dated JSONL files under the telemetry directory: their names, and the
- * read-only trace-file walk `trace-coverage` uses to compare local spans with
- * the cloud. That is a debugging and internal-observability check, not a
- * pipeline stage; the evaluation producers read the cloud instead.
+ * read-only trace-file walk. `trace-coverage` compares local spans with the cloud
+ * through it, and `ship-turn-content` reads the account stamps written here; the
+ * evaluation producers read the cloud instead.
  */
 
 import { readFileSync } from 'node:fs';
@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { TIME_MS } from '../../src/lib/core/units.js';
 
 export const LOGS_FILE_PREFIX = 'logs';
+export const TRACES_FILE_PREFIX = 'traces';
 const JSONL_EXTENSION = '.jsonl';
 
 export function datedJsonlName(prefix: string, date: string): string {
