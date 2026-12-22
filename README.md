@@ -21,19 +21,29 @@ The dashboard uses **Auth0 Universal Login** for sign-in and **JWKS JWT verifica
 - **Worker verification**: JWT verified via Auth0 JWKS (`jose` — `createRemoteJWKSet` + `jwtVerify`), no Supabase Auth dependency
 - **User lookup**: Worker looks up `public.users` by `auth0_id` using Supabase service role key
 - **Validation**: Request/response types validated using Zod schemas (`src/lib/validation/auth-schemas.ts`)
-- **Permissions**: Loaded from `user_roles -> roles.permissions` (database-driven RBAC); enriched into JWT via Auth0 Post-Login Action
+- **Permissions**: Derived on every request from the user's active `organization_memberships.role` in the active org (`src/lib/org-rbac.ts`). `user_roles` names are listed in the session but grant nothing, and the Worker reads only `sub` from the JWT
+- **Staff**: Active `owner`s of the home org (`HOME_ORG_ID`) may enter any org and act as `owner` there
+
+Full model: [`docs/auth/user-authentication.md`](docs/auth/user-authentication.md).
 
 ### Permissions
 
-Dashboard permissions are defined in `src/types/auth.ts`:
+Dashboard permissions are defined in `src/lib/org-rbac.ts`:
 
 ```
 dashboard.read                 # All data: metrics, traces, sessions, agents, pipeline, compliance
 dashboard.executive            # Executive view
 dashboard.operator             # Operator view
 dashboard.auditor              # Auditor view
-dashboard.admin                # Admin access (bypasses all checks)
+dashboard.admin                # Org admin pages and routes, for the active org only
 ```
+
+| Membership role | Permissions |
+|-----------------|-------------|
+| `owner` | All five |
+| `admin` | `dashboard.read`, `dashboard.admin` (no view tabs) |
+| `member` | `dashboard.read` |
+| `viewer` | All but `dashboard.admin` |
 
 ### Environment Variables
 
@@ -44,7 +54,11 @@ VITE_AUTH0_CLIENT_ID=CNfd6xPPr2aLmvNyiearhmaLknAYvtnq
 VITE_AUTH0_AUDIENCE=https://api.integritystudio.dev
 VITE_SUPABASE_URL=https://cfrbahzzklwrnmbtqojl.supabase.co   # direct PostgREST reads with the Auth0 ID token (CR62)
 VITE_SUPABASE_ANON_KEY=sb_publishable_...                    # the publishable key; RLS decides what the token sees
+VITE_API_GATEWAY_URL=https://api.integritystudio.dev         # api-gateway for /admin/customers; not written by .auth0_cli
 ```
+
+`VITE_API_GATEWAY_URL` is optional and defaults to the **production** gateway shown above, so set
+it (Doppler `dev` has the dev gateway) when working against the dev tenant.
 
 The two `VITE_SUPABASE_*` values are optional: without both, `useOwnUserRow` stays disabled and
 the header's account badge never renders. With them, the SPA makes its one direct database
@@ -67,7 +81,7 @@ SUPABASE_SERVICE_ROLE_KEY=eyJhbGc...   # all Worker DB access; the browser's own
 
 ### Integration Tests
 
-`e2e/integration/` tests hit the deployed worker with real Auth0 JWTs. A permanent test account (`AUTH0_TEST_EMAIL` in Doppler `dev`) is used — Auth0 ROPC against the **dev** tenant via the `integritystudio-dashboard-dev` SPA client (`password` grant, `Username-Password-Authentication` connection). The production SPA client has no `password` grant. Test DB rows are upserted on setup and deleted on teardown; the Auth0 user is never touched.
+`e2e/integration/` tests hit the deployed worker with real Auth0 JWTs. A permanent test account (`AUTH0_TEST_EMAIL` in Doppler `dev`) is used — Auth0 ROPC against the **dev** tenant via the confidential `integrity-dev-ropc` app (`AUTH0_CLIENT_ID` and `AUTH0_CLIENT_SECRET` in Doppler `dev`). It is the only app with the `password` grant; neither dashboard SPA client has it. Test DB rows are upserted on setup and deleted on teardown; the Auth0 user is never touched.
 
 Failures are reported to Sentry (`SENTRY_DSN` from Doppler) via `e2e/integration/sentry-reporter.ts`.
 
@@ -195,16 +209,35 @@ All routes except `/api/health` require `Authorization: Bearer <jwt>` header (Au
 | `GET /api/calibration` | ✓ | Score calibration metadata |
 | `GET /api/routing-telemetry` | ✓ | Agent routing telemetry (`?period=7d`) |
 | `GET /api/quality/live` | ✓ | Latest scores per metric over the last 24 h (`QUALITY_LIVE_PERIOD`) |
-| `GET /api/admin/users` | admin | List users with roles |
-| `GET /api/admin/roles` | admin | List available roles |
-| `POST /api/admin/users/:userId/roles` | admin | Assign role to user |
-| `DELETE /api/admin/users/:userId/roles/:roleId` | admin | Remove role from user |
+| `GET /api/admin/users` | staff | List users with roles |
+| `GET /api/admin/roles` | staff | List available roles |
+| `POST /api/admin/users/:userId/roles` | staff | Assign role to user |
+| `DELETE /api/admin/users/:userId/roles/:roleId` | staff | Remove role from user |
 | `GET /api/admin/members` | org admin | List members of the active org |
 | `POST /api/admin/members/:userId/role` | org admin | Change a member's role in the active org |
 | `DELETE /api/admin/members/:userId` | org admin | Remove a member from the active org |
 | `GET /api/admin/keys` | org admin | List the active org's API keys |
 | `POST /api/admin/keys/:keyId/rotate` | org admin | Rotate an API key in the active org |
+| `GET /api/admin/judge` | org admin | The active org's judge (vendor and model) and its stored vendor keys, as previews |
+| `PUT /api/admin/judge` | org admin | Set the active org's judge, optionally with a new key |
+| `DELETE /api/admin/judge` | org admin | Clear the active org's judge |
+| `PUT /api/admin/judge/keys/:vendor` | org admin | Store or replace one vendor's key |
+| `DELETE /api/admin/judge/keys/:vendor` | org admin | Remove one vendor's key; clears the judge if it used that vendor |
+| `GET /api/org/judge-settings` | org member | Whether the active org's judge prompts are private |
+| `PUT /api/org/judge-settings` | org admin | Change that setting |
+| `GET /api/org/privacy` | org admin | The active org's redaction and content-level status |
+| `PUT /api/org/privacy/categories/:category` | org admin | Turn one redaction category on or off |
 | `GET /api/health` | ✗ | Health check + last sync timestamp |
+
+"Org admin" means `dashboard.admin` in the active org; "staff" is defined under
+[Authentication](#authentication).
+
+## Admin Customer View
+
+`/admin/customers` lets staff see any org's billing, usage, quota and entitlements, and change its
+plan, which **can charge the customer**. It calls api-gateway's `/v1/admin/orgs` routes directly
+(`src/lib/gateway.ts`, `VITE_API_GATEWAY_URL`), not this Worker, and the gateway checks staff
+itself. Details: `CLAUDE.md` § Admin customer view.
 
 ## Project Structure
 
