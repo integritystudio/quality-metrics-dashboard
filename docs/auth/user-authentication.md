@@ -1,4 +1,4 @@
-## Status: Done (Auth0 migration 2026-03-26; org scoping P5/P6 live and unconditional: the `ORG_SCOPING_ENABLED` flag was removed 2026-11-21)
+## Status: Done (Auth0 migration 2026-03-26; org scoping P5/P6 live and unconditional: the `ORG_SCOPING_ENABLED` flag was removed 2026-11-21; staff as home org owners, one read permission and no `billing_admin` role live in production since 2026-12-22)
 
 Auth0 Universal Login is the canonical identity provider. Supabase stores user records, org memberships and RBAC. The Worker reaches it with the service role key only. The browser makes one direct read, the signed-in user's own `users` row (`src/hooks/useOwnUserRow.ts`, `src/lib/postgrest-client.ts`), with the Auth0 **ID token** under RLS; an access token does not work there, because Auth0 strips its `role` claim and PostgREST treats it as anonymous.
 
@@ -61,7 +61,7 @@ dashboard.admin
 
 `dashboard.read` covers every data route. Traces, sessions, agents, pipeline and compliance each had their own read permission until 2026-12-22 (owner decision); a `member`, who holds only `dashboard.read`, could not open them before.
 
-Billing is outside these permissions: checkout and the billing portal are api-gateway's and need the org's `owner` role. An `admin` may only read the org's billing event log (`billing_event_log`, by RLS). The `billing_admin` membership role was removed on 2026-12-22.
+Billing is outside these permissions: checkout and the billing portal are api-gateway's and need an `owner` membership of that org, which being staff does not stand in for. Staff change a customer's plan through a separate route (see [Admin](#admin)). An `admin` may only read the org's billing event log (`billing_event_log`, by RLS). The `billing_admin` membership role was removed on 2026-12-22.
 
 `dashboard.admin` passes every `hasPermission` check. `allowedViews` is derived server-side (`viewsForPermissions`), strictly from `dashboard.executive`/`operator`/`auditor` — no admin shortcut, so an org `admin` gets `[]` views but keeps data-route access.
 
@@ -99,7 +99,7 @@ For global roles:
 1. **Decide internal from `HOME_ORG_ID` and `parent_organization_id`, in one place.** The Worker does not read `parent_organization_id` today; `fetchGrants` would add it to the org columns it selects. Never match on an org's name or slug, or a customer's org could pass as one. Setting an org's parent to the home org makes all its active members eligible, so only staff may write that column, and a customer's org must never be placed under the home org. As of 2026-12-22 no application code writes it, and the migrations give browser users read access only.
 2. **Stop assigning global roles to customers:** the `assign_default_role()` trigger (IntegrityLandingPage migrations), and in the parent's `services/api-provisioning-receiver`, `grantDashboardAccess` and `scripts/seed-dashboard-viewer-role.ts`.
 3. **Remove the `user_roles` rows customers already hold**, and refuse new ones for non-internal users. A database constraint or trigger covers every writer; a check in `POST /api/admin/users/:userId/roles` covers only that route.
-4. **Enforce the grants in `worker/auth.ts`:** use `roles.permissions` (already fetched, then dropped), add them to the active org's membership permissions, let holders enter any org, and stop refusing holders who have no membership. Check again there, from the memberships already read, that the holder is internal, so a stray or outlived row grants nothing, and drop a global `dashboard.admin` unless the holder has an active membership of `HOME_ORG_ID` itself. Accept only the five known permissions, since the column takes any string and may still list the five retired read permissions.
+4. **Enforce the grants in `worker/auth.ts`:** use `roles.permissions` (already fetched, then dropped), add them to the active org's membership permissions, let holders enter any org, and stop refusing holders who have no membership. Check again there, from the memberships already read, that the holder is internal, so a stray or outlived row grants nothing, and drop a global `dashboard.admin` unless the holder has an active membership of `HOME_ORG_ID` itself. Accept only the five known permissions, since the column takes any string. The five retired read permissions were removed from every stored role on 2026-12-22, in dev and production.
 5. **Update what assumes the old rule:** the integration tests give their test user the global `e2e-dashboard-reader` role, and `src/lib/org-rbac.ts` and `AdminPage.tsx` describe `user_roles` as legacy.
 
 **Who can become internal.** A user joins a team org through api-gateway's `POST /v1/me/team`, which needs an address on the org's domain that Auth0 reports as verified, and always joins them as `member`. The `integritystudio.ai` team org has its domain set, so anyone with a verified address on it can become internal unaided. To offboard someone, suspend the membership: the dashboard's Remove deletes the row, and while their mailbox works they could join again. A suspended row blocks that (409), but no dashboard control sets it yet.
@@ -144,7 +144,7 @@ Fire-and-forget writes to `user_activity` (`USER_ACTIVITY_EVENTS` in `src/types/
 
 Successful admin mutations, judge and privacy changes included, write to `audit_log` (`AuditAction` in `worker/supabase.ts`). The write is best effort: a failure is swallowed, so a missing row does not prove nothing changed. Frontend: `AdminPage.tsx`, `JudgeSettingsPage.tsx` and `PrivacySettingsPage.tsx`, wrapped by `AdminGuard` (`src/App.tsx`).
 
-- **Staff only, enforced elsewhere** (`/admin/customers*`) — the admin customer view (`StaffGuard`, `src/components/StaffGuard.tsx`) is gated on `session.isStaff`, not `dashboard.admin`, and reads api-gateway's `/v1/admin/orgs*` routes directly, which apply the same home org owner rule themselves and write `admin.org_viewed` to `audit_log` there. This worker serves none of its data. See CLAUDE.md § Admin customer view.
+- **Staff only, enforced elsewhere** (`/admin/customers*`) — the admin customer view (`StaffGuard`, `src/components/StaffGuard.tsx`) is gated on `session.isStaff`, not `dashboard.admin`, and calls api-gateway's `/v1/admin/orgs*` routes directly, which apply the same home org owner rule themselves and write `admin.org_viewed` to `audit_log` there. This worker serves none of its data. Its one write is the plan change on Billing, `POST /v1/admin/orgs/:id/plan`: it reprices the customer's Stripe subscription, which can charge their card at once, and writes `admin.plan_change_requested`. See CLAUDE.md § Admin customer view.
 
 - **Org-scoped** (`/api/admin/members`) — bound to `session.activeOrgId`, never a client parameter:
   - `GET /api/admin/members` — list members of the active org, each with its `status` (`active`, `invited` or `suspended`; only `active` has access)
@@ -153,7 +153,7 @@ Successful admin mutations, judge and privacy changes included, write to `audit_
   - Granting, changing or removing an `owner` membership requires `owner` or staff
   - `GET /api/admin/keys` — list the caller's own active API keys in the active org, not other members'
   - `POST /api/admin/keys/:keyId/rotate` — rotate one of them (`key.rotate`)
-- **Global** (`/api/admin/users`, `/api/admin/roles`, `/api/admin/users/:userId/roles[/:roleId]`) — `user_roles` management (`role.assign`/`role.revoke`); staff only (`requireGlobalAdmin`, `worker/admin-routes.ts`), since `dashboard.admin` is an org-scoped grant
+- **Global** (`/api/admin/users`, `/api/admin/roles`, `/api/admin/users/:userId/roles[/:roleId]`) — `user_roles` management (`role.assign`/`role.revoke`); staff only (`requireGlobalAdmin`, `worker/admin-routes.ts`), since `dashboard.admin` is an org-scoped grant. No page reaches these routes today: `AdminPage` shows its global table only to a session with no memberships, which the Worker now refuses
 
 Upstream Supabase failures return a generic message with 500 so schema details never reach the client.
 
