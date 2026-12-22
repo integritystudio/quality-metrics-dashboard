@@ -115,8 +115,18 @@ export function turnKey(turn: { sessionId: string; timestamp: string }): string 
 }
 
 /**
+ * Where a turn's spans end: at the next turn's start, or before it at the turn's
+ * own `accountWindowEnd`, so an account signed in while the session sat idle is
+ * not counted as the turn's. A turn read back from the cloud has no such end.
+ */
+function turnWindowEndMs({ accountWindowEnd }: Turn, nextMs: number | undefined): number | undefined {
+  if (accountWindowEnd === undefined) return nextMs;
+  return Math.min(Date.parse(accountWindowEnd), nextMs ?? Number.POSITIVE_INFINITY);
+}
+
+/**
  * Anchor each turn to its own spans: the session's spans between the turn's
- * start and the next turn's. The first of them gives the turn its trace and
+ * start and `turnWindowEndMs`. The first of them gives the turn its trace and
  * the span its evaluations are parented to (Phase 2); the first stamped one
  * gives its account (Phase 1). Spans that started together count in span id
  * order. A window whose spans carry two stamps keeps the first for its
@@ -134,14 +144,14 @@ export function anchorTurns(turns: Turn[], index: AccountIndex): void {
       .map((turn) => ({ turn, atMs: Date.parse(turn.timestamp) }))
       .toSorted((a, b) => a.atMs - b.atMs);
     timed.forEach(({ turn, atMs }, i) => {
-      const nextMs = timed[i + 1]?.atMs;
-      const stamps = turnStamps(index, sessionId, atMs, nextMs);
+      const endMs = turnWindowEndMs(turn, timed[i + 1]?.atMs);
+      const stamps = turnStamps(index, sessionId, atMs, endMs);
       const [ref] = stamps;
       if (ref !== undefined) {
         turn.identityKeyRef = ref;
         turn.accountStamps = stamps;
       }
-      const span = turnSpan(index, sessionId, atMs, nextMs);
+      const span = turnSpan(index, sessionId, atMs, endMs);
       if (span) {
         turn.traceId = span.traceId;
         turn.spanId = span.spanId;

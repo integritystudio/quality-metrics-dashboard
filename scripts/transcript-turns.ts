@@ -5,7 +5,7 @@
 import { createReadStream, existsSync, readdirSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { createInterface } from 'node:readline';
-import { createTurnExtractor } from 'observability-toolkit-turn-content';
+import { createTurnExtractor, type TranscriptTurn } from 'observability-toolkit-turn-content';
 import { HOME } from './evaluation-constants.js';
 import type { Turn } from './judge-turns.js';
 
@@ -102,15 +102,16 @@ function parsedLine(line: string): unknown {
 export async function extractTurns(info: TranscriptInfo): Promise<Turn[]> {
   if (!existsSync(info.path)) return [];
   const extractor = createTurnExtractor(info.sessionId);
-  const turns: Turn[] = [];
+  const turns: TranscriptTurn[] = [];
   const lines = createInterface({ input: createReadStream(info.path, 'utf8'), crlfDelay: Infinity });
   for await (const line of lines) {
     const value = parsedLine(line);
     if (value === undefined) continue;
     const event = extractor.push(value);
-    // Anchoring (`anchorTurns`) gives each turn its own trace.
-    if (event?.kind === 'turn') turns.push({ ...event.turn, traceId: '' });
+    // The extractor moves an emitted turn's `accountWindowEnd`, so copy turns only once all is read.
+    if (event?.kind === 'turn') turns.push(event.turn);
     else if (event?.kind === 'fork-start') turns.length = 0;
   }
-  return turns;
+  // Anchoring (`anchorTurns`) gives each turn its own trace.
+  return turns.map((turn) => ({ ...turn, traceId: '' }));
 }

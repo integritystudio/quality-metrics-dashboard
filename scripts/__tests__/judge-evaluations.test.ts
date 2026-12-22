@@ -62,7 +62,7 @@ import { judgedKeys, makeSizedTurn, makeToolTurn, makeTurn, PER_CRITERION_TOOL_T
 import { createMockLLM, judgeOver, mockResponse } from './support/mock-judge.js';
 import { useTempDir } from './support/temp-dir.js';
 import { transcriptMessage, writeJsonl } from './support/transcripts.js';
-import { CONTEXT_TRUNCATION_MARKER, FORK_SESSION_START_HOOK, MAX_TOOL_CONTEXT_ITEMS, MAX_TOOL_RESULTS_PER_TURN, MAX_TURN_TEXT_LENGTH, extractTextFromContent, extractToolResults, fitContextForJudge, isSystemPrompt, isToolResultOnly } from 'observability-toolkit-turn-content';
+import { ACCOUNT_WINDOW_GRACE_MS, CONTEXT_TRUNCATION_MARKER, FORK_SESSION_START_HOOK, MAX_TOOL_CONTEXT_ITEMS, MAX_TOOL_RESULTS_PER_TURN, MAX_TURN_TEXT_LENGTH, extractTextFromContent, extractToolResults, fitContextForJudge, isSystemPrompt, isToolResultOnly } from 'observability-toolkit-turn-content';
 
 const DEFAULT_SCORE = 0.85;
 const PLAIN_CRITERIA = [JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE];
@@ -173,6 +173,22 @@ describe('extractTurns', () => {
     const [turn] = await extract(user('Fix the bug'), { ...assistant('Fixed'), cwd: '/repo/secrets' });
     expect(turn?.cwd).toBe('/repo/secrets');
     expect((await extract(user('Fix the bug'), assistant('Fixed')))[0]).not.toHaveProperty('cwd');
+  });
+
+  it('ends the account window after the turn\'s last activity, not its first reply, and not at an idle /login', async () => {
+    const turns = await extract(
+      user('Fix the bug'),
+      assistant('Looking'),
+      toolResult('auth.ts'),
+      assistant('Fixed'),
+      user('<command-name>/login</command-name>'),
+      user('Thanks'),
+      assistant('Welcome'),
+    );
+    const lastActivityLines = [3, 6];
+    expect(turns.map((turn) => turn.accountWindowEnd)).toEqual(
+      lastActivityLines.map((line) => new Date(START_MS + line * TIME_MS.SECOND + ACCOUNT_WINDOW_GRACE_MS).toISOString()),
+    );
   });
 
   it('keeps each tool call with its result, in order, as tool_call and tool_call_response parts', async () => {

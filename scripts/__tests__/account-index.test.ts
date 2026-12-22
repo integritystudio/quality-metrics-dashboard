@@ -129,6 +129,27 @@ describe('TKR8 Phase 1 — account stamps on evaluations', () => {
       expect(turns[0]).toMatchObject({ identityKeyRef: HOME_REF, accountStamps: [HOME_REF, GMAIL_REF] });
     });
 
+    it('leaves out an account signed in after the turn went idle, before any next turn', () => {
+      const turns = [turn('2026-09-23T09:59:59.000Z', { accountWindowEnd: '2026-09-23T10:30:00.000Z' })];
+      anchorTurns(turns, switchedSession());
+      expect(turns[0]).toMatchObject({ identityKeyRef: HOME_REF, accountStamps: [HOME_REF] });
+    });
+
+    it('still marks a turn ambiguous when the account changed while it was running', () => {
+      const turns = [turn('2026-09-23T09:59:59.000Z', { accountWindowEnd: '2026-09-23T12:00:00.000Z' })];
+      anchorTurns(turns, switchedSession());
+      expect(turns[0]?.accountStamps).toEqual([HOME_REF, GMAIL_REF]);
+    });
+
+    it("ends a turn at the next one's start when its own end is later", () => {
+      const turns = [
+        turn('2026-09-23T09:59:59.000Z', { accountWindowEnd: '2026-09-23T12:00:00.000Z' }),
+        turn('2026-09-23T10:59:59.000Z'),
+      ];
+      anchorTurns(turns, switchedSession());
+      expect(turns.map((t) => t.accountStamps)).toEqual([[HOME_REF], [GMAIL_REF]]);
+    });
+
     it('counts an unmapped stamp as an account of its own, and ignores unstamped spans', () => {
       const idx = index([
         { spanId: 'u1', traceId: 't1', atMs: at('10:00') },
