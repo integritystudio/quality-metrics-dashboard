@@ -97,7 +97,8 @@ export const CUSTOMER_VIEW = {
 
 /**
  * What the admin view says that the customer app does not: the deliberate deviations the
- * epic lists (org name and id in every header, the CTA as a read-only label) plus the
+ * epic lists (org name and id in every header, the CTA as a read-only label), the staff
+ * plan card, which has no customer counterpart, and the
  * navigation the clone needs around the hub.
  */
 export const ADMIN_VIEW = {
@@ -108,4 +109,35 @@ export const ADMIN_VIEW = {
   unknownOrg: 'Unknown organization',
   quotaUninitialized: 'Quota not initialized for this organization.',
   openObservabilityFailed: 'Failed to open this organization in the dashboard',
+  plan: {
+    cardTitle: 'Plan tier',
+    currentRow: 'Tier',
+    priceRow: 'List price',
+    subscriptionRow: 'Stripe subscription',
+    unitsRow: 'Monthly units',
+    rateRow: 'Requests per minute',
+    retentionRow: 'Data retention',
+    noSubscription: 'None',
+    unlimited: 'Unlimited',
+    contract: 'By contract',
+    priceUnknown: 'Unavailable',
+    days: (days: number) => `${days} days`,
+    price: (amount: string, interval: string | null) => (interval === null ? amount : `${amount} / ${interval}`),
+    seats: (seats: number, extra: string | null) => ` for ${seats} seats${extra === null ? '' : `, then ${extra} per extra seat`}`,
+    changeLabel: 'Change plan to',
+    choose: 'Select…',
+    review: 'Review change',
+    confirmTitle: (org: string, plan: string) => `Move ${org} to ${plan}?`,
+    confirmBody:
+      'Stripe charges the customer the prorated difference now. Moving to a cheaper plan leaves the difference as credit on their Stripe balance, not a refund.',
+    cancelScheduled: 'This subscription is set to cancel. Changing the plan does not undo that.',
+    confirm: (plan: string) => `Change to ${plan}`,
+    keep: 'Keep current plan',
+    pending: 'Changing the plan in Stripe and waiting for it to take effect…',
+    applied: (plan: string) => `The plan is now ${plan}.`,
+    late: (plan: string) => `Stripe accepted the change to ${plan}, but the new plan has not reached us yet. Refresh in a minute; if it still shows the old plan, check the Stripe webhook deliveries.`,
+    unsure: 'The change may still have gone through. Refresh and check the plan before trying again.',
+    noSubscriptionNote: 'There is no Stripe subscription to change. The organization’s owner starts one through checkout.',
+    notChangeableNote: (status: string) => `The subscription is ${status}, so its plan cannot be changed here. Resolve it in Stripe first.`,
+  },
 } as const;

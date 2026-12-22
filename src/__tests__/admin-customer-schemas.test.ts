@@ -68,7 +68,7 @@ describe('BillingStatusSchema (BillingStatusData.fromJson)', () => {
     });
   });
 
-  it('parses the optional fields the endpoint does not send yet', () => {
+  it('parses the plan name and renewal fields', () => {
     const parsed = BillingStatusSchema.parse({
       plan_display_name: 'Growth',
       cancel_at_period_end: true,

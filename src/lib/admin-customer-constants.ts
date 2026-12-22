@@ -29,3 +29,9 @@ export const GATEWAY_MAX_RETRIES = 2;
 export const GATEWAY_TIMEOUT_MS = 20_000;
 /** `LinearProgressIndicator(minHeight: 6)` on the quota and usage bars. */
 export const QUOTA_BAR_HEIGHT = 6;
+/**
+ * How the Billing page waits for a plan change: stripe-webhook writes the new plan a few
+ * seconds after Stripe accepts it, so billing-status is re-read this often, this many times.
+ */
+export const PLAN_CHANGE_POLL_INTERVAL_MS = 2_000;
+export const PLAN_CHANGE_POLL_ATTEMPTS = 15;

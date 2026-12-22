@@ -41,7 +41,7 @@ The worker refuses every authenticated request (500) if `HOME_ORG_ID` is empty.
 
 ### Key Components
 
-- **`worker/auth.ts`** — the `/api/*` auth middleware: JWKS JWT verification, session resolution, staff list, test bypass
+- **`worker/auth.ts`** — the `/api/*` auth middleware: JWKS JWT verification, session resolution, staff check, test bypass
 - **`worker/index.ts`** — data routes and their permission guards, `/api/me`, `/api/org/switch`, `/api/activity`, `/api/logout`, `GET /api/org/privacy`
 - **`worker/admin-routes.ts`** — members, keys, and the staff-only users and roles routes; **`worker/judge-config-routes.ts`**, **`worker/judge-settings-routes.ts`**, **`worker/privacy-routes.ts`** — the org's judge and privacy settings
 - **`src/lib/org-rbac.ts`** — `DASHBOARD_ROLE_BY_MEMBERSHIP`, `PERMISSIONS_BY_DASHBOARD_ROLE`, `viewsForPermissions` (worker-safe; shared by worker, API server and frontend)

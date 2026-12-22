@@ -5,11 +5,11 @@
  * calls are cross-origin and deliberately bypass `apiFetch`: that helper adds `X-Org-Id`,
  * which the gateway's CORS (`Authorization, Content-Type`) would make the browser refuse,
  * and which means nothing there anyway — the viewed org travels in the path, and it is not
- * the admin's active org. Only `Authorization` is sent. The token already carries the
+ * the admin's active org. Only `Authorization` is sent, plus `Content-Type` on the one POST. The token already carries the
  * gateway's audience, so there is no second login.
  */
 import { CUSTOMER_VIEW } from './admin-customer-strings.js';
-import { HttpStatus } from './http-constants.js';
+import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from './http-constants.js';
 
 /** Production api-gateway; the build sets VITE_API_GATEWAY_URL to point elsewhere (dev: api-gateway-dev). */
 export const DEFAULT_API_GATEWAY_URL = 'https://api.integritystudio.dev';
@@ -34,19 +34,20 @@ export const gatewayPaths = {
   adminUsageSummary: (orgId: string) => orgPath(orgId, '/usage/summary'),
   adminQuotaStatus: (orgId: string) => orgPath(orgId, '/quota/status'),
   adminEntitlements: (orgId: string) => orgPath(orgId, '/entitlements'),
+  /** GET reads the subscription and the plans; POST `{ plan }` changes the plan. */
+  adminPlan: (orgId: string) => orgPath(orgId, '/plan'),
 } as const;
 
 function orgPath(orgId: string, subPath: string): string | null {
   return isSafeOrgId(orgId) ? `${ADMIN_ORGS_PATH}/${orgId}${subPath}` : null;
 }
 
-/** A GET against the gateway with the bearer token and nothing else. */
-export async function gatewayFetch(path: string, token: string, signal: AbortSignal): Promise<Response> {
-  return fetch(`${API_GATEWAY_URL}${path}`, {
-    method: 'GET',
-    headers: { Authorization: `Bearer ${token}` },
-    signal,
-  });
+/** A GET against the gateway with the bearer token and nothing else, or a JSON POST when `body` is given. */
+export async function gatewayFetch(path: string, token: string, signal: AbortSignal, body?: unknown): Promise<Response> {
+  const authorization = { Authorization: `Bearer ${token}` };
+  return fetch(`${API_GATEWAY_URL}${path}`, body === undefined
+    ? { method: 'GET', headers: authorization, signal }
+    : { method: 'POST', headers: { ...authorization, [CONTENT_TYPE_HEADER]: ContentType.Json }, body: JSON.stringify(body), signal });
 }
 
 export type GatewayErrorKind = 'auth' | 'forbidden' | 'server' | 'timeout' | 'network' | 'unexpected';
@@ -60,13 +61,13 @@ const GATEWAY_ERROR_MESSAGES: Record<GatewayErrorKind, string> = {
   unexpected: CUSTOMER_VIEW.errors.unexpected,
 };
 
-/** A gateway failure with `DashboardService`'s wording as its message. */
+/** A gateway failure with `DashboardService`'s wording as its message, unless the caller has a better one. */
 export class GatewayError extends Error {
   readonly kind: GatewayErrorKind;
   readonly status: number | undefined;
 
-  constructor(kind: GatewayErrorKind, status?: number) {
-    super(GATEWAY_ERROR_MESSAGES[kind]);
+  constructor(kind: GatewayErrorKind, status?: number, message: string = GATEWAY_ERROR_MESSAGES[kind]) {
+    super(message);
     this.name = 'GatewayError';
     this.kind = kind;
     this.status = status;
