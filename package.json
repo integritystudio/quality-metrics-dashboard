@@ -53,7 +53,7 @@
     "html-to-image": "^1.11.13",
     "jose": "^6.2.2",
     "observability-toolkit-judge-provider": "file:../packages/judge-provider",
-    "observability-toolkit-model-catalog": "^0.6.0",
+    "observability-toolkit-model-catalog": "^0.6.8",
     "observability-toolkit-turn-content": "file:../packages/turn-content",
     "p-limit": "^7.3.0",
     "react": "^19.2.4",
