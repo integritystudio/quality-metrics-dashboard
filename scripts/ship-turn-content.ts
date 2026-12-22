@@ -33,8 +33,7 @@
  * that cannot be read or fails a check stops the run before anything is sent.
  */
 
-import { existsSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { writeFileSync } from 'node:fs';
 import pLimit from 'p-limit';
 import { TURNS_PATH, TURN_CONTENT_MAX_BATCH_SIZE, TURN_CONTENT_OPTED_OUT_CODE } from '../../src/lib/core/obtool-contract.js';
 import { CONTENT_LEVEL_ENV, CONTENT_LEVEL_POLICIES } from '../../src/lib/privacy/content-level.js';
@@ -52,7 +51,7 @@ import { formatCounts, INGEST_URL_ENV, INGEST_URL_NOT_SET_MESSAGE, INTER_BATCH_D
 import { discoverCloudSessions, spanScopeDates } from './judge-cloud-source.js';
 import { anchorTurns, turnKey, type Turn } from './judge-turns.js';
 import { withLocalStamps } from './local-stamps.js';
-import { datedJsonlName, traceFileRecords, TRACES_FILE_PREFIX } from './telemetry-files.js';
+import { localSpanRecords } from './telemetry-files.js';
 import { extractTurns } from './transcript-turns.js';
 import { msToNs } from './hrt.js';
 import { getTelemetryDir } from './evaluation-constants.js';
@@ -247,26 +246,15 @@ async function loadCloudTurnKeys(dates: ReadonlySet<string>, env: NodeJS.Process
   return new Map(perAccount.map(({ ref, rows }) => [ref, new Set(rows.map((row) => row.turnKey))]));
 }
 
-/**
- * The hooks' span records on this machine for turns on `dates`. A day with no file is named, since its
- * accounts are then the cloud's word alone; one that is there but cannot be read stops the run.
- */
-export function* localSpanRecords(dir: string, dates: ReadonlySet<string>, nowMs: number): Generator {
-  const files = [...spanScopeDates(dates, nowMs)].toSorted().map((date) => datedJsonlName(TRACES_FILE_PREFIX, date));
-  const present = files.filter((file) => existsSync(join(dir, file)));
-  const absent = files.filter((file) => !present.includes(file));
-  if (absent.length > 0) console.warn(`${CLI_PREFIX} no local account stamps for: ${absent.join(' ')}`);
-  yield* traceFileRecords(dir, present, (file, error) => {
-    throw new Error(`cannot read local account stamps from ${file}: ${describeUnknown(error)}`);
-  });
-}
-
 /** The turns on `dates` from the transcripts on this machine, anchored to the accounts the hooks stamped here. */
 async function discoverLocalTurns(dates: ReadonlySet<string>, env: NodeJS.ProcessEnv): Promise<Turn[]> {
   const { accounts, transcripts, missing } = await discoverCloudSessions(dates, env);
   console.log(`${CLI_PREFIX} sessions=${accounts.sessionSpans.size} withTranscript=${transcripts.length} withoutTranscript=${missing}`);
   const turns = (await pLimit(EXTRACT_CONCURRENCY).map(transcripts, async (info) => extractTurns(info))).flat();
-  anchorTurns(turns, withLocalStamps(accounts, localSpanRecords(getTelemetryDir(), dates, Date.now())));
+  const localSpans = localSpanRecords(getTelemetryDir(), spanScopeDates(dates, Date.now()), (files) => {
+    console.warn(`${CLI_PREFIX} no local account stamps for: ${files.join(' ')}`);
+  });
+  anchorTurns(turns, withLocalStamps(accounts, localSpans));
   return turns.filter((turn) => dates.has(toDateOnly(turn.timestamp)));
 }
 

@@ -5,8 +5,9 @@
  * evaluation producers read the cloud instead.
  */
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { describeUnknown } from '../../src/lib/core/describe-unknown.js';
 import { TIME_MS } from '../../src/lib/core/units.js';
 
 export const LOGS_FILE_PREFIX = 'logs';
@@ -51,4 +52,18 @@ export function* traceFileRecords(
       yield parsed;
     }
   }
+}
+
+/**
+ * The hooks' span records on this machine for `dates`. `onMissing` is told the days with no file, since
+ * their accounts are then the cloud's word alone; a file that is there but cannot be read throws.
+ */
+export function* localSpanRecords(dir: string, dates: ReadonlySet<string>, onMissing: (files: readonly string[]) => void): Generator {
+  const files = [...dates].toSorted().map((date) => datedJsonlName(TRACES_FILE_PREFIX, date));
+  const present = files.filter((file) => existsSync(join(dir, file)));
+  const missing = files.filter((file) => !present.includes(file));
+  if (missing.length > 0) onMissing(missing);
+  yield* traceFileRecords(dir, present, (file, err) => {
+    throw new Error(`cannot read local account stamps from ${file}: ${describeUnknown(err)}`);
+  });
 }

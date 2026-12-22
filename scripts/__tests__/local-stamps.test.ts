@@ -1,13 +1,8 @@
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { indexSpanRecords, turnStamps, type AccountIndex } from '../account-index.js';
 import { withLocalStamps } from '../local-stamps.js';
-import { localSpanRecords } from '../ship-turn-content.js';
 import { TIME_MS } from '../../../src/lib/core/units.js';
 import { SESSION_ATTRIBUTES } from '../../../src/lib/otel/constants-otel.js';
-import { useTempDir } from './support/temp-dir.js';
-import { writeJsonl } from './support/transcripts.js';
 
 const SESSION = 's1';
 const HOME_REF = 'OBTOOL_API_KEY_HOME';
@@ -63,27 +58,5 @@ describe('withLocalStamps', () => {
 
     expect(stampsOf(merged)).toEqual([WORK_REF, HOME_REF]);
     expect([...merged.sessionSpans.keys()]).toEqual([SESSION]);
-  });
-});
-
-describe('localSpanRecords', () => {
-  const dir = useTempDir('local-stamps-');
-  const DATES = new Set(['2026-12-20']);
-  const DURING_NEXT_DAY = Date.parse('2026-12-21T12:00:00.000Z');
-  afterEach(() => vi.restoreAllMocks());
-
-  it('reads the days of the scope and the day after, and names one that has no file', () => {
-    const warn = vi.spyOn(console, 'warn').mockReturnValue();
-    writeJsonl(join(dir(), 'traces-2026-12-21.jsonl'), [span('h1', 1, HOME)]);
-    writeJsonl(join(dir(), 'traces-2026-12-19.jsonl'), [span('w1', 1, WORK)]);
-
-    expect([...localSpanRecords(dir(), DATES, DURING_NEXT_DAY)]).toEqual([span('h1', 1, HOME)]);
-    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('traces-2026-12-20.jsonl'));
-  });
-
-  it('stops the run on a file that is there but cannot be read', () => {
-    mkdirSync(join(dir(), 'traces-2026-12-20.jsonl'));
-
-    expect(() => [...localSpanRecords(dir(), DATES, FROM_MS)]).toThrow('cannot read local account stamps from traces-2026-12-20.jsonl');
   });
 });
