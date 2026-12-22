@@ -44,7 +44,7 @@ const MEMBER_TABLE_COLUMNS = [
   { label: 'Actions', align: 'right' as const },
 ];
 
-const MEMBERSHIP_ROLES: OrgMembershipRole[] = ['owner', 'admin', 'billing_admin', 'member', 'viewer'];
+const MEMBERSHIP_ROLES: OrgMembershipRole[] = ['owner', 'admin', 'member', 'viewer'];
 
 /** One key per list, so a reload after a mutation refetches in place (see useRowMutation). */
 const USERS_QUERY_KEY = ['admin', 'users'] as const;

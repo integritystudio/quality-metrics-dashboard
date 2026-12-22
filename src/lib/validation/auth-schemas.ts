@@ -52,7 +52,7 @@ export type OwnUserRow = z.infer<typeof OwnUserRowSchema>;
 // Org-scoped RBAC (P5) — membership rows, session summaries, org switch
 // ---------------------------------------------------------------------------
 
-export const OrgMembershipRoleSchema = z.enum(['owner', 'admin', 'member', 'billing_admin', 'viewer']);
+export const OrgMembershipRoleSchema = z.enum(['owner', 'admin', 'member', 'viewer']);
 
 /** `organization_memberships.status`. Only an `active` membership grants access to the org. */
 export const OrgMembershipStatusSchema = z.enum(['active', 'invited', 'suspended']);

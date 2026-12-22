@@ -208,7 +208,7 @@ describe('staff: active owners of the home org', () => {
     expect(await res.json()).toMatchObject({ activeOrg: MEMBER_ORG_ID, isStaff: true, role: 'owner' });
   });
 
-  it.each(['admin', 'billing_admin', 'member', 'viewer'] as const)('an active home org %s is not staff', async (role) => {
+  it.each(['admin', 'member', 'viewer'] as const)('an active home org %s is not staff', async (role) => {
     stubMembershipsByStatus(membership('active', HOME_ORG_ID, role));
 
     const me = await request('/api/me');

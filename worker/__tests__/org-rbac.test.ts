@@ -18,11 +18,10 @@ import {
 const EVERY_PERMISSION_COUNT = 5;
 
 describe('DASHBOARD_ROLE_BY_MEMBERSHIP', () => {
-  it('maps the five membership roles exactly per spec', () => {
+  it('maps the four membership roles exactly per spec', () => {
     expect(DASHBOARD_ROLE_BY_MEMBERSHIP).toEqual({
       owner: 'owner',
       admin: 'admin',
-      billing_admin: 'admin',
       member: 'read',
       viewer: 'e2e-dashboard-reader',
     });
@@ -76,11 +75,12 @@ describe('viewsForPermissions', () => {
 });
 
 describe('isOrgMembershipRole', () => {
-  it('accepts the five CHECK-constrained values and rejects others', () => {
-    for (const role of ['owner', 'admin', 'member', 'billing_admin', 'viewer']) {
+  it('accepts the four CHECK-constrained values and rejects others', () => {
+    for (const role of ['owner', 'admin', 'member', 'viewer']) {
       expect(isOrgMembershipRole(role)).toBe(true);
     }
     expect(isOrgMembershipRole('provisioned-dashboard-viewer')).toBe(false);
+    expect(isOrgMembershipRole('billing_admin')).toBe(false);
     expect(isOrgMembershipRole('superadmin')).toBe(false);
   });
 });

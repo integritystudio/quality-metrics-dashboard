@@ -35,7 +35,7 @@ The worker refuses every authenticated request (500) if `HOME_ORG_ID` is empty.
 | Membership role | Dashboard role | Permissions |
 |---|---|---|
 | `owner` | `owner` | all five |
-| `admin`, `billing_admin` | `admin` | all except `executive`/`operator`/`auditor` |
+| `admin` | `admin` | all except `executive`/`operator`/`auditor` |
 | `member` | `read` | `dashboard.read` |
 | `viewer` | `e2e-dashboard-reader` | all except `dashboard.admin` |
 
@@ -60,6 +60,8 @@ dashboard.admin
 ```
 
 `dashboard.read` covers every data route. Traces, sessions, agents, pipeline and compliance each had their own read permission until 2026-12-22 (owner decision); a `member`, who holds only `dashboard.read`, could not open them before.
+
+Billing is outside these permissions: checkout and the billing portal are api-gateway's and need the org's `owner` role. An `admin` may only read the org's billing event log (`billing_event_log`, by RLS). The `billing_admin` membership role was removed on 2026-12-22.
 
 `dashboard.admin` passes every `hasPermission` check. `allowedViews` is derived server-side (`viewsForPermissions`), strictly from `dashboard.executive`/`operator`/`auditor` — no admin shortcut, so an org `admin` gets `[]` views but keeps data-route access.
 

@@ -21,7 +21,6 @@ import type {
 export const DASHBOARD_ROLE_BY_MEMBERSHIP: Record<OrgMembershipRole, DashboardRole> = {
   owner: 'owner',
   admin: 'admin',
-  billing_admin: 'admin',
   member: 'read',
   viewer: 'e2e-dashboard-reader',
 };
