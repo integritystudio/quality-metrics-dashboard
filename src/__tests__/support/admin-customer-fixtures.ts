@@ -37,9 +37,10 @@ export const USAGE_SUMMARY = {
     { organization_id: ORG_A.id, bucket_date: '2026-10-01', metric_key: 'requests', total_quantity: 100, request_count: 10, avg_latency_ms: 5 },
     { organization_id: ORG_A.id, bucket_date: '2026-10-05', metric_key: 'otel_spans', total_quantity: 300, request_count: 3, avg_latency_ms: 1 },
   ],
+  ingest: { monthly_used: 6789, monthly_limit: 500000, plan_key: 'growth' },
 };
 
-export const USAGE_EMPTY = { org_id: ORG_A.id, period_start: '2026-10-01', buckets: [] };
+export const USAGE_EMPTY = { org_id: ORG_A.id, period_start: '2026-10-01', buckets: [], ingest: { monthly_used: 0, monthly_limit: null, plan_key: null } };
 
 export const QUOTA_GROWTH = {
   org_id: ORG_A.id,

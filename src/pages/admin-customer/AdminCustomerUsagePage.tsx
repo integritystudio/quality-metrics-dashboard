@@ -1,6 +1,7 @@
 /**
  * Usage Summary (ADMIN-CV-USAGE): the Flutter `UsageSummaryPage`
- * (lib/pages/usage_summary_page.dart) for any org, as it stands after CR52: the usage bar
+ * (lib/pages/usage_summary_page.dart) for any org. Two meters, each with the plan's whole
+ * allowance: telemetry ingest, from the summary, then the gateway's own requests, whose bar
  * reads the quota the gateway enforces (`monthlyUsed` / `monthlyLimit`) when a quota with a
  * plan is available, the bucket total otherwise; the chart and the per-metric table keep
  * the bucket totals. Both reads poll every 30 s; a failed poll keeps what is on screen, and
@@ -21,7 +22,7 @@ import {
 } from '../../lib/admin-customer.js';
 import { ADMIN_VIEW, CUSTOMER_VIEW } from '../../lib/admin-customer-strings.js';
 import { routes } from '../../lib/routes.js';
-import type { QuotaStatusData, UsageSummaryData } from '../../lib/validation/admin-customer-schemas.js';
+import type { IngestUsage, QuotaStatusData, UsageSummaryData } from '../../lib/validation/admin-customer-schemas.js';
 import { CustomerPageScaffold } from '../../components/admin-customer/CustomerPageScaffold.js';
 import { CustomerCard, CustomerCardActions, CustomerErrorCard } from '../../components/admin-customer/CustomerCard.js';
 import { QuotaBar } from '../../components/admin-customer/QuotaBar.js';
@@ -34,10 +35,9 @@ const LEVEL_TONE: Record<QuotaLevel, QuotaTone> = { normal: 'normal', warning: '
 /** The alert and status line borrow the dashboard's status tokens. */
 const LEVEL_STATUS: Record<Exclude<QuotaLevel, 'normal'>, 'warning' | 'critical'> = { warning: 'warning', danger: 'warning', reached: 'critical' };
 
-/** The limit the gateway enforces, or null when there is no bar to draw. */
-function enforcedLimit(quota: QuotaStatusData | null): number | null {
-  if (quota?.monthlyLimit == null || quota.monthlyLimit <= 0) return null;
-  return quota.monthlyLimit;
+/** A monthly limit there is a bar to draw against, or null. */
+function drawableLimit(limit: number | null | undefined): number | null {
+  return limit != null && limit > 0 ? limit : null;
 }
 
 /** The words beside the bar: unlimited, nothing, limit reached, or a percentage. */
@@ -74,41 +74,79 @@ function UsageAlert({ level, limit, percent, resetLabel }: {
   return null;
 }
 
-/**
- * `_UsageBar`: usage against the monthly limit, in words as well as colour. Without a
- * quota it shows the bucket total alone.
- */
-function UsageBar({ quota, bucketTotal, periodLabel, resetLabel }: {
-  quota: QuotaStatusData | null;
-  bucketTotal: number;
-  periodLabel: string;
+/** `_MeterBar`: one meter's usage against its monthly limit, in words as well as colour. */
+function MeterBar({ label, barLabel, used, limit, isUnlimited, resetLabel }: {
+  label: string;
+  /** Leads the bar's accessible name. */
+  barLabel: string;
+  used: number;
+  limit: number | null;
+  isUnlimited: boolean;
   resetLabel: string;
 }) {
-  const used = quota?.monthlyUsed ?? bucketTotal;
-  const limit = enforcedLimit(quota);
-  const isUnlimited = quota?.monthlyLimit === null;
-  const ratio = quotaRatio(used, limit);
   const percent = quotaPercent(used, limit);
   const level = quotaLevel(used, limit);
-  const isRaised = level !== 'normal';
   const status = usageStatusLine(isUnlimited, limit, level, percent);
 
   return (
-    <div className="usage-bar">
+    <>
       <div className="usage-bar__line">
-        <span className="text-xs text-muted truncate">{periodLabel}</span>
+        <span className="text-xs text-muted truncate">{label}</span>
         <span className="text-xs font-semibold">{limit !== null ? text.unitsOfLimit(used, limit) : text.units(used)}</span>
       </div>
       {limit !== null && (
-        <QuotaBar ratio={ratio} tone={LEVEL_TONE[level]} label={`Monthly usage, ${used} of ${limit} units`} percent={percent} />
+        <QuotaBar ratio={quotaRatio(used, limit)} tone={LEVEL_TONE[level]} label={`${barLabel}, ${used} of ${limit} units`} percent={percent} />
       )}
       {status !== null && (
         <div className="usage-bar__status">
-          <span className="usage-bar__level" data-status={isRaised ? LEVEL_STATUS[level] : undefined}>{status}</span>
+          <span className="usage-bar__level" data-status={level !== 'normal' ? LEVEL_STATUS[level] : undefined}>{status}</span>
           <span className="text-xs text-muted">{resetLabel}</span>
         </div>
       )}
-      <UsageAlert level={level} limit={limit} percent={percent} resetLabel={resetLabel} />
+    </>
+  );
+}
+
+/**
+ * `_IngestBar`: this month's telemetry requests. It raises no alert, because the alerts say
+ * requests are refused and ingest does not refuse them (`ORG_QUOTA_ENFORCE` is "false" there).
+ */
+function IngestBar({ ingest, resetLabel }: { ingest: IngestUsage | null; resetLabel: string }) {
+  if (ingest === null) {
+    return (
+      <div className="usage-bar__line">
+        <span className="text-xs text-muted">{text.ingestLabel}</span>
+        <span className="text-xs text-muted">{text.ingestUnavailable}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="usage-bar">
+      <MeterBar
+        label={text.ingestLabel}
+        barLabel={text.ingestLabel}
+        used={ingest.monthlyUsed}
+        limit={drawableLimit(ingest.monthlyLimit)}
+        isUnlimited={ingest.planKey !== null && ingest.monthlyLimit === null}
+        resetLabel={resetLabel}
+      />
+    </div>
+  );
+}
+
+/** `_UsageBar`: the gateway's own requests. Without a quota it shows the bucket total alone. */
+function UsageBar({ quota, bucketTotal, resetLabel }: {
+  quota: QuotaStatusData | null;
+  bucketTotal: number;
+  resetLabel: string;
+}) {
+  const used = quota?.monthlyUsed ?? bucketTotal;
+  const limit = drawableLimit(quota?.monthlyLimit);
+
+  return (
+    <div className="usage-bar">
+      <MeterBar label={text.apiLabel} barLabel="Monthly usage" used={used} limit={limit} isUnlimited={quota?.monthlyLimit === null} resetLabel={resetLabel} />
+      <UsageAlert level={quotaLevel(used, limit)} limit={limit} percent={quotaPercent(used, limit)} resetLabel={resetLabel} />
     </div>
   );
 }
@@ -152,6 +190,7 @@ export function AdminCustomerUsagePage({ orgId }: { orgId: string }) {
   const data = summary.data;
   const showError = summary.isError && data === undefined;
   const bucketTotal = data ? grandTotalQuantity(aggregateUsageByMetric(data.buckets)) : 0;
+  const resetLabel = monthlyResetLabel(new Date(summary.dataUpdatedAt));
   const periodLabel = data?.periodStart ? text.since(data.periodStart) : text.currentPeriod;
 
   function refresh() {
@@ -174,9 +213,14 @@ export function AdminCustomerUsagePage({ orgId }: { orgId: string }) {
         <CustomerCard title={text.cardTitle} isLoading={summary.isPending}>
           {data ? (
             <>
-              <UsageBar quota={acceptedQuota} bucketTotal={bucketTotal} periodLabel={periodLabel} resetLabel={monthlyResetLabel(new Date(summary.dataUpdatedAt))} />
+              <p className="text-xs text-muted">{periodLabel}</p>
+              <IngestBar ingest={data.ingest} resetLabel={resetLabel} />
+              <UsageBar quota={acceptedQuota} bucketTotal={bucketTotal} resetLabel={resetLabel} />
               {data.buckets.length > 0 && (
-                <DailyUsageChart buckets={data.buckets} monthlyLimit={acceptedQuota?.monthlyLimit ?? 0} />
+                <>
+                  <p className="text-xs text-muted">{text.bucketsExcludeIngest}</p>
+                  <DailyUsageChart buckets={data.buckets} monthlyLimit={acceptedQuota?.monthlyLimit ?? 0} />
+                </>
               )}
               <MetricTable summary={data} />
             </>

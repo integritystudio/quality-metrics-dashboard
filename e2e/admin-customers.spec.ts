@@ -18,6 +18,7 @@ const PAYLOADS: Array<[suffix: string, body: (orgId: string) => unknown]> = [
     org_id: orgId,
     period_start: '2026-10-01',
     buckets: [{ organization_id: orgId, bucket_date: '2026-10-01', metric_key: 'requests', total_quantity: 100, request_count: 10, avg_latency_ms: 5 }],
+    ingest: { monthly_used: 6789, monthly_limit: 500000, plan_key: 'growth' },
   })],
   ['/quota/status', (orgId) => ({ org_id: orgId, orgId, planKey: 'growth', quotaVersion: 1, minuteLimit: 60, monthlyLimit: 500000, minuteUsed: 5, monthlyUsed: 12345, minuteWindowExpiresIn: 45000 })],
   ['/plan', (orgId) => ({
@@ -93,6 +94,7 @@ test.describe('Admin customer view', () => {
     await page.goto(`/admin/customers/${ORG_A.id}/usage`);
 
     await expect(page.getByRole('heading', { name: 'Usage Summary', exact: true })).toBeVisible();
+    await expect(page.getByText('6789 / 500000 units')).toBeVisible();
     await expect(page.getByText('12345 / 500000 units')).toBeVisible();
     await expect(page.getByText(`Org id: ${ORG_A.id}`)).toBeVisible();
   });

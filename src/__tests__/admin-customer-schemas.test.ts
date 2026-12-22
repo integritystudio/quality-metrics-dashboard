@@ -99,7 +99,16 @@ describe('UsageSummarySchema (UsageSummaryData.fromJson, UsageBucket)', () => {
       orgId: '',
       periodStart: '',
       buckets: [{ bucketDate: '', metricKey: '', totalQuantity: 12, requestCount: 0, avgLatencyMs: null }],
+      ingest: null,
     });
+  });
+
+  it.each([
+    ['a count and limit', { monthly_used: 6789, monthly_limit: 500000, plan_key: 'growth' }, { monthlyUsed: 6789, monthlyLimit: 500000, planKey: 'growth' }],
+    ['an org that never sent telemetry', { monthly_used: 0, monthly_limit: null, plan_key: null }, { monthlyUsed: 0, monthlyLimit: null, planKey: null }],
+    ['a count the gateway could not read', null, null],
+  ])('reads ingest: %s', (_label, ingest, expected) => {
+    expect(UsageSummarySchema.parse({ ingest }).ingest).toEqual(expected);
   });
 
   it('reads a non-list buckets field as no buckets', () => {

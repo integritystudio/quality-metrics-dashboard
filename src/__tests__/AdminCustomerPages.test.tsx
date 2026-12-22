@@ -437,6 +437,8 @@ describe('the plan card on the Billing page', () => {
 });
 
 describe('AdminCustomerUsagePage (ADMIN-CV-USAGE)', () => {
+  const INGEST_LABEL = CUSTOMER_VIEW.usage.unitsOfLimit(USAGE_SUMMARY.ingest.monthly_used, USAGE_SUMMARY.ingest.monthly_limit);
+
   it('renders the period, the quota-backed total, the chart and the per-metric table', async () => {
     openScreen('usage');
 
@@ -445,7 +447,8 @@ describe('AdminCustomerUsagePage (ADMIN-CV-USAGE)', () => {
     expect(await screen.findByText(CUSTOMER_VIEW.usage.unitsOfLimit(QUOTA_GROWTH.monthlyUsed, QUOTA_GROWTH.monthlyLimit))).toBeInTheDocument();
     expect(screen.getByText(CUSTOMER_VIEW.usage.percentUsed(2))).toBeInTheDocument();
     expect(screen.getByRole('progressbar', { name: /Monthly usage/ })).toHaveAttribute('aria-valuenow', '2');
-    expect(screen.getByText(/^Resets /)).toBeInTheDocument();
+    // One reset line per meter.
+    expect(screen.getAllByText(/^Resets /)).toHaveLength(2);
     expect(screen.getByRole('img', { name: /Daily usage/ })).toBeInTheDocument();
     const rows = screen.getAllByRole('row').slice(1).map((r) => r.textContent);
     expect(rows).toEqual(['Otel Spans3003', 'Requests15015']);
@@ -453,8 +456,45 @@ describe('AdminCustomerUsagePage (ADMIN-CV-USAGE)', () => {
     expect(screen.getAllByText(ORG_A.name).length).toBeGreaterThan(0);
   });
 
-  it('shows the bucket total alone when the quota is uninitialized, with no chart line or bar', async () => {
+  it('shows telemetry ingest first, on its own meter, and says the chart leaves it out', async () => {
+    openScreen('usage');
+
+    expect(await screen.findByText(INGEST_LABEL)).toBeInTheDocument();
+    expect(screen.getByText(CUSTOMER_VIEW.usage.percentUsed(1))).toBeInTheDocument();
+    await screen.findByRole('progressbar', { name: /Monthly usage/ });
+    expect(screen.getAllByRole('progressbar').map((bar) => bar.getAttribute('aria-label'))).toEqual([
+      'Telemetry ingest, 6789 of 500000 units',
+      'Monthly usage, 12345 of 500000 units',
+    ]);
+    expect(screen.getByText(CUSTOMER_VIEW.usage.bucketsExcludeIngest)).toBeInTheDocument();
+  });
+
+  it('shows telemetry for an org whose own quota is uninitialized, which has never used the app', async () => {
     openScreen('usage', { quota: () => QUOTA_UNINITIALIZED });
+    expect(await screen.findByText(INGEST_LABEL)).toBeInTheDocument();
+  });
+
+  it('says ingest is over the limit without claiming requests are refused', async () => {
+    openScreen('usage', { usage: () => ({ ...USAGE_SUMMARY, ingest: { monthly_used: 500000, monthly_limit: 500000, plan_key: 'growth' } }) });
+    expect(await screen.findByText(CUSTOMER_VIEW.usage.limitReached)).toHaveAttribute('data-status', 'critical');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('says "Unlimited plan" for ingest on a plan with no monthly limit', async () => {
+    openScreen('usage', { usage: () => ({ ...USAGE_SUMMARY, ingest: { monthly_used: 6789, monthly_limit: null, plan_key: 'enterprise' } }) });
+    expect(await screen.findByText(CUSTOMER_VIEW.usage.units(USAGE_SUMMARY.ingest.monthly_used))).toBeInTheDocument();
+    expect(screen.getByText(CUSTOMER_VIEW.usage.unlimitedPlan)).toBeInTheDocument();
+  });
+
+  it.each([['null', { ingest: null }], ['absent, from an older gateway', { ingest: undefined }]])(
+    'says telemetry is unavailable, never 0, when ingest is %s', async (_label, override) => {
+      openScreen('usage', { usage: () => ({ ...USAGE_SUMMARY, ...override }) });
+      expect(await screen.findByText(CUSTOMER_VIEW.usage.ingestUnavailable)).toBeInTheDocument();
+      expect(screen.queryByText(CUSTOMER_VIEW.usage.units(0))).not.toBeInTheDocument();
+    });
+
+  it('shows the bucket total alone when the quota is uninitialized, with no chart line or bar', async () => {
+    openScreen('usage', { usage: () => ({ ...USAGE_SUMMARY, ingest: null }), quota: () => QUOTA_UNINITIALIZED });
 
     expect(await screen.findByText(CUSTOMER_VIEW.usage.units(USAGE_BUCKET_TOTAL))).toBeInTheDocument();
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
@@ -476,7 +516,9 @@ describe('AdminCustomerUsagePage (ADMIN-CV-USAGE)', () => {
 
   it('shows "0 units" and neither chart nor table for a month with no buckets', async () => {
     openScreen('usage', { usage: () => USAGE_EMPTY, quota: () => QUOTA_UNINITIALIZED });
-    expect(await screen.findByText(CUSTOMER_VIEW.usage.units(0))).toBeInTheDocument();
+    // Both meters: telemetry never sent, and no gateway requests.
+    expect(await screen.findAllByText(CUSTOMER_VIEW.usage.units(0))).toHaveLength(2);
+    expect(screen.queryByText(CUSTOMER_VIEW.usage.unlimitedPlan)).not.toBeInTheDocument();
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
     expect(screen.queryByText(CUSTOMER_VIEW.usage.empty)).not.toBeInTheDocument();

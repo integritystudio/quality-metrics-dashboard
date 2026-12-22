@@ -78,15 +78,33 @@ export const UsageBucketSchema = z.object({
 }));
 export type UsageBucket = z.infer<typeof UsageBucketSchema>;
 
-/** `UsageSummaryData.fromJson`. */
+/**
+ * `IngestUsage.fromJson`: this month's telemetry requests, counted apart from the gateway's
+ * own. A null `planKey` means the org has never sent telemetry, so its limit is unknown rather
+ * than absent.
+ */
+const IngestUsageSchema = z.object({
+  monthly_used: intOrZero,
+  monthly_limit: z.number().nullish().transform((v) => (v == null ? null : Math.trunc(v))),
+  plan_key: z.string().nullish(),
+}).transform((raw) => ({
+  monthlyUsed: raw.monthly_used,
+  monthlyLimit: raw.monthly_limit,
+  planKey: raw.plan_key ?? null,
+}));
+export type IngestUsage = z.infer<typeof IngestUsageSchema>;
+
+/** `UsageSummaryData.fromJson`. `ingest` is null when the gateway could not read the count, or predates it. */
 export const UsageSummarySchema = z.object({
   org_id: stringOrEmpty,
   period_start: stringOrEmpty,
   buckets: listOf(UsageBucketSchema),
+  ingest: IngestUsageSchema.nullish(),
 }).transform((raw) => ({
   orgId: raw.org_id,
   periodStart: raw.period_start,
   buckets: raw.buckets,
+  ingest: raw.ingest ?? null,
 }));
 export type UsageSummaryData = z.infer<typeof UsageSummarySchema>;
 

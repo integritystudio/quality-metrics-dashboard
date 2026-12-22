@@ -40,6 +40,9 @@ export const CUSTOMER_VIEW = {
     cardTitle: 'Monthly Usage',
     currentPeriod: 'Current period',
     since: (periodStart: string) => `Since ${periodStart}`,
+    ingestLabel: 'Telemetry ingest',
+    apiLabel: 'API requests',
+    ingestUnavailable: 'Unavailable',
     unitsOfLimit: (used: number, limit: number) => `${used} / ${limit} units`,
     units: (used: number) => `${used} units`,
     unlimitedPlan: 'Unlimited plan',
@@ -51,6 +54,7 @@ export const CUSTOMER_VIEW = {
     approachingAlertTitle: 'Approaching your monthly limit',
     approachingAlertMessage: (percent: number, limit: number, resetLabel: string) =>
       `You have used ${percent}% of this month's ${limit} units. ${resetLabel}.`,
+    bucketsExcludeIngest: 'Telemetry ingest is not included in the daily chart or the breakdown.',
     dailyUsage: 'Daily usage',
     breakdown: 'Breakdown by metric',
     columns: { metric: 'Metric', units: 'Units', requests: 'Requests' },
