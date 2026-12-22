@@ -25,6 +25,11 @@ export const ERR_INVALID_KEY_ID = 'Invalid keyId';
 export const ERR_ROUTING_TELEMETRY_MALFORMED = 'Routing telemetry data is malformed';
 export const ERR_PRIVACY_NOT_SYNCED = WORKER_ERR_NO_PRIVACY_DATA;
 export const ERR_PRIVACY_MALFORMED = 'Privacy status data is malformed';
+export const ERR_PRIVACY_CATEGORY = 'This redaction category cannot be turned off';
+export const ERR_PRIVACY_CHANGE_FAILED = 'Privacy setting change failed';
+export const ERR_PRIVACY_OWNER_OR_ADMIN = 'Only an org owner or admin may change privacy settings';
+export const ERR_PRIVACY_TOO_MANY_CHANGES = 'Too many settings changes this hour; try again later';
+export const ERR_PRIVACY_UNAVAILABLE = 'Privacy settings cannot be changed right now; try again later';
 export const ERR_CALIBRATION_MALFORMED = 'Calibration data is malformed';
 
 export const ERR_FETCH_MEMBERS = 'Failed to fetch members';

@@ -49,6 +49,8 @@ import {
 import { db, logActivity } from './supabase.js';
 import { authenticate, canEnterOrg, orgGrant } from './auth.js';
 import { registerAdminRoutes, requireOrgAdmin } from './admin-routes.js';
+import { KV_SCHEMA_VERSION, orgKvKey } from './kv-envelope.js';
+import { registerPrivacyRoutes } from './privacy-routes.js';
 import { PRIVACY_API_PATH, PRIVACY_KV_KEY, PrivacyStatusSchema } from '../src/lib/validation/privacy-schemas.js';
 import { registerJudgeConfigRoutes } from './judge-config-routes.js';
 import { registerJudgeSettingsRoutes } from './judge-settings-routes.js';
@@ -76,8 +78,6 @@ const MetricEvaluationsQuery = PeriodQuery.extend({
 const CoverageQuery = PeriodQuery.extend({
   inputKey: InputKeySchema,
 });
-
-const KV_SCHEMA_VERSION = 1;
 
 function requireId(param: string, error: string): MiddlewareHandler<AppEnv> {
   return requireParam<AppEnv>(param, ID_PATTERN, error);
@@ -120,7 +120,7 @@ type OrgKvEnv = { HOME_ORG_ID?: string; ORG_KV_FALLBACK_DISABLED?: string };
  * must never read the home org's data.
  */
 async function getKv<T>(kv: KVNamespace, orgId: string, key: string, env: OrgKvEnv): Promise<T | null> {
-  const scoped = await readKvEnvelope<T>(kv, `org:${orgId}:${key}`);
+  const scoped = await readKvEnvelope<T>(kv, orgKvKey(orgId, key));
   if (scoped !== null) return scoped;
   if (env.ORG_KV_FALLBACK_DISABLED !== 'true' && env.HOME_ORG_ID && orgId === env.HOME_ORG_ID) {
     const legacy = await readKvEnvelope<T>(kv, key);
@@ -488,6 +488,7 @@ app.get(PRIVACY_API_PATH, requireOrgAdmin, async (c) => {
 registerAdminRoutes(app);
 registerJudgeConfigRoutes(app);
 registerJudgeSettingsRoutes(app);
+registerPrivacyRoutes(app);
 
 // SPA fallback: serve static assets / index.html for non-API routes
 app.get('*', async (c) => {

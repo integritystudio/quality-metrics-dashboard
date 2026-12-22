@@ -51,7 +51,7 @@ async function insertAndForget(env: SupabaseEnv, table: string, row: Record<stri
   }
 }
 
-export type AuditAction = 'role.assign' | 'role.revoke' | 'member.role_change' | 'member.remove' | 'key.rotate' | 'judge_config.set' | 'judge_config.clear' | 'judge_config.key_set' | 'judge_config.key_removed' | 'judge_settings.prompts_private_set';
+export type AuditAction = 'role.assign' | 'role.revoke' | 'member.role_change' | 'member.remove' | 'key.rotate' | 'judge_config.set' | 'judge_config.clear' | 'judge_config.key_set' | 'judge_config.key_removed' | 'judge_settings.prompts_private_set' | 'privacy.category_off' | 'privacy.category_on';
 
 type AuditDetails = { roleId?: string; keyId?: string; organizationId?: string };
 

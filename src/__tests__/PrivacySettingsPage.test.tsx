@@ -3,9 +3,9 @@
  * answering `/api/org/privacy` as the Worker would: the synced status, or 404 before a sync.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { fireEvent, render, screen, cleanup } from '@testing-library/react';
 import { PrivacySettingsPage } from '../pages/PrivacySettingsPage.js';
-import { PRIVACY_API_PATH, type PrivacyStatus } from '../lib/validation/privacy-schemas.js';
+import { PRIVACY_API_PATH, PRIVACY_CATEGORY_API_PATH, type PrivacyStatus } from '../lib/validation/privacy-schemas.js';
 import { TEST_ACCESS_TOKEN, makeQueryWrapper } from './support/query-harness.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../lib/http-constants.js';
 import { WORKER_ERR_NO_PRIVACY_DATA } from '../lib/worker-contract.js';
@@ -44,6 +44,7 @@ function renderPage() {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -75,5 +76,68 @@ describe('PrivacySettingsPage', () => {
 
     expect(await screen.findByText('Failed to load')).toBeTruthy();
     expect(screen.queryByText('Privacy status not synced yet')).toBeNull();
+  });
+});
+
+describe('turning a category off or on', () => {
+  type Put = { url: string; body: unknown };
+
+  /** The Worker answering the read with STATUS and a change with `reply`; returns the changes sent. */
+  function answerChange(status: number, reply: unknown): Put[] {
+    const puts: Put[] = [];
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      const isPut = init?.method === 'PUT';
+      if (isPut) puts.push({ url, body: JSON.parse(init.body as string) as unknown });
+      return Promise.resolve(new Response(JSON.stringify(isPut ? reply : STATUS), {
+        status: isPut ? status : HttpStatus.Ok, headers: { [CONTENT_TYPE_HEADER]: ContentType.Json },
+      }));
+    });
+    return puts;
+  }
+
+  it('turns a category off once confirmed and shows the status the change left', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const puts = answerChange(HttpStatus.Ok, { ...STATUS, disabledCategories: ['email', 'phone'] });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn redaction off for Phone numbers' }));
+
+    expect(await screen.findByText('Phone numbers: kept (redaction off)')).toBeTruthy();
+    expect(puts).toEqual([{ url: `${PRIVACY_CATEGORY_API_PATH}/phone`, body: { redacted: false } }]);
+    expect(confirm).toHaveBeenCalledOnce();
+  });
+
+  it('sends nothing when the confirmation is declined', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const puts = answerChange(HttpStatus.Ok, STATUS);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn redaction off for Phone numbers' }));
+
+    expect(puts).toEqual([]);
+    expect(screen.getByText('Phone numbers: redacted')).toBeTruthy();
+  });
+
+  it('turns a category back on without asking', async () => {
+    const confirm = vi.spyOn(window, 'confirm');
+    const puts = answerChange(HttpStatus.Ok, { ...STATUS, disabledCategories: [] });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn redaction on for Email addresses' }));
+
+    expect(await screen.findByText('Email addresses: redacted')).toBeTruthy();
+    expect(puts).toEqual([{ url: `${PRIVACY_CATEGORY_API_PATH}/email`, body: { redacted: true } }]);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("shows the worker's reason and leaves the setting as it was when a change is refused", async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    answerChange(HttpStatus.Forbidden, { error: 'Only an org owner or admin may change privacy settings' });
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn redaction off for Phone numbers' }));
+
+    expect((await screen.findByRole('alert')).textContent).toBe('Only an org owner or admin may change privacy settings');
+    expect(screen.getByText('Phone numbers: redacted')).toBeTruthy();
   });
 });
