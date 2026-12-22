@@ -11,12 +11,21 @@
 import { CUSTOMER_VIEW } from './admin-customer-strings.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from './http-constants.js';
 
-/** Production api-gateway; the build sets VITE_API_GATEWAY_URL to point elsewhere (dev: api-gateway-dev). */
+/** Production api-gateway: what a build uses when VITE_API_GATEWAY_URL is unset. */
 export const DEFAULT_API_GATEWAY_URL = 'https://api.integritystudio.dev';
 
-// Trimmed: a Doppler value with a stray space around it must not become part of every URL.
-const configuredGatewayUrl = ((import.meta.env.VITE_API_GATEWAY_URL as string | undefined) ?? '').trim().replace(/\/$/, '');
-export const API_GATEWAY_URL = configuredGatewayUrl.length > 0 ? configuredGatewayUrl : DEFAULT_API_GATEWAY_URL;
+/** The dev gateway: what the dev server uses when it is unset, so a local plan change never reaches a real customer. */
+export const DEV_API_GATEWAY_URL = 'https://api-gateway-dev.alyshia-b38.workers.dev';
+
+/** The configured gateway, else the dev one under the dev server and production in a build. */
+export function resolveGatewayUrl(configured: string | undefined, isDevServer: boolean): string {
+  // Trimmed: a Doppler value with a stray space around it must not become part of every URL.
+  const url = (configured ?? '').trim().replace(/\/$/, '');
+  if (url.length > 0) return url;
+  return isDevServer ? DEV_API_GATEWAY_URL : DEFAULT_API_GATEWAY_URL;
+}
+
+export const API_GATEWAY_URL = resolveGatewayUrl(import.meta.env.VITE_API_GATEWAY_URL as string | undefined, import.meta.env.DEV);
 
 /** `DashboardService`'s guard: an org id that could alter the path or query is never sent. */
 const ORG_ID_UNSAFE_PATTERN = /[/?#%]/;

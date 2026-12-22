@@ -20,11 +20,14 @@ import {
 } from '../hooks/useAdminCustomer.js';
 import {
   API_GATEWAY_URL,
+  DEFAULT_API_GATEWAY_URL,
+  DEV_API_GATEWAY_URL,
   GatewayError,
   gatewayErrorForException,
   gatewayErrorForStatus,
   isRetryableGatewayError,
   isSafeOrgId,
+  resolveGatewayUrl,
   withTimeout,
 } from '../lib/gateway.js';
 import { CUSTOMER_VIEW } from '../lib/admin-customer-strings.js';
@@ -158,6 +161,17 @@ describe('what the client refuses to send', () => {
 
     expect(result.current.error?.message).toBe(CUSTOMER_VIEW.errors.unexpected);
     expect(gateway.gatewayRequests()).toEqual([]);
+  });
+});
+
+describe('resolveGatewayUrl', () => {
+  it.each([
+    ['unset under the dev server', undefined, true, DEV_API_GATEWAY_URL],
+    ['blank under the dev server', ' ', true, DEV_API_GATEWAY_URL],
+    ['unset in a build', undefined, false, DEFAULT_API_GATEWAY_URL],
+    ['configured, trimmed', ' https://gateway.example/ ', true, 'https://gateway.example'],
+  ])('%s', (_case, configured, isDevServer, expected) => {
+    expect(resolveGatewayUrl(configured, isDevServer)).toBe(expected);
   });
 });
 

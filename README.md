@@ -47,22 +47,22 @@ dashboard.admin                # Org admin pages and routes, for the active org 
 
 ### Environment Variables
 
-**Frontend (`.env` — generated from Doppler by running `zsh .auth0_cli`):**
+**Frontend (`.env` — generated from Doppler `dev` by running `zsh .auth0_cli`):**
 ```
-VITE_AUTH0_DOMAIN=dev-68gg87ow4mg4kzyo.us.auth0.com
-VITE_AUTH0_CLIENT_ID=CNfd6xPPr2aLmvNyiearhmaLknAYvtnq
+VITE_AUTH0_DOMAIN=dev-njjmghdzm23uy0p7.us.auth0.com
+VITE_AUTH0_CLIENT_ID=w4KMCpBAhSCnKjRlF7bWAycefJGwetya
 VITE_AUTH0_AUDIENCE=https://api.integritystudio.dev
-VITE_SUPABASE_URL=https://cfrbahzzklwrnmbtqojl.supabase.co   # direct PostgREST reads with the Auth0 ID token (CR62)
+VITE_SUPABASE_URL=https://tumhmtshahktumhqqamk.supabase.co   # direct PostgREST reads with the Auth0 ID token (CR62)
 VITE_SUPABASE_ANON_KEY=sb_publishable_...                    # the publishable key; RLS decides what the token sees
-VITE_API_GATEWAY_URL=https://api.integritystudio.dev         # api-gateway for /admin/customers; not written by .auth0_cli
+VITE_API_GATEWAY_URL=https://api-gateway-dev.alyshia-b38.workers.dev   # api-gateway for /admin/customers
 ```
 
 `zsh .auth0_cli` only writes `.env`. `--deploy-tenant` also imports `local/tenant.yaml` (gitignored)
 into the **dev** Auth0 tenant, and adding `--allow-delete` lets that import delete whatever the file
 leaves out.
 
-`VITE_API_GATEWAY_URL` is optional and defaults to the **production** gateway shown above, so set
-it (Doppler `dev` has the dev gateway) when working against the dev tenant.
+`VITE_API_GATEWAY_URL` is optional: unset, the dev server uses the dev gateway and `npm run build`
+uses the **production** one (`https://api.integritystudio.dev`).
 
 The two `VITE_SUPABASE_*` values are optional: without both, `useOwnUserRow` stays disabled and
 the header's account badge never renders. With them, the SPA makes its one direct database
