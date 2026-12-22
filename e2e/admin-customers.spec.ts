@@ -13,13 +13,23 @@ const ORG_A = { id: 'a0000000-0000-4000-8000-00000000000a', name: 'Acme', slug: 
 const ORG_B = { id: 'b0000000-0000-4000-8000-00000000000b', name: 'Beta Labs', slug: 'beta-labs', billing_status: 'inactive', current_plan: 'starter' };
 
 const PAYLOADS: Array<[suffix: string, body: (orgId: string) => unknown]> = [
-  ['/billing-status', (orgId) => ({ org_id: orgId, billing_status: 'active', current_plan: 'growth', quota_version: 1, role: null, has_billing_account: true })],
+  ['/billing-status', (orgId) => ({ org_id: orgId, billing_status: 'active', current_plan: 'growth', quota_version: 1, role: null, has_billing_account: true, plan_display_name: 'Growth', current_period_end: '2027-01-15T12:00:00+00:00', cancel_at_period_end: false })],
   ['/usage/summary', (orgId) => ({
     org_id: orgId,
     period_start: '2026-10-01',
     buckets: [{ organization_id: orgId, bucket_date: '2026-10-01', metric_key: 'requests', total_quantity: 100, request_count: 10, avg_latency_ms: 5 }],
   })],
   ['/quota/status', (orgId) => ({ org_id: orgId, orgId, planKey: 'growth', quotaVersion: 1, minuteLimit: 60, monthlyLimit: 500000, minuteUsed: 5, monthlyUsed: 12345, minuteWindowExpiresIn: 45000 })],
+  ['/plan', (orgId) => ({
+    org_id: orgId,
+    current_plan: 'growth',
+    subscription: { status: 'active', current_period_end: '2027-01-15T12:00:00+00:00', cancel_at_period_end: false },
+    can_change_plan: true,
+    plans: [
+      { key: 'starter', display_name: 'Starter', monthly_units: 10000, requests_per_minute: 10, data_retention_days: 30, purchasable: true, price: { currency: 'usd', interval: 'month', amount: 0, seats: 1, extra_seat_amount: null } },
+      { key: 'growth', display_name: 'Growth', monthly_units: 500000, requests_per_minute: 60, data_retention_days: 90, purchasable: true, price: { currency: 'usd', interval: 'month', amount: 7900, seats: 1, extra_seat_amount: null } },
+    ],
+  })],
   ['/entitlements', (orgId) => ({ org_id: orgId, entitlements: { usage_dashboard: true, monthly_units: 500000 } })],
 ];
 
@@ -27,7 +37,7 @@ const PAYLOADS: Array<[suffix: string, body: (orgId: string) => unknown]> = [
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
 };
 
 async function stubGateway(page: Parameters<typeof mockMe>[0]): Promise<string[]> {
@@ -85,6 +95,22 @@ test.describe('Admin customer view', () => {
     await expect(page.getByRole('heading', { name: 'Usage Summary', exact: true })).toBeVisible();
     await expect(page.getByText('12345 / 500000 units')).toBeVisible();
     await expect(page.getByText(`Org id: ${ORG_A.id}`)).toBeVisible();
+  });
+
+  test('billing shows the renewal date and asks before changing the plan', async ({ page }) => {
+    await mockMe(page, MOCK_STAFF_ME_RESPONSE);
+    await stubGateway(page);
+    const posts: string[] = [];
+    page.on('request', (r) => { if (r.method() === 'POST' && r.url().includes('/v1/admin/')) posts.push(r.url()); });
+
+    await page.goto(`/admin/customers/${ORG_A.id}/billing`);
+    await expect(page.getByText('January 15, 2027')).toBeVisible();
+    await page.getByLabel('Change plan to').selectOption('starter');
+    await page.getByRole('button', { name: 'Review change' }).click();
+    await expect(page.getByText('Move Acme to Starter?')).toBeVisible();
+    await page.getByRole('button', { name: 'Keep current plan' }).click();
+
+    expect(posts).toEqual([]);
   });
 
   test('the Customers link is in the header for staff', async ({ page }) => {

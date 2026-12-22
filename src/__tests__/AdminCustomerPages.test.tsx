@@ -23,7 +23,7 @@ import type { AppSession } from '../types/auth.js';
 import { TEST_ACCESS_TOKEN, makeQueryWrapper } from './support/query-harness.js';
 import { startFakeGateway, type GatewayRoute } from './support/fake-gateway.js';
 import {
-  BILLING_ACTIVE, ENTITLEMENTS_EMPTY, ENTITLEMENTS_GROWTH, ORG_A, ORG_B,
+  BILLING_ACTIVE, ENTITLEMENTS_EMPTY, ENTITLEMENTS_GROWTH, ORG_A, ORG_B, PLAN_GROWTH,
   QUOTA_GROWTH, QUOTA_UNINITIALIZED, USAGE_EMPTY, USAGE_SUMMARY,
 } from './support/admin-customer-fixtures.js';
 import { defined } from './support/defined.js';
@@ -31,6 +31,12 @@ import { HttpStatus } from '../lib/http-constants.js';
 
 let currentSession: AppSession | null = null;
 const getAccessToken = () => Promise.resolve(TEST_ACCESS_TOKEN);
+
+// The wait for stripe-webhook, without the waiting.
+vi.mock('../lib/admin-customer-constants.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  PLAN_CHANGE_POLL_INTERVAL_MS: 1,
+}));
 
 vi.mock('../contexts/AuthContext.js', () => ({
   useAuth: () => ({ session: currentSession, isLoading: false, getAccessToken }),
@@ -71,6 +77,7 @@ const ALL_FIXTURES = {
   usage: () => USAGE_SUMMARY,
   quota: () => QUOTA_GROWTH,
   entitlements: () => ENTITLEMENTS_GROWTH,
+  plan: () => PLAN_GROWTH,
 };
 
 /** Mount `ui` at `path` under the real providers; returns the memory router for navigation assertions. */
@@ -315,6 +322,116 @@ describe('AdminCustomerBillingPage (ADMIN-CV-BILLING)', () => {
     gateway.control.refuse = null;
     fireEvent.click(screen.getByRole('button', { name: CUSTOMER_VIEW.common.tryAgain }));
 
+    expect(await screen.findByText('growth')).toBeInTheDocument();
+  });
+});
+
+describe('the plan card on the Billing page', () => {
+  const text = ADMIN_VIEW.plan;
+  const row = (label: string) => screen.getByText(`${label}:`).parentElement;
+
+  /** Pick `plan` and open its confirmation. */
+  async function review(plan: string) {
+    fireEvent.change(await screen.findByLabelText(text.changeLabel), { target: { value: plan } });
+    fireEvent.click(screen.getByRole('button', { name: text.review }));
+  }
+
+  /** A gateway whose billing-status and plan reads show the new plan once `changePlan` was posted. */
+  function openWithWebhook() {
+    let plan = 'growth';
+    return openScreen('billing', {
+      billing: () => ({ ...BILLING_ACTIVE, current_plan: plan }),
+      plan: () => ({ ...PLAN_GROWTH, current_plan: plan }),
+      changePlan: (orgId, body) => {
+        plan = (body as { plan: string }).plan;
+        return { org_id: orgId, requested_plan: plan };
+      },
+    });
+  }
+
+  it('shows the tier, its limits, its Stripe price and the subscription status', async () => {
+    openScreen('billing');
+    await screen.findByLabelText(text.changeLabel);
+    expect(row(text.currentRow)).toHaveTextContent('Growth');
+    expect(row(text.priceRow)).toHaveTextContent('$79.00 / month');
+    expect(row(text.unitsRow)).toHaveTextContent('500,000');
+    expect(row(text.retentionRow)).toHaveTextContent('90 days');
+    expect(row(text.subscriptionRow)).toHaveTextContent('active');
+  });
+
+  it('offers the other plans with their prices', async () => {
+    openScreen('billing');
+    const select = await screen.findByLabelText(text.changeLabel);
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      text.choose,
+      'Starter ($0.00 / month)',
+      'Enterprise ($300.00 / month for 6 seats, then $50.00 per extra seat)',
+    ]);
+  });
+
+  it('sends nothing until the change is confirmed, and nothing if it is not', async () => {
+    const gateway = openScreen('billing');
+    await review('enterprise');
+    expect(screen.getByText(text.confirmTitle(ORG_A.name, 'Enterprise'))).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: text.keep }));
+    expect(gateway.requestsFor('changePlan')).toEqual([]);
+  });
+
+  it('posts the plan once and reports it when billing-status shows it', async () => {
+    const gateway = openWithWebhook();
+    await review('enterprise');
+    fireEvent.click(screen.getByRole('button', { name: text.confirm('Enterprise') }));
+
+    expect(await screen.findByText(text.applied('Enterprise'))).toBeInTheDocument();
+    expect(gateway.requestsFor('changePlan').map((r) => r.body)).toEqual([{ plan: 'enterprise' }]);
+    await waitFor(() => { expect(row(text.currentRow)).toHaveTextContent('Enterprise'); });
+  });
+
+  it('does not claim the change took effect when the plan never moves', async () => {
+    openScreen('billing', { changePlan: (orgId) => ({ org_id: orgId, requested_plan: 'starter' }) });
+    await review('starter');
+    fireEvent.click(screen.getByRole('button', { name: text.confirm('Starter') }));
+    expect(await screen.findByText(text.late('Starter'))).toBeInTheDocument();
+    expect(screen.queryByText(text.applied('Starter'))).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [HttpStatus.Conflict, false],
+    [HttpStatus.ServiceUnavailable, true],
+    [HttpStatus.InternalServerError, true],
+  ])('shows why a %i refused the change, sent once; may have gone through: %s', async (status, unsure) => {
+    const gateway = openScreen('billing');
+    await review('enterprise');
+    gateway.control.refuse = { status, body: { error: { message: 'No payment method on file' } } };
+    gateway.control.refuseRoute = 'changePlan';
+    fireEvent.click(screen.getByRole('button', { name: text.confirm('Enterprise') }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('No payment method on file');
+    expect(alert.textContent.includes(text.unsure)).toBe(unsure);
+    expect(gateway.requestsFor('changePlan')).toHaveLength(1);
+  });
+
+  it.each([
+    [null, text.noSubscriptionNote],
+    [{ status: 'past_due' }, text.notChangeableNote('past_due')],
+  ])('explains instead of offering a change when the subscription is %j', async (subscription, note) => {
+    openScreen('billing', { plan: () => ({ ...PLAN_GROWTH, subscription, can_change_plan: false }) });
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    expect(screen.queryByLabelText(text.changeLabel)).not.toBeInTheDocument();
+  });
+
+  it('warns that a change does not undo a scheduled cancellation', async () => {
+    openScreen('billing', { billing: () => ({ ...BILLING_ACTIVE, cancel_at_period_end: true }) });
+    await review('starter');
+    expect(screen.getByText(text.cancelScheduled)).toBeInTheDocument();
+  });
+
+  it('keeps the billing card when only the plan read fails', async () => {
+    const gateway = startFakeGateway(ALL_FIXTURES);
+    refuseForbidden(gateway, 'plan');
+    renderScreen('billing');
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(await screen.findByText('growth')).toBeInTheDocument();
   });
 });

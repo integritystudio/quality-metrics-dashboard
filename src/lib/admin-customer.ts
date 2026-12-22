@@ -11,9 +11,9 @@ import {
   QUOTA_WARNING_RATIO,
   USAGE_DAY_LABEL_INTERVAL,
 } from './admin-customer-constants.js';
-import { CUSTOMER_VIEW } from './admin-customer-strings.js';
+import { ADMIN_VIEW, CUSTOMER_VIEW } from './admin-customer-strings.js';
 import { PERCENT_MAX, PERCENT_MULTIPLIER } from './constants.js';
-import type { UsageBucket } from './validation/admin-customer-schemas.js';
+import type { AdminPlanOption, UsageBucket } from './validation/admin-customer-schemas.js';
 
 /** `pickActiveOrg` (dashboard_page.dart): the preferred org while it is listed, else the first, else null. */
 export function pickActiveOrg<T extends { id: string }>(orgs: readonly T[], preferredId: string | null | undefined): T | null {
@@ -172,4 +172,22 @@ export function formatEntitlementValue(value: unknown): string {
 /** `_EntitlementsGrid`'s rows: sorted by key, ascending. */
 export function sortedEntitlements(entitlements: Record<string, unknown>): Array<[string, unknown]> {
   return Object.entries(entitlements).toSorted(([a], [b]) => ascending(a, b));
+}
+
+const DECIMAL_BASE = 10;
+
+/** A Stripe amount in its currency's minor unit, as money: 7900 usd → "$79.00", 500 jpy → "¥500". */
+export function formatMinorAmount(amount: number, currency: string): string {
+  const money = new Intl.NumberFormat('en-US', { style: 'currency', currency });
+  return money.format(amount / DECIMAL_BASE ** (money.resolvedOptions().maximumFractionDigits ?? 0));
+}
+
+/** What a plan costs as Stripe lists it. No Dart counterpart: the customer app shows no prices here. */
+export function formatPlanPrice({ purchasable, price }: Pick<AdminPlanOption, 'purchasable' | 'price'>): string {
+  const text = ADMIN_VIEW.plan;
+  if (!purchasable) return text.contract;
+  if (price === null) return text.priceUnknown;
+  const base = text.price(formatMinorAmount(price.amount, price.currency), price.interval);
+  if (price.seats === 1) return base;
+  return base + text.seats(price.seats, price.extraSeatAmount === null ? null : formatMinorAmount(price.extraSeatAmount, price.currency));
 }
