@@ -162,13 +162,13 @@ test.describe('Dashboard API contracts', () => {
 });
 
 test.describe('Permission-gated routes', () => {
-  test('GET /api/pipeline requires dashboard.pipeline.read', async ({ request }) => {
+  test('GET /api/pipeline requires dashboard.read', async ({ request }) => {
     const res = await request.get(url('/api/pipeline?period=7d'), { headers: authHeaders });
     // 200 if user has permission and data exists, 403 if no permission, 404 if no data
     expect([HttpStatus.Ok, HttpStatus.Forbidden, HttpStatus.NotFound]).toContain(res.status());
   });
 
-  test('GET /api/agents requires dashboard.agents.read', async ({ request }) => {
+  test('GET /api/agents requires dashboard.read', async ({ request }) => {
     const res = await request.get(url('/api/agents'), { headers: authHeaders });
     expect([HttpStatus.Ok, HttpStatus.Forbidden, HttpStatus.NotFound]).toContain(res.status());
   });

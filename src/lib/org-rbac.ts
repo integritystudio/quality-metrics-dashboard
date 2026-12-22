@@ -31,15 +31,11 @@ export const DASHBOARD_ROLE_BY_MEMBERSHIP: Record<OrgMembershipRole, DashboardRo
  * below reaches them through this map rather than respelling the literal.
  */
 export const PERMISSION = {
+  /** Every data route: metrics, traces, sessions, agents, pipeline and compliance. */
   read: 'dashboard.read',
   executive: 'dashboard.executive',
   operator: 'dashboard.operator',
   auditor: 'dashboard.auditor',
-  traces: 'dashboard.traces.read',
-  sessions: 'dashboard.sessions.read',
-  agents: 'dashboard.agents.read',
-  pipeline: 'dashboard.pipeline.read',
-  compliance: 'dashboard.compliance.read',
   admin: 'dashboard.admin',
 } as const;
 
@@ -56,23 +52,14 @@ const VIEW_PERMISSIONS: ReadonlyArray<readonly [DashboardPermission, DashboardVi
  */
 const VIEW_TAB_READS: readonly DashboardPermission[] = VIEW_PERMISSIONS.map(([permission]) => permission);
 
-/** The per-route data reads every role above `read` holds. */
-const DATA_READS: readonly DashboardPermission[] = [
-  PERMISSION.traces,
-  PERMISSION.sessions,
-  PERMISSION.agents,
-  PERMISSION.pipeline,
-  PERMISSION.compliance,
-];
-
 export const PERMISSIONS_BY_DASHBOARD_ROLE: Record<DashboardRole, readonly DashboardPermission[]> = {
-  owner: [PERMISSION.read, ...VIEW_TAB_READS, ...DATA_READS, PERMISSION.admin],
+  owner: [PERMISSION.read, ...VIEW_TAB_READS, PERMISSION.admin],
   // Deliberately NO executive/operator/auditor: org admin gets the admin panel
-  // plus all data reads, but no exec/operator/auditor tabs (spec-intentional —
+  // plus the data reads, but no exec/operator/auditor tabs (spec-intentional —
   // the `dashboard.admin ? all views` shortcut does not apply on the org path).
-  admin: [PERMISSION.read, ...DATA_READS, PERMISSION.admin],
+  admin: [PERMISSION.read, PERMISSION.admin],
   read: [PERMISSION.read],
-  'e2e-dashboard-reader': [PERMISSION.read, ...VIEW_TAB_READS, ...DATA_READS],
+  'e2e-dashboard-reader': [PERMISSION.read, ...VIEW_TAB_READS],
 };
 
 /**

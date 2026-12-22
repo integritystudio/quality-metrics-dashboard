@@ -34,7 +34,7 @@ The worker refuses every authenticated request (500) if `HOME_ORG_ID` is empty.
 
 | Membership role | Dashboard role | Permissions |
 |---|---|---|
-| `owner` | `owner` | all ten |
+| `owner` | `owner` | all five |
 | `admin`, `billing_admin` | `admin` | all except `executive`/`operator`/`auditor` |
 | `member` | `read` | `dashboard.read` |
 | `viewer` | `e2e-dashboard-reader` | all except `dashboard.admin` |
@@ -56,9 +56,10 @@ The worker refuses every authenticated request (500) if `HOME_ORG_ID` is empty.
 Permission strings:
 ```
 dashboard.read | dashboard.executive | dashboard.operator | dashboard.auditor
-dashboard.traces.read | dashboard.sessions.read | dashboard.agents.read
-dashboard.pipeline.read | dashboard.compliance.read | dashboard.admin
+dashboard.admin
 ```
+
+`dashboard.read` covers every data route. Traces, sessions, agents, pipeline and compliance each had their own read permission until 2026-12-22 (owner decision); a `member`, who holds only `dashboard.read`, could not open them before.
 
 `dashboard.admin` passes every `hasPermission` check. `allowedViews` is derived server-side (`viewsForPermissions`), strictly from `dashboard.executive`/`operator`/`auditor` — no admin shortcut, so an org `admin` gets `[]` views but keeps data-route access.
 
@@ -91,12 +92,12 @@ For global roles:
 | What it grants | Nothing; only its name is shown | Its `roles.permissions` |
 | Where it applies | Nowhere | Every org, with or without a membership there |
 
-**What (A) has to change, in this order.** 🔴 Enforcing global permissions before steps 1 to 3 are done would give existing customers nine permissions in every other customer's org.
+**What (A) has to change, in this order.** 🔴 Enforcing global permissions before steps 1 to 3 are done would give existing customers four permissions in every other customer's org.
 
 1. **Decide internal from `HOME_ORG_ID` and `parent_organization_id`, in one place.** The Worker does not read `parent_organization_id` today; `fetchGrants` would add it to the org columns it selects. Never match on an org's name or slug, or a customer's org could pass as one. Setting an org's parent to the home org makes all its active members eligible, so only staff may write that column, and a customer's org must never be placed under the home org. As of 2026-12-22 no application code writes it, and the migrations give browser users read access only.
 2. **Stop assigning global roles to customers:** the `assign_default_role()` trigger (IntegrityLandingPage migrations), and in the parent's `services/api-provisioning-receiver`, `grantDashboardAccess` and `scripts/seed-dashboard-viewer-role.ts`.
 3. **Remove the `user_roles` rows customers already hold**, and refuse new ones for non-internal users. A database constraint or trigger covers every writer; a check in `POST /api/admin/users/:userId/roles` covers only that route.
-4. **Enforce the grants in `worker/auth.ts`:** use `roles.permissions` (already fetched, then dropped), add them to the active org's membership permissions, let holders enter any org, and stop refusing holders who have no membership. Check again there, from the memberships already read, that the holder is internal, so a stray or outlived row grants nothing, and drop a global `dashboard.admin` unless the holder has an active membership of `HOME_ORG_ID` itself. Accept only the ten known permissions, since the column takes any string.
+4. **Enforce the grants in `worker/auth.ts`:** use `roles.permissions` (already fetched, then dropped), add them to the active org's membership permissions, let holders enter any org, and stop refusing holders who have no membership. Check again there, from the memberships already read, that the holder is internal, so a stray or outlived row grants nothing, and drop a global `dashboard.admin` unless the holder has an active membership of `HOME_ORG_ID` itself. Accept only the five known permissions, since the column takes any string and may still list the five retired read permissions.
 5. **Update what assumes the old rule:** the integration tests give their test user the global `e2e-dashboard-reader` role, and `src/lib/org-rbac.ts` and `AdminPage.tsx` describe `user_roles` as legacy.
 
 **Who can become internal.** A user joins a team org through api-gateway's `POST /v1/me/team`, which needs an address on the org's domain that Auth0 reports as verified, and always joins them as `member`. The `integritystudio.ai` team org has its domain set, so anyone with a verified address on it can become internal unaided. To offboard someone, suspend the membership: the dashboard's Remove deletes the row, and while their mailbox works they could join again. A suspended row blocks that (409), but no dashboard control sets it yet.
@@ -111,11 +112,11 @@ For global roles:
 | `/api/dashboard` | `dashboard.read`; `?role=` must be in `allowedViews` |
 | `/api/metrics/:name`, `/api/metrics/:name/evaluations`, `/api/trends/:name` | `dashboard.read` |
 | `/api/correlations`, `/api/degradation-signals`, `/api/coverage`, `/api/calibration`, `/api/routing-telemetry`, `/api/quality/live` | `dashboard.read` |
-| `/api/traces/:traceId`, `/api/evaluations/trace/:traceId` | `dashboard.traces.read` |
-| `/api/sessions/:sessionId` | `dashboard.sessions.read` |
-| `/api/agents`, `/api/agents/detail/:agentId`, `/api/agents/:sessionId`, `/api/agents/:sessionId/graph` | `dashboard.agents.read` |
-| `/api/pipeline` | `dashboard.pipeline.read` |
-| `/api/compliance/sla`, `/api/compliance/verifications` | `dashboard.compliance.read` |
+| `/api/traces/:traceId`, `/api/evaluations/trace/:traceId` | `dashboard.read` |
+| `/api/sessions/:sessionId` | `dashboard.read` |
+| `/api/agents`, `/api/agents/detail/:agentId`, `/api/agents/:sessionId`, `/api/agents/:sessionId/graph` | `dashboard.read` |
+| `/api/pipeline` | `dashboard.read` |
+| `/api/compliance/sla`, `/api/compliance/verifications` | `dashboard.read` |
 | `/api/admin/members*`, `/api/admin/keys*` | `dashboard.admin` in the active org |
 | `/api/admin/judge`, `/api/admin/judge/keys/:vendor` | `dashboard.admin` in the active org |
 | `/api/org/privacy`, `/api/org/privacy/categories/:category` | `dashboard.admin` in the active org |

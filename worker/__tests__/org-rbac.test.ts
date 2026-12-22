@@ -15,7 +15,7 @@ import {
   isOrgMembershipRole,
 } from '../../src/lib/org-rbac.js';
 
-const EVERY_PERMISSION_COUNT = 10;
+const EVERY_PERMISSION_COUNT = 5;
 
 describe('DASHBOARD_ROLE_BY_MEMBERSHIP', () => {
   it('maps the five membership roles exactly per spec', () => {
@@ -37,11 +37,10 @@ describe('PERMISSIONS_BY_DASHBOARD_ROLE', () => {
     expect(perms).toHaveLength(EVERY_PERMISSION_COUNT);
   });
 
-  it('admin holds admin + data reads but NO exec/operator/auditor views', () => {
+  it('admin holds admin + read but NO exec/operator/auditor views', () => {
     const perms = PERMISSIONS_BY_DASHBOARD_ROLE.admin;
     expect(perms).toContain('dashboard.admin');
     expect(perms).toContain('dashboard.read');
-    expect(perms).toContain('dashboard.traces.read');
     expect(perms).not.toContain('dashboard.executive');
     expect(perms).not.toContain('dashboard.operator');
     expect(perms).not.toContain('dashboard.auditor');

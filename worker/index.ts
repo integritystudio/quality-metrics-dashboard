@@ -84,9 +84,6 @@ function requireId(param: string, error: string): MiddlewareHandler<AppEnv> {
 }
 
 const canRead = requirePermission(PERMISSION.read);
-const canReadAgents = requirePermission(PERMISSION.agents);
-const canReadTraces = requirePermission(PERMISSION.traces);
-const canReadCompliance = requirePermission(PERMISSION.compliance);
 const requireMetricName = requireId('name', ERR_INVALID_METRIC_NAME);
 const requireSessionId = requireId('sessionId', ERR_INVALID_SESSION_ID);
 const requireTraceId = requireId('traceId', ERR_INVALID_TRACE_ID);
@@ -321,10 +318,10 @@ app.get('/api/trends/:name', canRead, validQuery(PeriodQuery), requireMetricName
   return kvOr(c, `${TREND_KEY_PREFIX}${name}:${period}`, emptyTrend);
 });
 
-app.get('/api/evaluations/trace/:traceId', canReadTraces, requireTraceId, async (c) =>
+app.get('/api/evaluations/trace/:traceId', canRead, requireTraceId, async (c) =>
   kvOr(c, `evaluations:trace:${c.req.param('traceId')}`, { evaluations: [] }, 'trace_view'));
 
-app.get('/api/traces/:traceId', canReadTraces, requireTraceId, async (c) => {
+app.get('/api/traces/:traceId', canRead, requireTraceId, async (c) => {
   const traceId = c.req.param('traceId');
   return kvOr404(c, `trace:${traceId}`, `No trace data for: ${traceId}`, 'trace_view');
 });
@@ -346,7 +343,7 @@ app.get('/api/coverage', canRead, validQuery(CoverageQuery), async (c) => {
   });
 });
 
-app.get('/api/pipeline', requirePermission(PERMISSION.pipeline), validQuery(PeriodQuery), async (c) => {
+app.get('/api/pipeline', canRead, validQuery(PeriodQuery), async (c) => {
   const { period } = c.req.valid('query');
   return kvOr(c, `pipeline:${period}`, { period, stages: [], totalEvaluations: 0 });
 });
@@ -365,18 +362,18 @@ async function sessionEntry(c: AppContext, sessionId: string): Promise<Record<st
     ?? abort(c.json({ error: noSessionData(sessionId) }, HttpStatus.NotFound));
 }
 
-app.get('/api/sessions/:sessionId', requirePermission(PERMISSION.sessions), requireSessionId, async (c) => {
+app.get('/api/sessions/:sessionId', canRead, requireSessionId, async (c) => {
   const sessionId = c.req.param('sessionId');
   return kvOr404(c, sessionKey(sessionId), noSessionData(sessionId), 'session_view');
 });
 
-app.get('/api/agents', canReadAgents, validQuery(WidePeriodQuery), async (c) => {
+app.get('/api/agents', canRead, validQuery(WidePeriodQuery), async (c) => {
   const { period } = c.req.valid('query');
   // The page requires `period` and `agents`; the dates are absent until a sync writes the key.
   return kvOr(c, `${AGENT_STATS_KEY_PREFIX}${period}`, { period, startDate: null, endDate: null, agents: [] });
 });
 
-app.get('/api/agents/detail/:agentId', canReadAgents, requireId('agentId', ERR_INVALID_AGENT_ID), async (c) => {
+app.get('/api/agents/detail/:agentId', canRead, requireId('agentId', ERR_INVALID_AGENT_ID), async (c) => {
   const agentId = c.req.param('agentId');
   return kvOr404(c, `agent:${agentId}`, `No data for agent: ${agentId}`);
 });
@@ -391,7 +388,7 @@ function workflowPayload(sessionId: string, session: Record<string, unknown>): R
   };
 }
 
-app.get('/api/agents/:sessionId', canReadAgents, requireSessionId, async (c) => {
+app.get('/api/agents/:sessionId', canRead, requireSessionId, async (c) => {
   const sessionId = c.req.param('sessionId');
   const session = await sessionEntry(c, sessionId);
   return c.json({
@@ -402,13 +399,13 @@ app.get('/api/agents/:sessionId', canReadAgents, requireSessionId, async (c) => 
   });
 });
 
-app.get('/api/agents/:sessionId/graph', canReadAgents, requireSessionId, async (c) => {
+app.get('/api/agents/:sessionId/graph', canRead, requireSessionId, async (c) => {
   const sessionId = c.req.param('sessionId');
   const session = await sessionEntry(c, sessionId);
   return c.json(workflowPayload(sessionId, session));
 });
 
-app.get('/api/compliance/sla', canReadCompliance, validQuery(PeriodQuery), async (c) => {
+app.get('/api/compliance/sla', canRead, validQuery(PeriodQuery), async (c) => {
   const { period } = c.req.valid('query');
   const dashboard = await getSessionKv<Record<string, unknown>>(c, `dashboard:${period}`);
   if (!dashboard) return c.json({ period, results: [], noSLAsConfigured: true });
@@ -421,7 +418,7 @@ app.get('/api/compliance/sla', canReadCompliance, validQuery(PeriodQuery), async
   });
 });
 
-app.get('/api/compliance/verifications', canReadCompliance, validQuery(PeriodQuery), (c) => {
+app.get('/api/compliance/verifications', canRead, validQuery(PeriodQuery), (c) => {
   const { period } = c.req.valid('query');
   logActivity(c, 'compliance_view');
   return c.json({ period, count: 0, verifications: [] });

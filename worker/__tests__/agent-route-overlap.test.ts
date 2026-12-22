@@ -21,11 +21,8 @@ import { HttpStatus } from '../../src/lib/http-constants.js';
 
 const MOCK_AUTH0_ID = 'auth0|test-agents-user';
 const MOCK_APP_USER_ID = 'a0000000-0000-4000-8000-000000000003';
-/** A viewer membership holds dashboard.agents.read; a plain member holds dashboard.read alone. */
-const AGENTS_ROLE: OrgMembershipRole = 'viewer';
-const READ_ONLY_ROLE: OrgMembershipRole = 'member';
-/** The membership role for the next request; reset to AGENTS_ROLE before each test. */
-let membershipRole: OrgMembershipRole = AGENTS_ROLE;
+/** A plain member holds dashboard.read alone, which is all these routes need. */
+const MEMBERSHIP_ROLE: OrgMembershipRole = 'member';
 const AGENT_ID = 'code-reviewer';
 const SESSION_ID = 'session-abc123';
 const AGENT_PAYLOAD = { agentName: AGENT_ID, invocations: 4 };
@@ -38,7 +35,7 @@ function withAgentsAuth(url: string): Promise<Response> {
     return Promise.resolve(jsonResponse([{ roles: { name: 'viewer', permissions: [] } }]));
   }
   if (url.includes('/rest/v1/organization_memberships')) {
-    return Promise.resolve(jsonResponse(membershipRows(membershipRole)));
+    return Promise.resolve(jsonResponse(membershipRows(MEMBERSHIP_ROLE)));
   }
   return Promise.resolve(new Response(null, { status: HttpStatus.Ok }));
 }
@@ -52,7 +49,6 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  membershipRole = AGENTS_ROLE;
   vi.stubGlobal('fetch', tenant.serveJwks(withAgentsAuth));
 });
 
@@ -140,15 +136,6 @@ describe('/api/agents/:sessionId/graph payload', () => {
     expect(res.status).toBe(HttpStatus.NotFound);
     expect(await res.json()).toEqual({ error: `No session data for: ${SESSION_ID}` });
     expect(res.headers.get('Cache-Control')).toBe('private, no-store');
-  });
-
-  it('answers 403, without serving the session, to a membership role lacking dashboard.agents.read', async () => {
-    membershipRole = READ_ONLY_ROLE;
-
-    const res = await get(`/api/agents/${SESSION_ID}/graph`, sessionKv());
-
-    expect(res.status).toBe(HttpStatus.Forbidden);
-    expect(await res.json()).toEqual({ error: 'Forbidden' });
   });
 
   it('answers 400 to a session id with characters outside the id pattern', async () => {

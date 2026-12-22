@@ -30,11 +30,6 @@ const VIEWER_ROLE = {
   name: 'provisioned-dashboard-viewer',
   permissions: [
     'dashboard.read',
-    'dashboard.traces.read',
-    'dashboard.sessions.read',
-    'dashboard.agents.read',
-    'dashboard.pipeline.read',
-    'dashboard.compliance.read',
   ],
 };
 const DASHBOARD_PATH = '/api/dashboard?period=7d';

@@ -24,19 +24,11 @@ const ORG_ADMIN_PERMISSIONS = [
   'dashboard.executive',
   'dashboard.operator',
   'dashboard.auditor',
-  'dashboard.traces.read',
-  'dashboard.sessions.read',
-  'dashboard.agents.read',
-  'dashboard.pipeline.read',
-  'dashboard.compliance.read',
 ];
 
 const AUDITOR_PERMISSIONS = [
   'dashboard.read',
   'dashboard.auditor',
-  'dashboard.compliance.read',
-  'dashboard.traces.read',
-  'dashboard.sessions.read',
 ];
 
 function makeEnv() {

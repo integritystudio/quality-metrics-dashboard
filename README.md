@@ -28,15 +28,10 @@ The dashboard uses **Auth0 Universal Login** for sign-in and **JWKS JWT verifica
 Dashboard permissions are defined in `src/types/auth.ts`:
 
 ```
-dashboard.read                 # Base read access
+dashboard.read                 # All data: metrics, traces, sessions, agents, pipeline, compliance
 dashboard.executive            # Executive view
 dashboard.operator             # Operator view
 dashboard.auditor              # Auditor view
-dashboard.traces.read          # Trace detail access
-dashboard.sessions.read        # Session detail access
-dashboard.agents.read          # Agent detail access
-dashboard.pipeline.read        # Pipeline status access
-dashboard.compliance.read      # Compliance pages access
 dashboard.admin                # Admin access (bypasses all checks)
 ```
 
