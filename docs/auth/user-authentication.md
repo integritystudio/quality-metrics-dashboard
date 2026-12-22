@@ -69,6 +69,8 @@ dashboard.pipeline.read | dashboard.compliance.read | dashboard.admin
 
 **(A) Global roles (`user_roles` → `roles.permissions`) are only assignable to internal users, meaning Integrity Studio employees, and the permissions they grant apply across all orgs.** Customers get their access from `organization_memberships.role` alone.
 
+**Internal means an active membership of an Integrity Studio org** (owner decision, 2026-12-22), in any role; an `invited` or `suspended` one does not count. An employee's personal org is not an Integrity Studio org. Being internal grants nothing across orgs by itself: it makes a user eligible to be given a global role, which staff still assign. When the membership ends, so do the global role's grants.
+
 **(B) Org membership permissions only apply within that org.** A role in one org grants nothing in any other: an `owner` of org X who is a `member` of org Y has only `dashboard.read` while Y is active. Only a global role under (A) reaches across orgs.
 
 The Worker does (B) today: `orgGrant` (`worker/auth.ts`) reads the active org's membership alone, and the org-admin routes act on `session.activeOrgId`, never on an org the client names in a path or body. Only memberships whose `status` is `active` count (`fetchGrants`): an `invited` or `suspended` one grants nothing and is not listed in `/api/me`.
@@ -86,15 +88,17 @@ For global roles:
 
 **What (A) has to change, in this order.** 🔴 Enforcing global permissions before steps 1 to 3 are done would give existing customers nine permissions in every other customer's org.
 
-1. **Define "internal" in one place.** Nothing records it today; `STAFF_USER_IDS` is the nearest thing, and it means owner access everywhere.
+1. **Name the Integrity Studio orgs in one setting, by org id.** Nothing records them today. Never match on an org's name or slug, or a customer's org could pass as one. Check who is a member before relying on it: anyone in the org becomes eligible.
 2. **Stop assigning global roles to customers:** the `assign_default_role()` trigger (IntegrityLandingPage migrations), and in the parent's `services/api-provisioning-receiver`, `grantDashboardAccess` and `scripts/seed-dashboard-viewer-role.ts`.
 3. **Remove the `user_roles` rows customers already hold**, and refuse new ones for non-internal users. A database constraint or trigger covers every writer; a check in `POST /api/admin/users/:userId/roles` covers only that route.
-4. **Enforce the grants in `worker/auth.ts`:** use `roles.permissions` (already fetched, then dropped), let holders enter any org, and stop refusing holders who have no membership. Check again there that the holder is internal, so a stray row grants nothing. Accept only the ten known permissions, since the column takes any string.
+4. **Enforce the grants in `worker/auth.ts`:** use `roles.permissions` (already fetched, then dropped), let holders enter any org, and stop refusing holders who have no membership. Check again there, from the memberships already read, that the holder is internal, so a stray or outlived row grants nothing. Accept only the ten known permissions, since the column takes any string.
 5. **Update what assumes the old rule:** the integration tests give their test user the global `e2e-dashboard-reader` role, and `src/lib/org-rbac.ts` and `AdminPage.tsx` describe `user_roles` as legacy.
+
+**Who can become internal.** A user joins a team org through api-gateway's `POST /v1/me/team`, which needs an address on the org's domain that Auth0 reports as verified, and always joins them as `member`. So if an Integrity Studio org has a domain set, anyone with a mailbox on it can become internal unaided. To offboard someone, suspend the membership: the dashboard's Remove deletes the row, and while their mailbox works they could join again. A suspended row blocks that (409), but no dashboard control sets it yet.
 
 **Open questions**
 
-- What marks a user as internal: a list, a database column, or membership of an Integrity Studio org? An email domain alone is weak unless the address is verified.
+- Which org ids count as Integrity Studio's? `HOME_ORG_ID` is the likely one, but it is defined as the org that owns the pre-tenancy data, not as the employer.
 - Do global roles replace `STAFF_USER_IDS`, or sit beside it? api-gateway keeps its own copy of that list for `/admin/customers`.
 - When a user has both a global role and a membership, do they get the permissions of both combined?
 - May a global role carry `dashboard.admin`? It would allow changing members, judge settings and privacy settings in every customer's org.
