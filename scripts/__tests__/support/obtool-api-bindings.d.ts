@@ -7,3 +7,4 @@
 type D1Database = unknown;
 type R2Bucket = unknown;
 type KVNamespace = unknown;
+type DurableObjectNamespace = unknown;
