@@ -480,8 +480,8 @@ describe('evaluateTurn', () => {
     const turn = makeTurn();
     const evals = await evaluateTurn(judgeOver(createMockLLM()), turn, new Set());
 
-    expect(evals.map(e => e.stableEvaluationKey)).toEqual([...judgedKeys(turn, PLAIN_CRITERIA)].map(key => `v2:${key}#per_criterion/4`));
-    expect(evals.map(e => [e.judgeMethod, e.judgePromptVersion])).toEqual(PLAIN_CRITERIA.map(() => ['per_criterion', '4']));
+    expect(evals.map(e => e.stableEvaluationKey)).toEqual([...judgedKeys(turn, PLAIN_CRITERIA)].map(key => `v2:${key}#per_criterion/5`));
+    expect(evals.map(e => [e.judgeMethod, e.judgePromptVersion])).toEqual(PLAIN_CRITERIA.map(() => ['per_criterion', '5']));
   });
 
   it('skips criteria this model already judged', async () => {

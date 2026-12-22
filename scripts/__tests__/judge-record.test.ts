@@ -33,8 +33,8 @@ const RECORD_HEAD = '{"timestamp":"2026-11-20T10:00:00.000Z","evaluationName":"r
 const CONTENT_HASH = evaluationContentHash({ score: 0.75, label: 'partial', explanation: 'why' });
 const recordJudge = (method: string, version: string, key: string): string =>
   `"evaluatorType":"llm","evaluatorKind":"llm","cohort":"normal","judgeModel":"${HAIKU_MODEL}","judgeProvider":"anthropic","judgeTier":"specified","judgeMethod":"${method}","judgePromptVersion":"${version}","judgeMode":"sync","judgeCompletedAt":"${JUDGED_AT}","contentHash":"${CONTENT_HASH}","writerVersion":"${JUDGE_PROVIDER_VERSION}","stableEvaluationKey":"${key}","traceId":"t-1","sessionId":"s-1"`;
-const CONSOLIDATED_JUDGE = recordJudge('consolidated', '3', `s-1:relevance:2026-11-20T10:00:00@${HAIKU_MODEL}`);
-const PER_CRITERION_JUDGE = recordJudge('per_criterion', '4', `v2:s-1:relevance:2026-11-20T10:00:00@${HAIKU_MODEL}#per_criterion/4`);
+const CONSOLIDATED_JUDGE = recordJudge('consolidated', '4', `v2:s-1:relevance:2026-11-20T10:00:00@${HAIKU_MODEL}#consolidated/4`);
+const PER_CRITERION_JUDGE = recordJudge('per_criterion', '5', `v2:s-1:relevance:2026-11-20T10:00:00@${HAIKU_MODEL}#per_criterion/5`);
 
 describe('judgeRecord', () => {
   it('writes the per-criterion record under its own method and version', () => {
@@ -85,6 +85,8 @@ const CRITERIA = ['relevance', 'hallucination', 'tool_correctness'];
 const VERDICT = { score: 4, reasoning: 'why' };
 const META_REPLY = { text: '{"reasoning":"r","score":2}', judgedAtMs: JUDGED_AT_MS };
 
+/** The prompt version of the records in {@link STORED_IDS}: the last whose ids leave the version out. */
+const STORED_IDS_PROMPT_VERSION = 3;
 /** Ids the consolidated path stored before its records were built on the package: what ingest drops a re-post by. */
 const STORED_IDS: Record<string, Record<string, string>> = {
   [HAIKU_MODEL]: {
@@ -113,7 +115,8 @@ const perCriterionRecord = (evaluationName: string, explanation = 'why'): EvalRe
   judgeRecord(TURN, JUDGE_PRODUCERS.DASHBOARD, PER_CRITERION_SPEC, { evaluationName, scoreValue: 0.75, explanation, judgedAtMs: JUDGED_AT_MS });
 
 describe('evaluation ids', () => {
-  it.each([DEFAULT_JUDGE_SPEC, routedJudgeSpec(HAIKU_MODEL), routedJudgeSpec(WORKERS_AI_MODEL)])('keeps every stored consolidated id: $model by $mode', (judge) => {
+  it.each([DEFAULT_JUDGE_SPEC, routedJudgeSpec(HAIKU_MODEL), routedJudgeSpec(WORKERS_AI_MODEL)])('keeps every stored consolidated id: $model by $mode', (spec) => {
+    const judge = { ...spec, promptVersion: STORED_IDS_PROMPT_VERSION };
     const records = consolidatedRecords(judge);
     const all = [...records, metaOf(defined(records[0]), judge)];
 
@@ -137,7 +140,7 @@ describe('evaluation ids', () => {
 
     expect(new Set(metas.map(meta => recordEvaluationId(meta))).size).toBe(originals.length);
     expect(metas.map(meta => meta.stableEvaluationKey)).toEqual(originals.map(original =>
-      `v2:${TURN.sessionId}:explanation_quality/${recordEvaluationId(original)}:2026-12-13T09:14:27@${HAIKU_MODEL}#per_criterion/4`));
+      `v2:${TURN.sessionId}:explanation_quality/${recordEvaluationId(original)}:2026-12-13T09:14:27@${HAIKU_MODEL}#per_criterion/5`));
   });
 
   it('is the same for a turn judged again with another score', () => {
