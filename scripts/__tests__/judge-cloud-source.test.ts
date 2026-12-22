@@ -138,6 +138,20 @@ describe('judgedKeys', () => {
     expect(isJudged(judgedKeys([withTurnTs(JUDGE_METRIC_NAMES.RELEVANCE), withTurnTs(JUDGE_METRIC_NAMES.COHERENCE)]))).toBe(true);
   });
 
+  it('dates a row by its turn timestamp attribute as the writers store it, an ISO string, not by the row\'s time', () => {
+    const judgedNs = BigInt(TURN_MS + RECEIPT_LAG_HOURS * TIME_MS.HOUR) * NS_PER_MS;
+    const withIsoTurn = (name: string) => judged(name, { timestamp: judgedNs, attributes: { [JUDGE_RECORD_ATTRS.TURN_TIMESTAMP]: new Date(TURN_MS).toISOString() } });
+
+    expect(isJudged(judgedKeys([withIsoTurn(JUDGE_METRIC_NAMES.RELEVANCE), withIsoTurn(JUDGE_METRIC_NAMES.COHERENCE)]))).toBe(true);
+  });
+
+  it('falls back to the row\'s time when the turn attribute is no date', () => {
+    const atTurn = BigInt(TURN_MS) * NS_PER_MS;
+    const withBadTurn = (name: string) => judged(name, { timestamp: atTurn, attributes: { [JUDGE_RECORD_ATTRS.TURN_TIMESTAMP]: 'yesterday' } });
+
+    expect(isJudged(judgedKeys([withBadTurn(JUDGE_METRIC_NAMES.RELEVANCE), withBadTurn(JUDGE_METRIC_NAMES.COHERENCE)]))).toBe(true);
+  });
+
   it('skips a row with no session, which scores no transcript turn', () => {
     expect(judgedKeys([row(JUDGE_METRIC_NAMES.RELEVANCE, { sessionId: undefined })]).size).toBe(0);
   });

@@ -22,14 +22,15 @@
  */
 
 import { DASHBOARD_JUDGE_PRODUCERS, inMetaEvalSample, isMetaEvalTarget, JUDGE_METRIC_NAMES, JUDGED_SET_PRODUCERS, META_EVAL_ORIGINAL_EVALUATION_ATTR } from 'observability-toolkit-judge-provider';
-import { JUDGE_RECORD_ATTRS, judgedByKey, metaEvaluationKeyName, turnKeyOf } from 'observability-toolkit-judge-provider/evaluation-record';
+import { judgedByKey, metaEvaluationKeyName, turnKeyOf } from 'observability-toolkit-judge-provider/evaluation-record';
 import type { EvaluationResult } from '../../src/backends/index.js';
 import type { CloudTurn } from '../../src/backends/cloud.js';
 import type { TurnContentRecord } from '../../src/lib/validation/api-schemas.js';
 import { IDENTITY_KEY_REF_FIELD, indexSpanRecords, type AccountIndex } from './account-index.js';
 import { dateScopeBounds, loadCloudSpans, queryEachAccount, type LoadedSpans } from './cloud-trace-source.js';
-import { msToNs, nsToMs } from './hrt.js';
+import { msToNs } from './hrt.js';
 import { toDateOnly } from '../src/api/api-constants.js';
+import { evaluationTurnMs } from '../src/lib/evaluation-turn-time.js';
 import { NORMAL_COHORT } from './eval-record.js';
 import { META_EVAL_ENABLED } from './judge-criteria.js';
 import { addJudgedKey, sessionTurnKey } from './judge-dedup.js';
@@ -45,8 +46,6 @@ const CLOUD_TURN_LIMIT = 50_000;
 const CLOUD_EVALUATION_LIMIT = 200_000;
 
 const CLI_PREFIX = '[judge:cloud]';
-/** Pre-EVAL-WEBHOOK-EVENT-TIME rows kept the client's event time here; their timestamp is receipt time. */
-const LEGACY_EVENT_TIME_ATTR = 'evaluatedAtMs';
 
 export type CloudJudgeDiscovery = {
   /** Built from the cloud spans; anchors turns and routes their posts. */
@@ -78,13 +77,13 @@ export function indexCloudSpans(loaded: LoadedSpans): AccountIndex {
   }));
 }
 
-/** When the scored turn happened: the legacy event-time attribute, then the turn's own timestamp (since hooks 1.3.0), then the row's receipt time. */
+/**
+ * When the scored turn happened, never the row's own time: a judge row is dated when the judge
+ * finished (EVAL-EVENT-TIME-JUDGE-FINISHED). The turn attribute is stored as an ISO string; reading
+ * only a number, as this did until 2026-12-22, fell back to the row's time on every row.
+ */
 function evaluationEventMs(row: EvaluationResult): number {
-  const legacy = row.attributes?.[LEGACY_EVENT_TIME_ATTR];
-  if (typeof legacy === 'number') return legacy;
-  const turnTimestamp = row.attributes?.[JUDGE_RECORD_ATTRS.TURN_TIMESTAMP];
-  if (typeof turnTimestamp === 'number') return turnTimestamp;
-  return nsToMs(row.timestamp);
+  return evaluationTurnMs(row);
 }
 
 /** The evaluation an `explanation_quality` row explains. */
