@@ -8,6 +8,12 @@
 import { z } from 'zod';
 
 export const PRIVACY_API_PATH = '/api/org/privacy';
+/** `PUT <this>/<category>` with `SetPrivacyCategoryRequestSchema` answers the changed `PrivacyStatus`. */
+export const PRIVACY_CATEGORY_API_PATH = `${PRIVACY_API_PATH}/categories`;
+
+/** `redacted: false` leaves the category's matches in the turns the org ships. */
+export const SetPrivacyCategoryRequestSchema = z.object({ redacted: z.boolean() });
+export type SetPrivacyCategoryRequest = z.infer<typeof SetPrivacyCategoryRequestSchema>;
 
 /**
  * The logical KV key, written per org as `org:<id>:privacy` (and bare for the home org). Lives here,
