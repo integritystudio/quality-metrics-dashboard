@@ -37,24 +37,6 @@ export function envelopedValue(entry: Pick<KVEntry, 'value'>): string {
 export const DEGRADATION_KV_KEY = 'meta/dashboard/degradation-signals';
 
 /**
- * The key families and whole keys the parent's KV sync Workflow writes, as each
- * logical key's prefix (no `org:<id>:`). It takes a change here at its next deploy.
- */
-export const WORKFLOW_OWNED_FAMILIES: readonly string[] = ['correlations:', 'coverage:', 'pipeline:', 'dashboard:', 'metric:', 'trend:', `${DEGRADATION_KV_KEY}:`, 'session:', 'trace:', 'evaluations:trace:', 'agent:', 'meta:agents:', 'meta:lastSync', 'system:lastSync', PRIVACY_KV_KEY];
-
-/** A family entry ending in this is a key prefix; any other entry names one exact key. */
-const FAMILY_PREFIX_END = ':';
-
-/**
- * Whether the Workflow is the writer of this logical key (org prefix already stripped). An entry
- * ending in `:` owns every key under it; any other entry (`privacy`, `meta:lastSync`) owns that key
- * alone, so a later key that merely starts with the same text is not claimed.
- */
-export function isWorkflowOwnedKey(logicalKey: string, families: readonly string[] = WORKFLOW_OWNED_FAMILIES): boolean {
-  return families.some(family => (family.endsWith(FAMILY_PREFIX_END) ? logicalKey.startsWith(family) : logicalKey === family));
-}
-
-/**
  * TTL for per-trace and per-session KV entries (seconds).
  * Must exceed the longest `--days` query window so entries are not prematurely expired.
  * 90 days is 3x the default 30-day window and prevents unbounded key accumulation.
