@@ -15,6 +15,7 @@ import { LEGACY_HAIKU_MODEL } from '../judge-criteria.js';
 import { JUDGE_MODEL_FLAG } from '../pipeline-stages.js';
 import { YES_FLAG, YES_REQUIRED_ERROR } from '../one-shot-eval.js';
 import { estimatePerCriterionTurn, estimateTurnTokens, listCostUsd } from '../judge-usage.js';
+import { EST_OUTPUT_TOKENS_PER_EVAL } from '../../src/lib/judge-estimate-constants.js';
 import { selectCriteria } from '../judge-consolidated.js';
 import type { Turn } from '../judge-turns.js';
 import { COST_CLOSE_TO_DIGITS, makeTurn, TEST_PRICING } from './support/fixtures.js';
@@ -138,8 +139,6 @@ describe('agreement math', () => {
 });
 
 describe('estimateSpend call and token counts', () => {
-  /** Mirrors judge-agreement.ts's output-token figure per call. */
-  const OUTPUT_TOKENS_PER_CALL = 200;
   const criteriaOf = (turn: Turn): string[] => selectCriteria(turn, new Set()).recordNames;
   const plainTurn = makeTurn();
   const TOOL_RESULT_CHARS = 400;
@@ -176,12 +175,14 @@ describe('estimateSpend call and token counts', () => {
     expect(estimateSpend([plainTurn, toolTurn], TEST_PRICING).consolidatedCalls).toBe(2 + toolCriteria.length);
   });
 
-  it('prices each side at list rates and totals the two', () => {
+  it('prices each side at list rates, a consolidated reply at one verdict per criterion, and totals the two', () => {
+    // Each turn's verdicts, then one steps reply per criterion: the tool turn's criteria include the plain turn's.
+    const consolidatedReplies = criteriaOf(plainTurn).length + 2 * criteriaOf(toolTurn).length;
     const estimate = estimateSpend([plainTurn, toolTurn], TEST_PRICING);
     expect(estimate.perCriterionUsd).toBeCloseTo(
-      listCostUsd(estimate.perCriterionInputTokens, estimate.perCriterionCalls * OUTPUT_TOKENS_PER_CALL, TEST_PRICING), COST_CLOSE_TO_DIGITS);
+      listCostUsd(estimate.perCriterionInputTokens, estimate.perCriterionCalls * EST_OUTPUT_TOKENS_PER_EVAL, TEST_PRICING), COST_CLOSE_TO_DIGITS);
     expect(estimate.consolidatedUsd).toBeCloseTo(
-      listCostUsd(estimate.consolidatedInputTokens, estimate.consolidatedCalls * OUTPUT_TOKENS_PER_CALL, TEST_PRICING), COST_CLOSE_TO_DIGITS);
+      listCostUsd(estimate.consolidatedInputTokens, consolidatedReplies * EST_OUTPUT_TOKENS_PER_EVAL, TEST_PRICING), COST_CLOSE_TO_DIGITS);
     expect(estimate.totalUsd).toBeCloseTo(estimate.perCriterionUsd + estimate.consolidatedUsd, COST_CLOSE_TO_DIGITS);
   });
 });

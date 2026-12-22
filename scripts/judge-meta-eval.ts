@@ -30,6 +30,7 @@ import {
   type BatchedJudge,
   type EvaluationStepsCache,
 } from './judge-consolidated.js';
+import { EST_OUTPUT_TOKENS_PER_EVAL } from '../src/lib/judge-estimate-constants.js';
 import type { LLMJudge } from '../../src/lib/judge/llm-judge-config.js';
 import { metaEvalCandidateTurn, type MetaEvalCandidate } from './judge-cloud-source.js';
 import { META_EVAL_ENABLED } from './judge-criteria.js';
@@ -37,6 +38,7 @@ import { sessionTurnKey } from './judge-dedup.js';
 import { trackFailure } from './judge-failures.js';
 import type { JudgeSpec } from './judge-spec.js';
 import { judgeRecord, turnKey, type Turn } from './judge-turns.js';
+import { charsToTokens, judgePricing, listCostUsd, type JudgeRunEstimate } from './judge-usage.js';
 
 const META_EVAL_NAME = JUDGE_METRIC_NAMES.EXPLANATION_QUALITY;
 
@@ -109,6 +111,24 @@ export function metaEvalBacklog(missing: readonly MetaEvalCandidate[], turns: re
     originals.push({ timestamp: turn.timestamp, sessionId, evaluationName, scoreValue, explanation, evaluator, judgeModel, evaluationId });
   }
   return originals;
+}
+
+/**
+ * What meta-evaluating a backlog should cost: one call per original the round would send (`metaEvaluateRecords`),
+ * with its turn's input and its stored explanation, answered with one verdict.
+ */
+export function estimateMetaEvalBacklog(originals: readonly MetaEvalOriginal[], turns: readonly Turn[], judge: Pick<JudgeSpec, 'model' | 'mode'>): JudgeRunEstimate {
+  const byKey = new Map(turns.map(turn => [turnKey(turn), turn]));
+  let evals = 0;
+  let inputTokens = 0;
+  for (const original of metaEvalSample(originals)) {
+    const turn = byKey.get(turnKey(original));
+    if (turn === undefined) continue;
+    evals += 1;
+    inputTokens += charsToTokens(turn.userText.length + original.explanation.length);
+  }
+  const outputTokens = evals * EST_OUTPUT_TOKENS_PER_EVAL;
+  return { evals, inputTokens, outputTokens, costUsd: listCostUsd(inputTokens, outputTokens, judgePricing(judge.model), judge.mode === 'batch' ? 'batch' : 'call') };
 }
 
 export type MetaEvalRoundOptions = {

@@ -1,7 +1,7 @@
 /** Token accounting, list pricing and pre-run cost estimates for the judge. */
 
 import { quantileSorted, sum } from 'd3-array';
-import { rowRequestCostUsd, TOKENS_PER_CHAR, type RequestMode } from '../../src/lib/core/constants-models.js';
+import { batchMultiplierFor, rowRequestCostUsd, TOKENS_PER_CHAR, type RequestMode } from '../../src/lib/core/constants-models.js';
 import { MAX_STATEMENTS } from '../../src/lib/judge/llm-judge-constants.js';
 import { getEffectivePricing, type PricingEntry } from '../../src/lib/cost/pricing-cache.js';
 import { META_EVAL_SAMPLE_RATE, turnCriteria, type JudgeUsage } from 'observability-toolkit-judge-provider';
@@ -120,6 +120,14 @@ export function listCostUsd(inputTokens: number, outputTokens: number, pricing: 
   return tokenUsageCostUsd(withoutCache({ inputTokens, outputTokens }), pricing, mode);
 }
 
+const PERCENT_PER_UNIT = 100;
+
+/** What a batch saves on `model`'s list price, by the catalog's batch multiplier: `50% off list`, or `no discount`. */
+export function describeBatchRate(model: string): string {
+  const percentOff = Math.round((1 - batchMultiplierFor(judgePricing(model))) * PERCENT_PER_UNIT);
+  return percentOff > 0 ? `${percentOff}% off list` : 'no discount';
+}
+
 /** Estimated tokens for `chars` characters of prompt text (TOKENS_PER_CHAR, rounded up). */
 export function charsToTokens(chars: number): number {
   return Math.ceil(chars * TOKENS_PER_CHAR);
@@ -182,6 +190,16 @@ export type JudgeRunEstimate = {
   costUsd: number;
 }
 
+/** Estimates added field by field; all zeros for none. */
+export function sumEstimates(estimates: readonly JudgeRunEstimate[]): JudgeRunEstimate {
+  return {
+    evals: sum(estimates, e => e.evals),
+    inputTokens: sum(estimates, e => e.inputTokens),
+    outputTokens: sum(estimates, e => e.outputTokens),
+    costUsd: sum(estimates, e => e.costUsd),
+  };
+}
+
 /**
  * What the run's verdicts should cost before it spends anything, priced from
  * content length (TOKENS_PER_CHAR). Pass `batch: true` when `--batch` is set —
@@ -239,8 +257,8 @@ function estimateMetaEvalRun(turns: readonly Turn[], batch: boolean, model: stri
 }
 
 /**
- * {@link estimateJudgeRun} and {@link estimateMetaEvalRun} together: what the whole run should cost. The dry-run
- * prints it; a real run prints it beside the usage the API reported, which can run well above it.
+ * {@link estimateJudgeRun} and {@link estimateMetaEvalRun} together: what judging `turns` should cost. The CLI adds
+ * the stored scores it explains again (`estimateMetaEvalBacklog`); real usage can run well above the estimate.
  */
 export function estimateJudgeRunWithMetaEval(
   turns: readonly Turn[],
@@ -248,12 +266,5 @@ export function estimateJudgeRunWithMetaEval(
   consolidated: boolean,
   model: string,
 ): JudgeRunEstimate {
-  const verdicts = estimateJudgeRun(turns, batch, consolidated, model);
-  const meta = estimateMetaEvalRun(turns, batch, model);
-  return {
-    evals: verdicts.evals + meta.evals,
-    inputTokens: verdicts.inputTokens + meta.inputTokens,
-    outputTokens: verdicts.outputTokens + meta.outputTokens,
-    costUsd: verdicts.costUsd + meta.costUsd,
-  };
+  return sumEstimates([estimateJudgeRun(turns, batch, consolidated, model), estimateMetaEvalRun(turns, batch, model)]);
 }

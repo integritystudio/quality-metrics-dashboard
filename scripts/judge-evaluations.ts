@@ -76,7 +76,7 @@ import { incrementIn } from './collections.js';
 import { discoverFromCloud, missingMetaEvals, turnsFromCloud, type MetaEvalCandidate } from './judge-cloud-source.js';
 import { SLOTTED_JUDGE_TIMEOUT_MS } from './judge-call-slot.js';
 import { consolidatedCallSlot, createAnthropicConsolidatedProvider, createConsolidatedTurnEvaluator, evaluateTurnsConsolidatedBatched, type AnthropicConsolidatedProviderOptions, type ConsolidatedCriteriaOptions } from './judge-consolidated.js';
-import { metaEvalBacklog, metaEvalOriginal, metaEvaluateRecords, metaEvaluateRecordsBatched, type MetaEvalOriginal } from './judge-meta-eval.js';
+import { estimateMetaEvalBacklog, metaEvalBacklog, metaEvalOriginal, metaEvaluateRecords, metaEvaluateRecordsBatched, type MetaEvalOriginal } from './judge-meta-eval.js';
 import { readScope, resolveDateScope } from './derive-evaluations.js';
 import { selectTurns, formatTurnSelection, type TurnSelection } from './judge-selection.js';
 import { reportHallucinationGaps } from './judge-hallucination-gaps.js';
@@ -96,8 +96,11 @@ import { anchorTurns, judgeRecord, type Turn } from './judge-turns.js';
 import {
   addUsage,
   createUsageTotals,
+  describeBatchRate,
   estimateJudgeRunWithMetaEval,
+  sumEstimates,
   toJudgeTokenUsage,
+  type JudgeRunEstimate,
   type JudgeTokenUsage,
   type ProviderUsage,
 } from './judge-usage.js';
@@ -516,15 +519,26 @@ export async function processBatch<T, R>(
   return settled.filter(r => r.status === 'fulfilled').map(r => r.value);
 }
 
-/** --dry-run: what a run over `allTurns` would cost, and where its turns come from. */
-function printDryRun(allTurns: Turn[], judgeSpec: JudgeSpec): void {
+/** Stored scores a run meta-evaluates beside its own records, and the turns they scored. */
+type MetaEvalBacklog = { originals: MetaEvalOriginal[]; turns: readonly Turn[] };
+
+/** What a whole run should cost: judging `allTurns`, and explaining the backlog's stored scores again. */
+export function estimateRun(allTurns: readonly Turn[], metaBacklog: MetaEvalBacklog, judgeSpec: JudgeSpec): JudgeRunEstimate {
+  return sumEstimates([
+    estimateJudgeRunWithMetaEval(allTurns, judgeSpec.mode === 'batch', judgeSpec.method === JUDGE_METHODS.CONSOLIDATED, judgeSpec.model),
+    estimateMetaEvalBacklog(metaBacklog.originals, metaBacklog.turns, judgeSpec),
+  ]);
+}
+
+/** --dry-run: what a run over `allTurns` and `metaBacklog` would cost, and where its turns come from. */
+function printDryRun(allTurns: Turn[], metaBacklog: MetaEvalBacklog, judgeSpec: JudgeSpec): void {
   const batch = judgeSpec.mode === 'batch';
   const consolidated = judgeSpec.method === JUDGE_METHODS.CONSOLIDATED;
-  const est = estimateJudgeRunWithMetaEval(allTurns, batch, consolidated, judgeSpec.model);
+  const est = estimateRun(allTurns, metaBacklog, judgeSpec);
 
-  console.log(`[dry-run] ${allTurns.length} turns → ${est.evals} ${consolidated ? 'consolidated calls' : 'evals'}, meta-evaluation included`);
+  console.log(`[dry-run] ${allTurns.length} turns → ${est.evals} ${consolidated ? 'consolidated calls' : 'evals'}, meta-evaluation and its backlog included`);
   console.log(`[dry-run] ~${est.inputTokens.toLocaleString()} input tokens, ~${est.outputTokens.toLocaleString()} output tokens`);
-  console.log(`[dry-run] estimated cost: $${est.costUsd.toFixed(EVAL_SCORE_PRECISION)}${batch ? ' (batch rate, 50% off list)' : ''}`);
+  console.log(`[dry-run] estimated cost: $${est.costUsd.toFixed(EVAL_SCORE_PRECISION)}${batch ? ` (batch rate, ${describeBatchRate(judgeSpec.model)})` : ''}`);
 
   const bySession = new Map<string, number>();
   for (const t of allTurns) {
@@ -537,9 +551,6 @@ function printDryRun(allTurns: Turn[], judgeSpec: JudgeSpec): void {
     console.log(`  ${sid}: ${count} turns`);
   }
 }
-
-/** Stored scores a run meta-evaluates beside its own records, and the turns they scored. */
-type MetaEvalBacklog = { originals: MetaEvalOriginal[]; turns: readonly Turn[] };
 
 /**
  * Score `allTurns` with the LLM judge — consolidated unless --per-criterion,
@@ -555,7 +566,7 @@ async function judgeTurns(
 ): Promise<EvalRecord[]> {
   const batch = judgeSpec.mode === 'batch';
   const consolidated = judgeSpec.method === JUDGE_METHODS.CONSOLIDATED;
-  const estimatedUsd = estimateJudgeRunWithMetaEval(allTurns, batch, consolidated, judgeSpec.model).costUsd;
+  const estimatedUsd = estimateRun(allTurns, metaBacklog, judgeSpec).costUsd;
   const usage = createUsageTotals();
   const hallucinationGaps: Turn[] = [];
   const judged: ConsolidatedCriteriaOptions = { judge: judgeSpec, onHallucinationGap: (turn) => { hallucinationGaps.push(turn); } };
@@ -690,7 +701,7 @@ async function main(): Promise<void> {
   if (dryRun) {
     const selection = select(existingKeys);
     console.log(`[dry-run] turns: ${formatTurnSelection(selection)}`);
-    printDryRun(selection.selected, judgeSpec);
+    printDryRun(selection.selected, metaBacklog, judgeSpec);
     return;
   }
 

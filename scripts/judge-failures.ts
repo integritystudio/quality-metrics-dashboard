@@ -106,7 +106,7 @@ export function judgeRunStateFile(): string {
 export type JudgeSpend = {
   /** Totals folded from every `response.usage` the run saw. */
   usage: JudgeTokenUsage;
-  /** What estimateJudgeRun said before the run spent anything. */
+  /** What the run's estimate (`estimateRun`) said before the run spent anything. */
   estimatedUsd: number;
   /** Environment variable NAME the key came from — never the value. */
   /** The NAME of the variable the key came from. */

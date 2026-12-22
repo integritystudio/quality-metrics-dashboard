@@ -5,17 +5,19 @@ import { Readable } from 'node:stream';
 import type Anthropic from '@anthropic-ai/sdk';
 import { createBatchProvider, type BatchClient } from '../judge-batch-provider.js';
 import { CONSOLIDATED_MAX_TOKENS } from '../judge-consolidated.js';
-import { createLLMJudge } from '../judge-evaluations.js';
+import { createLLMJudge, estimateRun } from '../judge-evaluations.js';
 import type { LLMJudge } from '../../../src/lib/judge/llm-judge-config.js';
 import { toOTelRecord, type EvalRecord } from '../eval-record.js';
 import { recordEvaluationId } from '../evaluation-delivery.js';
 import { evalFailures, resetFailureTracking } from '../judge-failures.js';
-import { metaEvalBacklog, metaEvalOriginal, metaEvalSample, metaEvaluateRecords, metaEvaluateRecordsBatched, type MetaEvalOriginal } from '../judge-meta-eval.js';
+import { estimateMetaEvalBacklog, metaEvalBacklog, metaEvalOriginal, metaEvalSample, metaEvaluateRecords, metaEvaluateRecordsBatched, type MetaEvalOriginal } from '../judge-meta-eval.js';
 import { judgedKeys, metaEvalCandidates, missingMetaEvals } from '../judge-cloud-source.js';
 import type { EvaluationResult } from '../../../src/backends/index.js';
+import { EST_OUTPUT_TOKENS_PER_EVAL } from '../../src/lib/judge-estimate-constants.js';
+import { charsToTokens, estimateJudgeRunWithMetaEval, judgePricing, listCostUsd } from '../judge-usage.js';
 import { DEFAULT_JUDGE_SPEC, withMethod, type JudgeSpec } from '../judge-spec.js';
 import { judgeRecord, type Turn } from '../judge-turns.js';
-import { makeToolTurn, makeTurn } from './support/fixtures.js';
+import { COST_CLOSE_TO_DIGITS, makeToolTurn, makeTurn } from './support/fixtures.js';
 import { defined } from '../../src/__tests__/support/defined.js';
 
 const META = JUDGE_METRIC_NAMES.EXPLANATION_QUALITY;
@@ -245,6 +247,49 @@ describe('a meta-evaluation re-derived from stored rows', () => {
     const again = await metaEvaluateRecords(fakeJudge().judge, backlog, turns, { judge: DEFAULT_JUDGE_SPEC });
     const lost = await metaEvaluateRecords(fakeJudge().judge, records.map(record => metaEvalOriginal(record)), turns, { judge: DEFAULT_JUDGE_SPEC });
     expect(stableKeys(again)).toEqual(stableKeys(lost));
+  });
+
+  describe('its estimate', () => {
+    const backlogOf = (): MetaEvalOriginal[] => {
+      const rows = records.map(record => stored(record));
+      return metaEvalBacklog(missingMetaEvals(metaEvalCandidates(rows), judgedKeys(rows), DEFAULT_JUDGE_SPEC.model), turns, Infinity);
+    };
+
+    it('counts the calls the round makes, each with its turn\'s input and the stored explanation', async () => {
+      const backlog = backlogOf();
+      const { judge, calls } = fakeJudge();
+      await metaEvaluateRecords(judge, backlog, turns, { judge: DEFAULT_JUDGE_SPEC });
+      const verdictCalls = calls.filter(({ prompt }) => !prompt.includes(STEPS_PROMPT_MARKER)).length;
+
+      const estimate = estimateMetaEvalBacklog(backlog, turns, DEFAULT_JUDGE_SPEC);
+
+      const inputTokens = verdictCalls * charsToTokens(defined(turns[0]).userText.length + RELEVANCE_EXPLANATION.length);
+      const outputTokens = verdictCalls * EST_OUTPUT_TOKENS_PER_EVAL;
+      expect(verdictCalls).toBeGreaterThan(0);
+      expect(estimate).toEqual({ evals: verdictCalls, inputTokens, outputTokens, costUsd: listCostUsd(inputTokens, outputTokens, judgePricing(), 'call') });
+    });
+
+    it('is priced at the batch rate for a batched judge, and is zero for no backlog or a turn not in the run', () => {
+      const batched = estimateMetaEvalBacklog(backlogOf(), turns, { ...DEFAULT_JUDGE_SPEC, mode: 'batch' });
+      expect(batched.costUsd).toBe(listCostUsd(batched.inputTokens, batched.outputTokens, judgePricing(), 'batch'));
+      const nothing = { evals: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+      expect(estimateMetaEvalBacklog([], turns, DEFAULT_JUDGE_SPEC)).toEqual(nothing);
+      expect(estimateMetaEvalBacklog(backlogOf(), [], DEFAULT_JUDGE_SPEC)).toEqual(nothing);
+    });
+
+    it('is part of the run\'s estimate, beside the turns it judges', () => {
+      const judged = [makeTurn(), makeToolTurn()];
+      const originals = backlogOf();
+      const alone = estimateJudgeRunWithMetaEval(judged, false, DEFAULT_JUDGE_SPEC.method === JUDGE_METHODS.CONSOLIDATED, DEFAULT_JUDGE_SPEC.model);
+      const backlog = estimateMetaEvalBacklog(originals, turns, DEFAULT_JUDGE_SPEC);
+
+      const run = estimateRun(judged, { originals, turns }, DEFAULT_JUDGE_SPEC);
+
+      expect(run.evals).toBe(alone.evals + backlog.evals);
+      expect(run.costUsd).toBeCloseTo(alone.costUsd + backlog.costUsd, COST_CLOSE_TO_DIGITS);
+      expect(run.costUsd).toBeGreaterThan(alone.costUsd);
+      expect(estimateRun(judged, { originals: [], turns }, DEFAULT_JUDGE_SPEC)).toEqual(alone);
+    });
   });
 
   it('names the stored row\'s own id when it explains a score of an id-versioned judge', async () => {

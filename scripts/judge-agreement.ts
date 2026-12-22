@@ -73,6 +73,7 @@ import {
   tokenUsageCostUsd,
   type CallUsageReport,
 } from './judge-usage.js';
+import { EST_OUTPUT_TOKENS_PER_EVAL } from '../src/lib/judge-estimate-constants.js';
 import { describeUnknown } from '../../src/lib/core/describe-unknown.js';
 
 // ---------------------------------------------------------------------------
@@ -92,8 +93,6 @@ export const LIMIT_FLAG = '--limit';
 export const MARKER_FILENAME = '.judge-agreement.started';
 export const RESULTS_PREFIX = 'judge-agreement-';
 const LOG_PREFIX = '[agreement]';
-/** Estimate only: same figure the pipeline's --dry-run uses per call. */
-const OUTPUT_TOKENS_PER_CALL_ESTIMATE = 200;
 const TABLE_CELL_WIDTH = 10;
 const AGREEMENT_HEADER = ['criterion', 'paired', 'exact', 'mean|d|', 'pc-only', 'cons-only'] as const;
 const USAGE_HEADER = ['configuration', 'calls', 'input', 'output', 'usd'] as const;
@@ -200,13 +199,15 @@ async function sampleTurns(transcripts: readonly TranscriptInfo[], limit: number
 
 /**
  * Rough, documented up-front estimate. Per criterion: `estimatePerCriterionTurn`, the count the
- * judge's --dry-run uses. Consolidated: the content once per turn plus one steps call per criterion.
+ * judge's --dry-run uses. Consolidated: the content once per turn, answered with every criterion's
+ * verdict, plus one steps call per criterion. Output is EST_OUTPUT_TOKENS_PER_EVAL per verdict or steps call.
  */
 export function estimateSpend(turns: readonly Turn[], pricing: PricingEntry): SpendEstimate {
   let perCriterionInputTokens = 0;
   let perCriterionCalls = 0;
   let consolidatedInputTokens = 0;
   let consolidatedCalls = 0;
+  let consolidatedOutputTokens = 0;
   const stepsGenerated = new Set<string>();
 
   for (const turn of turns) {
@@ -217,15 +218,17 @@ export function estimateSpend(turns: readonly Turn[], pricing: PricingEntry): Sp
     const { criteria } = selectCriteria(turn, new Set());
     consolidatedInputTokens += estimateTurnTokens(turn);
     consolidatedCalls += 1;
+    consolidatedOutputTokens += criteria.length * EST_OUTPUT_TOKENS_PER_EVAL;
     for (const config of criteria) {
       if (stepsGenerated.has(config.name)) continue;
       stepsGenerated.add(config.name);
       consolidatedCalls += 1;
+      consolidatedOutputTokens += EST_OUTPUT_TOKENS_PER_EVAL;
     }
   }
 
-  const perCriterionUsd = listCostUsd(perCriterionInputTokens, perCriterionCalls * OUTPUT_TOKENS_PER_CALL_ESTIMATE, pricing);
-  const consolidatedUsd = listCostUsd(consolidatedInputTokens, consolidatedCalls * OUTPUT_TOKENS_PER_CALL_ESTIMATE, pricing);
+  const perCriterionUsd = listCostUsd(perCriterionInputTokens, perCriterionCalls * EST_OUTPUT_TOKENS_PER_EVAL, pricing);
+  const consolidatedUsd = listCostUsd(consolidatedInputTokens, consolidatedOutputTokens, pricing);
   return {
     perCriterionInputTokens,
     perCriterionCalls,

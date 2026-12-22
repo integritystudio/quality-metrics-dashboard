@@ -6,6 +6,7 @@ import {
   createCallUsageTotals,
   addUsage,
   createUsageTotals,
+  describeBatchRate,
   judgePricing,
   toJudgeTokenUsage,
   tokenUsageCostUsd,
@@ -63,6 +64,16 @@ describe('judgePricing', () => {
     expect(judgePricing().input).toBeGreaterThan(0);
     expect(() => judgePricing('no-such-model')).toThrow(/No pricing data for model no-such-model/);
     expect(() => judgePricing('toString')).toThrow(/No pricing data/);
+  });
+});
+
+describe('describeBatchRate', () => {
+  it.each([
+    ['claude-haiku-5-5', '50% off list'],
+    ['grok-4.6', '20% off list'],
+    ['grok-build-0.1', 'no discount'],
+  ])('states what a batch on %s saves by the catalog: %s', (model, expected) => {
+    expect(describeBatchRate(model)).toBe(expected);
   });
 });
 
