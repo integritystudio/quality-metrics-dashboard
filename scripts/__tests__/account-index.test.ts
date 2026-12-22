@@ -150,6 +150,13 @@ describe('TKR8 Phase 1 — account stamps on evaluations', () => {
       expect(turns.map((t) => t.accountStamps)).toEqual([[HOME_REF], [GMAIL_REF]]);
     });
 
+    it('sees an account signed in before the reply, though a queued prompt is dated before it', () => {
+      const queued = turn('2026-09-23T10:30:00.000Z');
+      const running = turn('2026-09-23T09:59:59.000Z', { accountWindowEnd: '2026-09-23T11:05:00.000Z', accountWindowFloor: '2026-09-23T11:05:00.000Z' });
+      anchorTurns([running, queued], switchedSession());
+      expect(running.accountStamps).toEqual([HOME_REF, GMAIL_REF]);
+    });
+
     describe('tool results carried from before the prompt', () => {
       const CARRIED = 'from the previous turn';
       const OWN = 'its own';
@@ -167,6 +174,16 @@ describe('TKR8 Phase 1 — account stamps on evaluations', () => {
 
       it('are kept when they ran under the turn\'s account', () => {
         expect(anchored(PROMPT_AFTER_LOGIN, { from: '2026-09-23T11:00:00.000Z', until: '2026-09-23T11:01:00.000Z' }).toolResults).toEqual([CARRIED, OWN]);
+      });
+
+      it('are dropped when they began before the first span the index covers', () => {
+        const t = turn(PROMPT_AFTER_LOGIN, {
+          toolResults: [CARRIED, OWN],
+          carriedTools: { window: { from: '2026-09-22T23:58:00.000Z', until: '2026-09-23T11:01:00.000Z' }, own: { toolResults: [OWN], toolParts: [] } },
+        });
+        const onlyLater = index([{ spanId: 'b1', traceId: 't1', atMs: at('11:00'), ref: GMAIL_REF }]);
+        anchorTurns([t], { ...onlyLater, coversFromMs: at('00:00') });
+        expect(t.toolResults).toEqual([OWN]);
       });
 
       it.each([

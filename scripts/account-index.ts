@@ -68,6 +68,8 @@ export type AccountIndex = {
   sessionSpans: Map<string, SessionSpan[]>;
   /** The stamp of one span, by span id. */
   bySpan: Map<string, AccountRef>;
+  /** When the spans were read from a time on: that time. Nothing earlier can be told from this index. */
+  coversFromMs?: number;
 }
 
 /**

@@ -225,9 +225,14 @@ export type CloudSessions = {
   missing: number;
 }
 
+/** The account index of spans read for turns on `dates`, which says it sees nothing before them. */
+export function scopedAccountIndex(loaded: LoadedSpans, dates: ReadonlySet<string>): AccountIndex {
+  return { ...indexCloudSpans(loaded), coversFromMs: dateScopeBounds(dates).fromMs };
+}
+
 /** The account index built from the cloud's spans for turns on `dates`. */
 async function loadCloudAccounts(dates: ReadonlySet<string>, env: NodeJS.ProcessEnv, nowMs: number): Promise<AccountIndex> {
-  return indexCloudSpans(await loadCloudSpans(spanScopeDates(dates, nowMs), env, CLI_PREFIX));
+  return scopedAccountIndex(await loadCloudSpans(spanScopeDates(dates, nowMs), env, CLI_PREFIX), dates);
 }
 
 /** The sessions the cloud's spans name for turns on `dates`, and their transcripts on this machine. */

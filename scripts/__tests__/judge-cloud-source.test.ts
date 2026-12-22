@@ -10,6 +10,7 @@ import type { LocalTraceSpan } from '../../../src/lib/validation/dashboard-schem
 import {
   indexCloudSpans,
   judgedKeys,
+  scopedAccountIndex,
   spanScopeDates,
   transcriptsForSessions,
 } from '../judge-cloud-source.js';
@@ -68,6 +69,13 @@ describe('spanScopeDates', () => {
     const now = Date.parse('2026-09-28T06:00:00.000Z');
 
     expect([...spanScopeDates(new Set(['2026-09-28']), now)]).toEqual(['2026-09-28']);
+  });
+});
+
+describe('scopedAccountIndex', () => {
+  it('says the index sees nothing before the first date read', () => {
+    expect(scopedAccountIndex({ spans: [], accounts: new Map() }, new Set(['2026-09-27', '2026-09-26'])).coversFromMs)
+      .toBe(Date.parse('2026-09-26T00:00:00.000Z'));
   });
 });
 

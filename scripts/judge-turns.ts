@@ -117,22 +117,25 @@ export function turnKey(turn: { sessionId: string; timestamp: string }): string 
 /**
  * Where a turn's spans end: at the next turn's start, or before it at the turn's
  * own `accountWindowEnd`, so an account signed in while the session sat idle is
- * not counted as the turn's. A turn read back from the cloud has no such end.
+ * not counted as the turn's. Never before `accountWindowFloor`: a queued prompt can
+ * be dated before the reply it waited for. A turn read back from the cloud has neither.
  */
-function turnWindowEndMs({ accountWindowEnd }: Turn, nextMs: number | undefined): number | undefined {
-  if (accountWindowEnd === undefined) return nextMs;
-  return Math.min(Date.parse(accountWindowEnd), nextMs ?? Number.POSITIVE_INFINITY);
+function turnWindowEndMs({ accountWindowEnd, accountWindowFloor }: Turn, nextMs: number | undefined): number | undefined {
+  const end = accountWindowEnd === undefined ? nextMs : Math.min(Date.parse(accountWindowEnd), nextMs ?? Number.POSITIVE_INFINITY);
+  return end === undefined || accountWindowFloor === undefined ? end : Math.max(end, Date.parse(accountWindowFloor));
 }
 
 /**
  * Drops the tool calls and results `turn` carries from before its prompt unless
  * every stamp of the session while they ran is the turn's one account: after a
- * `/login` between the two, they are the other account's.
+ * `/login` between the two, they are the other account's. Dropped too when they
+ * ran before the first span the index covers, since that account cannot be seen.
  */
 function dropForeignTools(turn: Turn, index: AccountIndex): void {
   if (turn.carriedTools === undefined) return;
   const { window, own } = turn.carriedTools;
-  const ranUnder = window ? turnStamps(index, turn.sessionId, Date.parse(window.from), Date.parse(window.until)) : [];
+  const covered = window !== undefined && Date.parse(window.from) >= (index.coversFromMs ?? Number.NEGATIVE_INFINITY);
+  const ranUnder = covered ? turnStamps(index, turn.sessionId, Date.parse(window.from), Date.parse(window.until)) : [];
   const accounts = new Set([...ranUnder, ...(turn.accountStamps ?? [])]);
   if (ranUnder.length > 0 && accounts.size === 1) return;
   Object.assign(turn, own);
