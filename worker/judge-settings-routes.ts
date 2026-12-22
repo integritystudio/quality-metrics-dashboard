@@ -1,11 +1,14 @@
 /**
  * `/api/org/judge-settings`: the active org's judge settings, read and written straight in Supabase
- * `org_judge_settings` with the service role. Any member of the active org may read and change
- * them (decided 2026-12-21); staff may too. Bound to `session.activeOrgId`, never a client value.
+ * `org_judge_settings` with the service role. Any member of the active org (or staff) may read them;
+ * only a session holding `dashboard.admin` may change them (decided 2026-12-22, replacing 2026-12-21's
+ * "any member"), so for everyone else the setting is read-only. Bound to `session.activeOrgId`,
+ * never a client value.
  */
 import type { Hono } from 'hono';
 import { DEFAULT_JUDGE_SETTINGS, JUDGE_SETTINGS_API_PATH, JudgeSettingsRowSchema, JudgeSettingsSchema, type JudgeSettings } from '../src/lib/validation/judge-settings-schemas.js';
-import { factory, forbidden, internalError, parseRows, readJsonBody, type AppContext, type AppEnv } from './app-context.js';
+import { factory, forbidden, internalError, parseRows, readJsonBody, requirePermission, type AppContext, type AppEnv } from './app-context.js';
+import { PERMISSION } from '../src/lib/org-rbac.js';
 import { db, logAuditEvent } from './supabase.js';
 import { ERR_FETCH_JUDGE_SETTINGS, ERR_SAVE_JUDGE_SETTINGS } from './error-messages.js';
 
@@ -34,7 +37,7 @@ export function registerJudgeSettingsRoutes(app: Hono<AppEnv>): void {
     return settings ? c.json(settings) : internalError(c, ERR_FETCH_JUDGE_SETTINGS);
   });
 
-  app.put(JUDGE_SETTINGS_API_PATH, requireOrgMember, async (c) => {
+  app.put(JUDGE_SETTINGS_API_PATH, requireOrgMember, requirePermission(PERMISSION.admin), async (c) => {
     const { promptsPrivate } = await readJsonBody(c, JudgeSettingsSchema);
     const { appUserId } = c.get('session');
     const { error } = await db(c.env).from(JUDGE_SETTINGS_TABLE).upsert(

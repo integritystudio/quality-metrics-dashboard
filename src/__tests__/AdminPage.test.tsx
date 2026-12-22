@@ -12,6 +12,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { onlineManager } from '@tanstack/react-query';
 import { AdminPage } from '../pages/AdminPage.js';
+import { JudgePromptPrivacySection } from '../components/JudgePromptPrivacySection.js';
 import { OrgProvider } from '../contexts/OrgContext.js';
 import { ORG_ID_HEADER } from '../lib/worker-contract.js';
 import type { AdminMember, AdminRole, AdminUser, ApiKey } from '../lib/validation/auth-schemas.js';
@@ -658,6 +659,28 @@ describe('AdminPage — judge prompt setting (org mode)', () => {
     const [put] = worker.mutations();
     expect(put).toMatchObject({ method: 'PUT', path: '/api/org/judge-settings', body: { promptsPrivate: true } });
     expect(put?.headers[ORG_ID_HEADER]).toBe(ORG_ID);
+  });
+
+  it('is read-only, with a note, for a session without dashboard.admin', async () => {
+    const worker = startFakeWorker({ members: [BOB] });
+    currentSession = { ...orgSession('admin'), permissions: [] };
+    const { wrapper } = makeQueryWrapper();
+    render(<OrgProvider><JudgePromptPrivacySection /></OrgProvider>, { wrapper });
+
+    const toggle = await screen.findByLabelText<HTMLInputElement>(PRIVATE_LABEL);
+    expect(await screen.findByText('Only an organization owner or admin can change this.')).toBeTruthy();
+    expect(toggle.disabled).toBe(true);
+    fireEvent.click(toggle);
+    expect(worker.mutations()).toEqual([]);
+  });
+
+  it('shows no read-only note to a session with dashboard.admin', async () => {
+    startFakeWorker({ members: [BOB] });
+    await renderAdminPage({ orgRole: 'admin' });
+    const toggle = await screen.findByLabelText<HTMLInputElement>(PRIVATE_LABEL);
+    await waitFor(() => expect(toggle.disabled).toBe(false));
+
+    expect(screen.queryByText('Only an organization owner or admin can change this.')).toBeNull();
   });
 
   it('shows an error and keeps the setting when the save is refused', async () => {

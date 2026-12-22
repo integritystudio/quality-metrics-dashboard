@@ -89,7 +89,7 @@ describe(`GET ${JUDGE_SETTINGS_API_PATH}`, () => {
 });
 
 describe(`PUT ${JUDGE_SETTINGS_API_PATH}`, () => {
-  it.each(['member', 'viewer', 'admin', 'owner'])('lets a %s of the active org set it, written for that org and by that user', async (membershipRole) => {
+  it.each(['admin', 'owner'])('lets a %s of the active org (dashboard.admin) set it, written for that org and by that user', async (membershipRole) => {
     const { writes } = serve({ membershipRole });
 
     const res = await request('PUT', { promptsPrivate: true });
@@ -102,8 +102,26 @@ describe(`PUT ${JUDGE_SETTINGS_API_PATH}`, () => {
     expect(settingsWrite?.body).toMatchObject({ organization_id: ORG_ID, prompts_private: true, updated_by: APP_USER_ID });
   });
 
+  it.each(['member', 'viewer'])('refuses a %s, who holds no dashboard.admin, and writes nothing', async (membershipRole) => {
+    const { writes } = serve({ membershipRole });
+
+    const res = await request('PUT', { promptsPrivate: true });
+
+    expect(res.status).toBe(HttpStatus.Forbidden);
+    expect(writes).toEqual([]);
+  });
+
+  it('still lets a member read it', async () => {
+    serve({ membershipRole: 'member', settingsRows: [{ prompts_private: true }] });
+
+    const res = await request('GET');
+
+    expect(res.status).toBe(HttpStatus.Ok);
+    expect(await res.json()).toEqual({ promptsPrivate: true });
+  });
+
   it('refuses a body that is not a setting, and writes nothing', async () => {
-    const { writes } = serve();
+    const { writes } = serve({ membershipRole: 'admin' });
 
     const res = await request('PUT', { promptsPrivate: 'yes' });
 
@@ -112,7 +130,7 @@ describe(`PUT ${JUDGE_SETTINGS_API_PATH}`, () => {
   });
 
   it('answers 500 when the write fails', async () => {
-    serve({ settingsStatus: HttpStatus.InternalServerError });
+    serve({ membershipRole: 'admin', settingsStatus: HttpStatus.InternalServerError });
 
     const res = await request('PUT', { promptsPrivate: true });
 
