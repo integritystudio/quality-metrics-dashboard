@@ -1,6 +1,6 @@
 ## Status: Done (Auth0 migration 2026-03-26; org scoping P5/P6 live and unconditional: the `ORG_SCOPING_ENABLED` flag was removed 2026-11-21)
 
-Auth0 Universal Login is the canonical identity provider. Supabase stores user records, org memberships and RBAC; all DB access via service role key (Auth0 JWTs cannot satisfy Supabase RLS).
+Auth0 Universal Login is the canonical identity provider. Supabase stores user records, org memberships and RBAC. The Worker reaches it with the service role key only. The browser makes one direct read, the signed-in user's own `users` row (`src/hooks/useOwnUserRow.ts`, `src/lib/postgrest-client.ts`), with the Auth0 **ID token** under RLS; an access token does not work there, because Auth0 strips its `role` claim and PostgREST treats it as anonymous.
 
 Org-scoping design and phases: parent [`docs/roadmap/org-scoped-multi-tenancy.md`](../../../docs/roadmap/org-scoped-multi-tenancy.md).
 
@@ -12,14 +12,18 @@ Org-scoping design and phases: parent [`docs/roadmap/org-scoped-multi-tenancy.md
 
 1. User authenticates via Auth0 Universal Login (redirect flow)
 2. Auth0 issues JWT; frontend obtains it via `@auth0/auth0-react` (`getAccessTokenSilently`)
-3. Worker verifies JWT via Auth0 JWKS (`jose.jwtVerify()`, issuer + audience) and reads `sub` directly from the payload
+3. Worker verifies JWT via Auth0 JWKS (`jose.jwtVerify()`, issuer + audience) and reads `sub` directly from the payload. Two issuers are accepted: the tenant's (`AUTH0_DOMAIN`) and, when set, the custom domain's (`AUTH0_CUSTOM_DOMAIN`)
 4. Worker looks up `public.users` by `auth0_id` (Auth0 subject identifier); no row → 401
 5. Worker resolves the session (see [Session Resolution](#session-resolution)) and builds `AppSession`
 6. `/api/me` returns `{ email, roles, permissions, allowedViews, activeOrg, memberships, role, isStaff }` — no internal user IDs. `roles` lists the user's `user_roles` names for display only; no permission comes from them
 
+A 401 means the token was rejected or has no `public.users` row. A 503 means the Worker could not decide: Auth0's JWKS was unreachable, the user or membership read failed, or `AUTH0_AUDIENCE` is unset (every token is then refused, since `jose` would skip the audience check).
+
+`ALLOW_TEST_BYPASS=true` lets the literal bearer token `test-token` in as a fixed test owner. **Never set it in production**; as a backstop the Worker answers such a request 401 when `HOME_ORG_ID` or `STAFF_USER_IDS` holds a value.
+
 ### Session Resolution
 
-The worker refuses to serve (500) if `HOME_ORG_ID` is empty.
+The worker refuses every authenticated request (500) if `HOME_ORG_ID` is empty.
 
 1. **Active org** — first match wins:
    - `X-Org-Id` header (must be a UUID the user is a member of, or the user is staff; otherwise 403)
@@ -38,11 +42,13 @@ The worker refuses to serve (500) if `HOME_ORG_ID` is empty.
 
 ### Key Components
 
-- **`worker/index.ts`** — JWKS JWT verification, session resolution, permission enforcement on all `/api/*` routes, `/api/me`, `/api/org/switch`, `/api/activity`, `/api/admin/*`, `/api/logout`
+- **`worker/auth.ts`** — the `/api/*` auth middleware: JWKS JWT verification, session resolution, staff list, test bypass
+- **`worker/index.ts`** — data routes and their permission guards, `/api/me`, `/api/org/switch`, `/api/activity`, `/api/logout`, `GET /api/org/privacy`
+- **`worker/admin-routes.ts`** — members, keys, and the staff-only users and roles routes; **`worker/judge-config-routes.ts`**, **`worker/judge-settings-routes.ts`**, **`worker/privacy-routes.ts`** — the org's judge and privacy settings
 - **`src/lib/org-rbac.ts`** — `DASHBOARD_ROLE_BY_MEMBERSHIP`, `PERMISSIONS_BY_DASHBOARD_ROLE`, `viewsForPermissions` (worker-safe; shared by worker, API server and frontend)
 - **`src/contexts/AuthContext.tsx`** — Auth0 session state, `/api/me` fetch with `MeResponseSchema.safeParse()`, posts one `login` activity event per browser session
-- **`src/contexts/OrgContext.tsx`** + **`src/lib/api-client.ts`** — active org state; every API request sends `X-Org-Id` through the shared api-client
-- **`src/components/RequireAuth.tsx`** — route guard: unauthenticated → `/login`, unauthorized → access denied
+- **`src/contexts/OrgContext.tsx`** + **`src/lib/api-client.ts`** — active org state; org-scoped requests send `X-Org-Id` through the shared api-client, while `/api/me`, `/api/logout` and `/api/activity` send none
+- **`src/components/RequireAuth.tsx`** — route guard: signed out → `/login`, signed in with no org → `NoOrganizationPage`. It checks no permission; `AdminGuard` and `StaffGuard` show access denied
 - **`src/pages/LoginPage.tsx`** — Auth0 Universal Login redirect
 - **`src/lib/validation/auth-schemas.ts`** — Zod schemas for auth request/response types
 
@@ -71,6 +77,9 @@ dashboard.pipeline.read | dashboard.compliance.read | dashboard.admin
 | `/api/pipeline` | `dashboard.pipeline.read` |
 | `/api/compliance/sla`, `/api/compliance/verifications` | `dashboard.compliance.read` |
 | `/api/admin/members*`, `/api/admin/keys*` | `dashboard.admin` in the active org |
+| `/api/admin/judge`, `/api/admin/judge/keys/:vendor` | `dashboard.admin` in the active org |
+| `/api/org/privacy`, `/api/org/privacy/categories/:category` | `dashboard.admin` in the active org |
+| `/api/org/judge-settings` | GET: member of the active org, or staff; PUT: also `dashboard.admin` |
 | `/api/admin/users*`, `/api/admin/roles` | staff only (`session.isStaff`) |
 | `/api/me`, `/api/org/switch`, `/api/activity`, `/api/logout` | any authenticated session |
 
@@ -90,7 +99,7 @@ Fire-and-forget writes to `user_activity` (`USER_ACTIVITY_EVENTS` in `src/types/
 
 ### Admin
 
-Admin mutations write to `audit_log`. Frontend: `AdminPage.tsx`, wrapped by `AdminGuard` (`src/App.tsx`).
+Successful admin mutations, judge and privacy changes included, write to `audit_log` (`AuditAction` in `worker/supabase.ts`). The write is best effort: a failure is swallowed, so a missing row does not prove nothing changed. Frontend: `AdminPage.tsx`, `JudgeSettingsPage.tsx` and `PrivacySettingsPage.tsx`, wrapped by `AdminGuard` (`src/App.tsx`).
 
 - **Staff only, enforced elsewhere** (`/admin/customers*`) — the admin customer view (`StaffGuard`, `src/components/StaffGuard.tsx`) is gated on `session.isStaff`, not `dashboard.admin`, and reads api-gateway's `/v1/admin/orgs*` routes directly, which enforce the gateway's own `STAFF_USER_IDS` and write `admin.org_viewed` to `audit_log` there. This worker serves none of its data. See CLAUDE.md § Admin customer view.
 
@@ -99,8 +108,8 @@ Admin mutations write to `audit_log`. Frontend: `AdminPage.tsx`, wrapped by `Adm
   - `POST /api/admin/members/:userId/role` — change membership role (`member.role_change`)
   - `DELETE /api/admin/members/:userId` — remove member (`member.remove`)
   - Granting, changing or removing an `owner` membership requires `owner` or staff
-  - `GET /api/admin/keys` — list the active org's API keys
-  - `POST /api/admin/keys/:keyId/rotate` — rotate one of them
+  - `GET /api/admin/keys` — list the caller's own active API keys in the active org, not other members'
+  - `POST /api/admin/keys/:keyId/rotate` — rotate one of them (`key.rotate`)
 - **Global** (`/api/admin/users`, `/api/admin/roles`, `/api/admin/users/:userId/roles[/:roleId]`) — `user_roles` management (`role.assign`/`role.revoke`); staff only (`requireGlobalAdmin`, `worker/admin-routes.ts`), since `dashboard.admin` is an org-scoped grant
 
 Upstream Supabase failures return a generic message with 500 so schema details never reach the client.
@@ -109,11 +118,12 @@ Upstream Supabase failures return a generic message with 500 so schema details n
 
 ## Zod Validation Schemas
 
-All schemas in `src/lib/validation/auth-schemas.ts`.
+The schemas below are in `src/lib/validation/auth-schemas.ts`; judge and privacy payloads have their own files beside it (`judge-config-schemas.ts`, `judge-settings-schemas.ts`, `privacy-schemas.ts`).
 
 | Schema | Validates |
 |---|---|
 | `PublicUserSchema` | `public.users` rows — lookup by `auth0_id` |
+| `OwnUserRowSchema`, `OwnUserRowsSchema` | the caller's own `users` row, as the browser reads it |
 | `UserRoleRowSchema` | `user_roles` joined with `roles` — the role names `/api/me` lists |
 | `OrgMembershipRoleSchema`, `DashboardRoleSchema` | membership role and derived dashboard role enums |
 | `OrgMembershipRowSchema`, `OrgMembershipSummarySchema` | `organization_memberships` rows and their session summary |
@@ -122,6 +132,7 @@ All schemas in `src/lib/validation/auth-schemas.ts`.
 | `ActivityRequestSchema` | `POST /api/activity` payload |
 | `AdminMemberRowSchema`, `AdminMemberSchema`, `UpdateMemberRoleRequestSchema` | org-scoped admin payloads |
 | `AdminRoleSchema`, `AdminUserRoleRowSchema`, `AdminUserSchema`, `AssignRoleRequestSchema` | global admin payloads |
+| `ApiKeySchema`, `RotateKeyResponseSchema` | `/api/admin/keys` rows and the rotated token |
 
 Removed on Auth0 migration: `AuthUserResponseSchema`, `AuthTokenResponseSchema`, `LoginRequestSchema`, `RefreshTokenRequestSchema` — all replaced by Auth0 SDK.
 
