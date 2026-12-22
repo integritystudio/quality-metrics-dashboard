@@ -73,6 +73,8 @@ dashboard.pipeline.read | dashboard.compliance.read | dashboard.admin
 
 **The Integrity Studio orgs are the home org and its children** (owner decision, 2026-12-22): `Integrity Studio — Home` (`f4286657-da73-4174-9e49-937f1bb6097f`, the production `HOME_ORG_ID`) and every org whose `organizations.parent_organization_id` is that id. On 2026-12-22 the only child was the `integritystudio.ai` team org (`38567a26-c19c-4b34-9c42-d377761bb50c`). The link only decides who is internal; a membership's own permissions still stop at its org, parent or child.
 
+**A global role may carry `dashboard.admin`, but only for active members of the home org itself** (owner decision, 2026-12-22). Membership of a child org, such as the `integritystudio.ai` team, is not enough. Global roles for the child orgs' members are set separately: they get nothing from the home org's roles, and theirs never grant `dashboard.admin`. It allows changing members, judge settings and privacy settings in every customer's org. The limit is on global roles only: an `owner` or `admin` membership still grants `dashboard.admin` inside its own org.
+
 **(B) Org membership permissions only apply within that org.** A role in one org grants nothing in any other: an `owner` of org X who is a `member` of org Y has only `dashboard.read` while Y is active. Only a global role under (A) reaches across orgs.
 
 The Worker does (B) today: `orgGrant` (`worker/auth.ts`) reads the active org's membership alone, and the org-admin routes act on `session.activeOrgId`, never on an org the client names in a path or body. Only memberships whose `status` is `active` count (`fetchGrants`): an `invited` or `suspended` one grants nothing and is not listed in `/api/me`.
@@ -86,7 +88,7 @@ For global roles:
 | | Today | Intended |
 |---|---|---|
 | Who holds a global role | Every user: the `on_user_created` trigger and API-key provisioning both assign `provisioned-dashboard-viewer` | Internal users only |
-| Who can be given one | Anyone; the assign route checks that the caller is staff, not who the target is | Internal users only; any other target is refused |
+| Who can be given one | Anyone; the assign route checks that the caller is staff, not who the target is | Internal users only, and a role with `dashboard.admin` only to active home org members; any other target is refused |
 | What it grants | Nothing; only its name is shown | Its `roles.permissions` |
 | Where it applies | Nowhere | Every org, with or without a membership there |
 
@@ -95,7 +97,7 @@ For global roles:
 1. **Decide internal from `HOME_ORG_ID` and `parent_organization_id`, in one place.** The Worker does not read `parent_organization_id` today; `fetchGrants` would add it to the org columns it selects. Never match on an org's name or slug, or a customer's org could pass as one. Setting an org's parent to the home org makes all its active members eligible, so only staff may write that column, and a customer's org must never be placed under the home org. As of 2026-12-22 no application code writes it, and the migrations give browser users read access only.
 2. **Stop assigning global roles to customers:** the `assign_default_role()` trigger (IntegrityLandingPage migrations), and in the parent's `services/api-provisioning-receiver`, `grantDashboardAccess` and `scripts/seed-dashboard-viewer-role.ts`.
 3. **Remove the `user_roles` rows customers already hold**, and refuse new ones for non-internal users. A database constraint or trigger covers every writer; a check in `POST /api/admin/users/:userId/roles` covers only that route.
-4. **Enforce the grants in `worker/auth.ts`:** use `roles.permissions` (already fetched, then dropped), add them to the active org's membership permissions, let holders enter any org, and stop refusing holders who have no membership. Check again there, from the memberships already read, that the holder is internal, so a stray or outlived row grants nothing. Accept only the ten known permissions, since the column takes any string.
+4. **Enforce the grants in `worker/auth.ts`:** use `roles.permissions` (already fetched, then dropped), add them to the active org's membership permissions, let holders enter any org, and stop refusing holders who have no membership. Check again there, from the memberships already read, that the holder is internal, so a stray or outlived row grants nothing, and drop a global `dashboard.admin` unless the holder has an active membership of `HOME_ORG_ID` itself. Accept only the ten known permissions, since the column takes any string.
 5. **Update what assumes the old rule:** the integration tests give their test user the global `e2e-dashboard-reader` role, and `src/lib/org-rbac.ts` and `AdminPage.tsx` describe `user_roles` as legacy.
 
 **Who can become internal.** A user joins a team org through api-gateway's `POST /v1/me/team`, which needs an address on the org's domain that Auth0 reports as verified, and always joins them as `member`. The `integritystudio.ai` team org has its domain set, so anyone with a verified address on it can become internal unaided. To offboard someone, suspend the membership: the dashboard's Remove deletes the row, and while their mailbox works they could join again. A suspended row blocks that (409), but no dashboard control sets it yet.
@@ -103,7 +105,6 @@ For global roles:
 **Open questions**
 
 - Do global roles replace `STAFF_USER_IDS`, or sit beside it? api-gateway keeps its own copy of that list for `/admin/customers`.
-- May a global role carry `dashboard.admin`? It would allow changing members, judge settings and privacy settings in every customer's org.
 
 ### Protected Routes
 
