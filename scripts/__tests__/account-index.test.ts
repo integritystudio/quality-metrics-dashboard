@@ -150,6 +150,34 @@ describe('TKR8 Phase 1 — account stamps on evaluations', () => {
       expect(turns.map((t) => t.accountStamps)).toEqual([[HOME_REF], [GMAIL_REF]]);
     });
 
+    describe('tool results carried from before the prompt', () => {
+      const CARRIED = 'from the previous turn';
+      const OWN = 'its own';
+      const PROMPT_AFTER_LOGIN = '2026-09-23T10:59:59.000Z';
+      const anchored = (timestamp: string, window?: { from: string; until: string }): Turn => {
+        const t = turn(timestamp, { toolResults: [CARRIED, OWN], carriedTools: { ...(window && { window }), own: { toolResults: [OWN], toolParts: [] } } });
+        anchorTurns([t], switchedSession());
+        return t;
+      };
+      const underHome = { from: '2026-09-23T10:00:00.000Z', until: '2026-09-23T10:02:00.000Z' };
+
+      it('are dropped when they ran under another account than the turn', () => {
+        expect(anchored(PROMPT_AFTER_LOGIN, underHome)).toMatchObject({ identityKeyRef: GMAIL_REF, toolResults: [OWN], toolParts: [] });
+      });
+
+      it('are kept when they ran under the turn\'s account', () => {
+        expect(anchored(PROMPT_AFTER_LOGIN, { from: '2026-09-23T11:00:00.000Z', until: '2026-09-23T11:01:00.000Z' }).toolResults).toEqual([CARRIED, OWN]);
+      });
+
+      it.each([
+        ['the account changed while they ran', { from: underHome.from, until: '2026-09-23T11:01:00.000Z' }],
+        ['no stamped span covers them', { from: '2026-09-23T08:00:00.000Z', until: '2026-09-23T08:01:00.000Z' }],
+        ['it is not known when they ran', undefined],
+      ])('are dropped when %s', (_kind, window) => {
+        expect(anchored(PROMPT_AFTER_LOGIN, window).toolResults).toEqual([OWN]);
+      });
+    });
+
     it('counts an unmapped stamp as an account of its own, and ignores unstamped spans', () => {
       const idx = index([
         { spanId: 'u1', traceId: 't1', atMs: at('10:00') },

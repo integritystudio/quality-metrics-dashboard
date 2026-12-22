@@ -125,12 +125,27 @@ function turnWindowEndMs({ accountWindowEnd }: Turn, nextMs: number | undefined)
 }
 
 /**
+ * Drops the tool calls and results `turn` carries from before its prompt unless
+ * every stamp of the session while they ran is the turn's one account: after a
+ * `/login` between the two, they are the other account's.
+ */
+function dropForeignTools(turn: Turn, index: AccountIndex): void {
+  if (turn.carriedTools === undefined) return;
+  const { window, own } = turn.carriedTools;
+  const ranUnder = window ? turnStamps(index, turn.sessionId, Date.parse(window.from), Date.parse(window.until)) : [];
+  const accounts = new Set([...ranUnder, ...(turn.accountStamps ?? [])]);
+  if (ranUnder.length > 0 && accounts.size === 1) return;
+  Object.assign(turn, own);
+}
+
+/**
  * Anchor each turn to its own spans: the session's spans between the turn's
  * start and `turnWindowEndMs`. The first of them gives the turn its trace and
  * the span its evaluations are parented to (Phase 2); the first stamped one
  * gives its account (Phase 1). Spans that started together count in span id
  * order. A window whose spans carry two stamps keeps the first for its
- * evaluations; `accountStamps` holds both, so its text is never shipped.
+ * evaluations; `accountStamps` holds both, so its text is never shipped. Tool
+ * results carried from another account's turn are dropped (`dropForeignTools`).
  *
  * Never from the transcript's trace id. A transcript's turns all share the
  * trace id of whichever prompt the token-metrics log recorded first, so it
@@ -151,6 +166,7 @@ export function anchorTurns(turns: Turn[], index: AccountIndex): void {
         turn.identityKeyRef = ref;
         turn.accountStamps = stamps;
       }
+      dropForeignTools(turn, index);
       const span = turnSpan(index, sessionId, atMs, endMs);
       if (span) {
         turn.traceId = span.traceId;
