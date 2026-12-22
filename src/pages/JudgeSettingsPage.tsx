@@ -176,6 +176,9 @@ function StoredKeyRow({ keyRecord, onReplace }: { keyRecord: JudgeKeyRecord; onR
         <FieldRow label="Provider">{VENDOR_LABELS[keyRecord.vendor]}</FieldRow>
         <FieldRow label={`${VENDOR_LABELS[keyRecord.vendor]} key`} mono>{keyRecord.keyPreview ?? NO_PREVIEW}</FieldRow>
         <FieldRow label="Stored">{format(new Date(keyRecord.updatedAt), 'PPp')}</FieldRow>
+        {keyRecord.lastRejectedAt && (
+          <FieldRow label="Refused by provider">{format(new Date(keyRecord.lastRejectedAt), 'PPp')}; replace the key</FieldRow>
+        )}
       </FieldList>
       <div className="mt-2 flex gap-1">
         <button className="btn-sm" onClick={() => onReplace(keyRecord.vendor)} disabled={remove.isPending}>Replace key</button>

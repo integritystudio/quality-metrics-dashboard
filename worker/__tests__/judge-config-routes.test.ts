@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import app from '../index.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../src/lib/http-constants.js';
 import { JUDGE_CONFIG_API_PATH, JUDGE_KEY_API_PATH } from '../../src/lib/validation/judge-config-schemas.js';
-import { RECEIVER_HEADER, signReceiverMessage } from '../receiver-client.js';
+import { CLIENT_IP_HEADER, RECEIVER_HEADER, signReceiverMessage } from '../receiver-client.js';
 import { serveSignedSession } from './support/signed-session.js';
 import { NO_STAFF_USER_IDS, makeCtx, makeWorkerEnv } from './support/worker-env.js';
 
@@ -89,7 +89,7 @@ async function request(method: string, path: string, body?: unknown, bindings = 
 
 const SAVE = { provider: 'anthropic', model: MODEL, apiKey: PROVIDER_KEY };
 const ACTIVE_ROW = { provider: 'anthropic', model: MODEL, updated_at: UPDATED_AT };
-const KEY_ROW = { provider: 'anthropic', key_preview: 'sk-...-key', updated_at: UPDATED_AT };
+const KEY_ROW = { provider: 'anthropic', key_preview: 'sk-...-key', updated_at: UPDATED_AT, last_rejected_at: null };
 
 beforeEach(() => {
   serve();
@@ -116,18 +116,26 @@ describe(`GET ${JUDGE_CONFIG_API_PATH}`, () => {
 
     expect(await res.json()).toEqual({
       active: { vendor: 'anthropic', model: MODEL },
-      keys: [{ vendor: 'anthropic', keyPreview: 'sk-...-key', updatedAt: UPDATED_AT }],
+      keys: [{ vendor: 'anthropic', keyPreview: 'sk-...-key', updatedAt: UPDATED_AT, lastRejectedAt: null }],
     });
     expect(configReads).toEqual([expect.stringContaining(`organization_id=eq.${ORG_ID}`)]);
     expect(keyReads).toEqual([expect.stringContaining(`organization_id=eq.${ORG_ID}`)]);
   });
 
   it('maps the grok provider slug to the x_ai vendor id', async () => {
-    serve({ configRows: [{ provider: 'grok', model: 'grok-4.6', updated_at: UPDATED_AT }], keyRows: [{ provider: 'grok', key_preview: KEY_ROW.key_preview, updated_at: UPDATED_AT }] });
+    serve({ configRows: [{ provider: 'grok', model: 'grok-4.6', updated_at: UPDATED_AT }], keyRows: [{ provider: 'grok', key_preview: KEY_ROW.key_preview, updated_at: UPDATED_AT, last_rejected_at: null }] });
 
     const res = await request('GET', JUDGE_CONFIG_API_PATH);
 
     expect(await res.json()).toMatchObject({ active: { vendor: 'x_ai', model: 'grok-4.6' }, keys: [{ vendor: 'x_ai' }] });
+  });
+
+  it('reports when the provider last refused a key', async () => {
+    serve({ keyRows: [{ ...KEY_ROW, last_rejected_at: UPDATED_AT }] });
+
+    const res = await request('GET', JUDGE_CONFIG_API_PATH);
+
+    expect(await res.json()).toMatchObject({ keys: [{ vendor: 'anthropic', lastRejectedAt: UPDATED_AT }] });
   });
 
   it('reports keys even when there is no active selection', async () => {
@@ -135,7 +143,7 @@ describe(`GET ${JUDGE_CONFIG_API_PATH}`, () => {
 
     const res = await request('GET', JUDGE_CONFIG_API_PATH);
 
-    expect(await res.json()).toEqual({ active: null, keys: [{ vendor: 'anthropic', keyPreview: 'sk-...-key', updatedAt: UPDATED_AT }] });
+    expect(await res.json()).toEqual({ active: null, keys: [{ vendor: 'anthropic', keyPreview: 'sk-...-key', updatedAt: UPDATED_AT, lastRejectedAt: null }] });
   });
 
   it('refuses a session without dashboard.admin', async () => {
@@ -162,8 +170,21 @@ describe(`PUT ${JUDGE_CONFIG_API_PATH}`, () => {
     expect(call?.headers.get(RECEIVER_HEADER.SIGNATURE)).toBe(await signReceiverMessage(SIGNING_SECRET, `${timestamp}.${JSON.stringify(call?.body)}`));
   });
 
+  it('forwards the browser\'s address, which a binding call does not carry, and none when there is none', async () => {
+    const { receiverCalls } = serve({ configRows: [ACTIVE_ROW], keyRows: [KEY_ROW] });
+    const fromBrowser = await app.request(JUDGE_CONFIG_API_PATH, {
+      method: 'PUT',
+      headers: { ...authHeaders(), [CONTENT_TYPE_HEADER]: ContentType.Json, [CLIENT_IP_HEADER]: '203.0.113.7' },
+      body: JSON.stringify(SAVE),
+    }, env(), makeCtx());
+    await request('PUT', JUDGE_CONFIG_API_PATH, SAVE);
+
+    expect(fromBrowser.status).toBe(HttpStatus.Ok);
+    expect(receiverCalls.map(({ headers }) => headers.get(RECEIVER_HEADER.FORWARDED_FOR))).toEqual(['203.0.113.7', null]);
+  });
+
   it('forwards an xAI judge to the receiver as grok', async () => {
-    const { receiverCalls } = serve({ configRows: [{ provider: 'grok', model: 'grok-4.6', updated_at: UPDATED_AT }], keyRows: [{ provider: 'grok', key_preview: null, updated_at: UPDATED_AT }] });
+    const { receiverCalls } = serve({ configRows: [{ provider: 'grok', model: 'grok-4.6', updated_at: UPDATED_AT }], keyRows: [{ provider: 'grok', key_preview: null, updated_at: UPDATED_AT, last_rejected_at: null }] });
 
     const res = await request('PUT', JUDGE_CONFIG_API_PATH, { ...SAVE, provider: 'grok', model: 'grok-4.6' });
 
@@ -244,6 +265,7 @@ describe(`PUT ${JUDGE_CONFIG_API_PATH}`, () => {
   it.each([
     ['JUDGE_KEY_MISSING', 'No key is stored for this provider; enter one'],
     ['JUDGE_CONFIG_CONFLICT', 'The judge changed while this was saving; reload and try again'],
+    ['JUDGE_KEY_REJECTED', 'The provider refused this key; check it and enter it again'],
   ])('answers 409 in its own words for the receiver\'s %s', async (code, message) => {
     serve({ receiverStatus: HttpStatus.Conflict, receiverBody: { error: 'receiver wording', code } });
 
@@ -291,7 +313,7 @@ describe(`DELETE ${JUDGE_CONFIG_API_PATH}`, () => {
 
 describe(`PUT ${JUDGE_KEY_API_PATH}/:vendor`, () => {
   it('forwards set_judge_key to the receiver with the vendor and key, then returns the refreshed view', async () => {
-    const { receiverCalls } = serve({ keyRows: [{ provider: 'anthropic', key_preview: 'sk-...-key', updated_at: UPDATED_AT }] });
+    const { receiverCalls } = serve({ keyRows: [{ provider: 'anthropic', key_preview: 'sk-...-key', updated_at: UPDATED_AT, last_rejected_at: null }] });
 
     const res = await request('PUT', `${JUDGE_KEY_API_PATH}/anthropic`, { apiKey: PROVIDER_KEY });
 
@@ -302,7 +324,7 @@ describe(`PUT ${JUDGE_KEY_API_PATH}/:vendor`, () => {
   });
 
   it('forwards set_judge_key for x_ai vendor', async () => {
-    const { receiverCalls } = serve({ keyRows: [{ provider: 'grok', key_preview: null, updated_at: UPDATED_AT }] });
+    const { receiverCalls } = serve({ keyRows: [{ provider: 'grok', key_preview: null, updated_at: UPDATED_AT, last_rejected_at: null }] });
 
     await request('PUT', `${JUDGE_KEY_API_PATH}/x_ai`, { apiKey: PROVIDER_KEY });
 

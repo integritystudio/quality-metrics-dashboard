@@ -56,7 +56,7 @@ function startFakeWorker({ initial = UNCONFIGURED, refuseWith }: { initial?: Jud
         ...view,
         keys: view.keys.some((k) => k.vendor === vendor)
           ? view.keys.map((k) => k.vendor === vendor ? { ...k, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT } : k)
-          : [...view.keys, { vendor, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT }],
+          : [...view.keys, { vendor, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT, lastRejectedAt: null }],
       };
       return json(view);
     }
@@ -77,7 +77,7 @@ function startFakeWorker({ initial = UNCONFIGURED, refuseWith }: { initial?: Jud
         active: { vendor, model },
         keys: view.keys.some((k) => k.vendor === vendor)
           ? view.keys
-          : [...view.keys, { vendor, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT }],
+          : [...view.keys, { vendor, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT, lastRejectedAt: null }],
       };
       return json(view);
     }
@@ -108,9 +108,10 @@ const keyInput = () => screen.getByLabelText(/API key$/);
 const queryKeyInput = () => screen.queryByLabelText(/API key$/);
 const submitForm = () => fireEvent.submit(screen.getByRole('form', { name: 'Judge settings' }));
 
+const STORED_XAI_KEY: JudgeConfigView['keys'][number] = { vendor: 'x_ai', keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT, lastRejectedAt: null };
 const STORED_XAI: JudgeConfigView = {
   active: { vendor: 'x_ai', model: 'grok-4.6' },
-  keys: [{ vendor: 'x_ai', keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT }],
+  keys: [STORED_XAI_KEY],
 };
 
 const providerSelect = () => screen.getByLabelText('Provider');
@@ -172,6 +173,21 @@ describe('JudgeSettingsPage', () => {
 
     expect((await screen.findByText('xAI key', { selector: 'dt' })).nextElementSibling).toHaveTextContent(KEY_PREVIEW);
     expect(screen.getByText('Active model', { selector: 'dt' }).nextElementSibling).toHaveTextContent('grok-4.6');
+  });
+
+  it('says when the provider last refused a stored key', async () => {
+    startFakeWorker({ initial: { ...STORED_XAI, keys: [{ ...STORED_XAI_KEY, lastRejectedAt: UPDATED_AT }] } });
+    renderPage();
+
+    expect((await screen.findByText('Refused by provider', { selector: 'dt' })).nextElementSibling).toHaveTextContent('replace the key');
+  });
+
+  it('shows no refusal for a key the provider never refused', async () => {
+    startFakeWorker({ initial: STORED_XAI });
+    renderPage();
+
+    await screen.findByText('xAI key', { selector: 'dt' });
+    expect(screen.queryByText('Refused by provider')).toBeNull();
   });
 
   it('changes the model on the stored provider without asking for or sending a key', async () => {
@@ -313,7 +329,7 @@ describe('JudgeSettingsPage', () => {
   });
 
   it('removes a vendor\'s key after confirmation', async () => {
-    const { sent } = startFakeWorker({ initial: { active: { vendor: 'anthropic', model: MODEL }, keys: [{ vendor: 'anthropic', keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT }] } });
+    const { sent } = startFakeWorker({ initial: { active: { vendor: 'anthropic', model: MODEL }, keys: [{ vendor: 'anthropic', keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT, lastRejectedAt: null }] } });
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     renderPage();
 
@@ -334,7 +350,7 @@ describe('JudgeSettingsPage', () => {
     };
     const STORED_ANTHROPIC: JudgeConfigView = {
       active: { vendor: 'anthropic', model: MODEL },
-      keys: [{ vendor: 'anthropic', keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT }],
+      keys: [{ vendor: 'anthropic', keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT, lastRejectedAt: null }],
     };
     const UNSCHEDULED = /saved but does not run in the scheduled pipeline/;
 
@@ -414,7 +430,7 @@ describe('JudgeSettingsPage', () => {
   });
 
   it('sends nothing when the removal is not confirmed', async () => {
-    const { sent } = startFakeWorker({ initial: { active: { vendor: 'anthropic', model: MODEL }, keys: [{ vendor: 'anthropic', keyPreview: null, updatedAt: UPDATED_AT }] } });
+    const { sent } = startFakeWorker({ initial: { active: { vendor: 'anthropic', model: MODEL }, keys: [{ vendor: 'anthropic', keyPreview: null, updatedAt: UPDATED_AT, lastRejectedAt: null }] } });
     vi.spyOn(window, 'confirm').mockReturnValue(false);
     renderPage();
 

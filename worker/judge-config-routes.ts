@@ -23,7 +23,7 @@ import {
 import { requireOrgAdmin } from './admin-routes.js';
 import { internalError, parseRows, readJsonBody, unauthorized, type AppContext, type AppEnv } from './app-context.js';
 import { bearerToken } from './auth.js';
-import { postToReceiver, receiverAccess } from './receiver-client.js';
+import { CLIENT_IP_HEADER, postToReceiver, receiverAccess } from './receiver-client.js';
 import { db, logAuditEvent } from './supabase.js';
 import {
   ERR_FETCH_JUDGE_CONFIG,
@@ -32,6 +32,7 @@ import {
   ERR_JUDGE_CONFIG_CONFLICT,
   ERR_JUDGE_CONFIG_UNAVAILABLE,
   ERR_JUDGE_KEY_MISSING,
+  ERR_JUDGE_KEY_REJECTED,
   NO_RESPONSE_STATUS,
 } from './error-messages.js';
 
@@ -64,6 +65,7 @@ function isJudgeVendorId(vendor: string): vendor is JudgeVendorId {
 const RECEIVER_CONFLICT_MESSAGE: Record<string, string> = {
   JUDGE_KEY_MISSING: ERR_JUDGE_KEY_MISSING,
   JUDGE_CONFIG_CONFLICT: ERR_JUDGE_CONFIG_CONFLICT,
+  JUDGE_KEY_REJECTED: ERR_JUDGE_KEY_REJECTED,
 };
 
 /** This worker's wording for a receiver 409, or undefined for a code it does not word. */
@@ -94,7 +96,7 @@ async function forward(c: AppContext, action: string, fields: Record<string, unk
   const jwt = bearerToken(c);
   if (!jwt) return { ok: false, response: unauthorized(c) };
 
-  const res = await postToReceiver(access, { action, jwt, organization_id: c.get('orgId'), ...fields });
+  const res = await postToReceiver(access, { action, jwt, organization_id: c.get('orgId'), ...fields }, c.req.header(CLIENT_IP_HEADER));
   if (res?.status === HttpStatus.Ok) return { ok: true, body: await res.json().catch(() => null) };
   const refusal = res ? await passedThroughRefusal(c, res) : undefined;
   if (refusal) return { ok: false, response: refusal };
@@ -114,7 +116,7 @@ async function readJudgeConfigView(c: AppContext): Promise<JudgeConfigView | nul
       .eq('organization_id', orgId)
       .limit(1),
     db(c.env).from(JUDGE_KEYS_TABLE)
-      .select('provider,key_preview,updated_at')
+      .select('provider,key_preview,updated_at,last_rejected_at')
       .eq('organization_id', orgId)
       .order('provider'),
   ]);
@@ -125,10 +127,11 @@ async function readJudgeConfigView(c: AppContext): Promise<JudgeConfigView | nul
 
   return {
     active: activeRow ? { vendor: VENDOR_OF_PROVIDER[activeRow.provider], model: activeRow.model } : null,
-    keys: keyRows.map(({ provider, key_preview, updated_at }) => ({
+    keys: keyRows.map(({ provider, key_preview, updated_at, last_rejected_at }) => ({
       vendor: VENDOR_OF_PROVIDER[provider],
       keyPreview: key_preview,
       updatedAt: updated_at,
+      lastRejectedAt: last_rejected_at,
     })),
   };
 }
