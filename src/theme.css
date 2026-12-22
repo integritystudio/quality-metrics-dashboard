@@ -710,7 +710,7 @@ body {
 /* Session detail — stat item, stat value, stat label, vitals divider, frequency grid */
 /* ID display: subtle letter-spacing for session/trace ID labels */
 .ls-id { letter-spacing: var(--letter-spacing-id); }
-/* Issue callout — uses data-status="warning|critical" to drive colors via --s-* variables */
+/* Issue callout — uses data-status="healthy|warning|critical" to drive colors via --s-* variables */
 .issue-callout {
   border-left-color: var(--s-fg);
   background: var(--s-bg);

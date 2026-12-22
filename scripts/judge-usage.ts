@@ -65,6 +65,9 @@ export function addCallUsage(totals: CallUsageTotals, usage: JudgeTokenUsage): v
   addUsage(totals, usage);
 }
 
+const MEDIAN_QUANTILE = 0.5;
+const P90_QUANTILE = 0.9;
+
 /**
  * Median and p90 of the per-call input token counts in a {@link CallUsageTotals}.
  * Returns `undefined` when no calls were recorded. Rounds to the nearest integer.
@@ -72,10 +75,10 @@ export function addCallUsage(totals: CallUsageTotals, usage: JudgeTokenUsage): v
 export function inputTokenPercentiles(totals: CallUsageTotals): { median: number; p90: number } | undefined {
   const tokens = totals.perCallInputTokens;
   if (tokens.length === 0) return undefined;
-  const sorted = [...tokens].sort((a, b) => a - b);
+  const sorted = tokens.toSorted((a, b) => a - b);
   return {
-    median: Math.round(quantileSorted(sorted, 0.5) ?? 0),
-    p90: Math.round(quantileSorted(sorted, 0.9) ?? 0),
+    median: Math.round(quantileSorted(sorted, MEDIAN_QUANTILE) ?? 0),
+    p90: Math.round(quantileSorted(sorted, P90_QUANTILE) ?? 0),
   };
 }
 

@@ -328,6 +328,97 @@ describe('JudgeSettingsPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(FORBIDDEN_MESSAGE);
   });
 
+  it('confirms a saved key and names the new active judge, after the form remounts', async () => {
+    startFakeWorker({ initial: STORED_XAI });
+    renderPage();
+    await screen.findByText('A key is stored for xAI. Choosing another model keeps it.');
+
+    chooseAndSubmit('anthropic', MODEL, PROVIDER_KEY);
+
+    await screen.findByText('A key is stored for Anthropic. Choosing another model keeps it.');
+    expect(screen.getByText('Anthropic key saved')).toBeInTheDocument();
+    expect(screen.getByText(`The active judge is now ${MODEL} (Anthropic).`)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('confirms a model change without claiming a key was saved', async () => {
+    startFakeWorker({ initial: STORED_XAI });
+    renderPage();
+    await screen.findByText('A key is stored for xAI. Choosing another model keeps it.');
+
+    fireEvent.click(modelRadio('grok-4.20'));
+    submitForm();
+
+    expect(await screen.findByText('Judge model saved')).toBeInTheDocument();
+    expect(screen.queryByText(/key saved/)).toBeNull();
+  });
+
+  it('switches the active provider from a stored key, keeping both keys', async () => {
+    const { sent } = startFakeWorker({ initial: { ...STORED_XAI, keys: [{ ...STORED_XAI_KEY, vendor: 'anthropic' }, STORED_XAI_KEY] } });
+    renderPage();
+    // Only the inactive key offers the switch.
+    fireEvent.click(await screen.findByRole('button', { name: 'Make Anthropic the active provider' }));
+    expect(screen.queryByRole('button', { name: 'Make xAI the active provider' })).toBeNull();
+
+    expect(providerSelect()).toHaveValue('anthropic');
+    expect(providerSelect()).toHaveFocus();
+    fireEvent.click(modelRadio(MODEL));
+    submitForm();
+
+    expect(await screen.findByRole('button', { name: 'Make xAI the active provider' })).toBeInTheDocument();
+    expect(sent).toEqual([{ method: 'PUT', url: JUDGE_CONFIG_API_PATH, body: { provider: 'anthropic', model: MODEL } }]);
+    expect(screen.getByText('Active provider', { selector: 'dt' }).nextElementSibling).toHaveTextContent('Anthropic');
+    expect(screen.getByText(`The active judge is now ${MODEL} (Anthropic).`)).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Replace key' })).toHaveLength(2);
+  });
+
+  it('confirms a replaced key on its card', async () => {
+    startFakeWorker({ initial: STORED_XAI });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace key' }));
+    const replaceForm = await screen.findByRole('form', { name: 'Replace xAI key' });
+    fireEvent.change(keyInput(), { target: { value: PROVIDER_KEY } });
+    fireEvent.submit(replaceForm);
+
+    expect(await screen.findByText('xAI key replaced')).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'Replace xAI key' })).toBeNull();
+  });
+
+  it('names the key that failed to save, even after another provider is chosen', async () => {
+    startFakeWorker({ refuseWith: HttpStatus.Conflict });
+    renderPage();
+    await screen.findByText('No judge key is stored for this organization.');
+
+    chooseAndSubmit('openai', listJudgeModelGroups().find((group) => group.provider === 'openai')?.options[0]?.id ?? fail('an OpenAI model'), PROVIDER_KEY);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Saving the OpenAI key failed');
+    expect(screen.queryByText(/key saved/)).toBeNull();
+    fireEvent.change(providerSelect(), { target: { value: 'grok' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('Saving the OpenAI key failed');
+  });
+
+  it('says the key is being checked while the save runs', async () => {
+    startFakeWorker();
+    renderPage();
+    await screen.findByText('No judge key is stored for this organization.');
+    const answer = globalThis.fetch;
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') await held;
+      return answer(url, init);
+    });
+
+    chooseAndSubmit('anthropic', MODEL, PROVIDER_KEY);
+
+    expect(await screen.findByText(/Checking the key with Anthropic/)).toBeInTheDocument();
+    release();
+    // The refetch remounts the form; the confirmation must outlive the one that sent the save.
+    await screen.findByText('A key is stored for Anthropic. Choosing another model keeps it.');
+    expect(screen.getByText('Anthropic key saved')).toBeInTheDocument();
+    expect(screen.queryByText(/Checking the key/)).toBeNull();
+  });
+
   it('removes a vendor\'s key after confirmation', async () => {
     const { sent } = startFakeWorker({ initial: { active: { vendor: 'anthropic', model: MODEL }, keys: [{ vendor: 'anthropic', keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT, lastRejectedAt: null }] } });
     vi.spyOn(window, 'confirm').mockReturnValue(true);

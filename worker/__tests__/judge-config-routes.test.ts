@@ -265,7 +265,7 @@ describe(`PUT ${JUDGE_CONFIG_API_PATH}`, () => {
   it.each([
     ['JUDGE_KEY_MISSING', 'No key is stored for this provider; enter one'],
     ['JUDGE_CONFIG_CONFLICT', 'The judge changed while this was saving; reload and try again'],
-    ['JUDGE_KEY_REJECTED', 'The provider refused this key; check it and enter it again'],
+    ['JUDGE_KEY_REJECTED', 'The provider refused this key, so it was not saved. Your stored keys and active judge are unchanged. Check that the whole key was copied, that it is still active and that it belongs to this provider, then paste it again.'],
   ])('answers 409 in its own words for the receiver\'s %s', async (code, message) => {
     serve({ receiverStatus: HttpStatus.Conflict, receiverBody: { error: 'receiver wording', code } });
 

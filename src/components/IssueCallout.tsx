@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 type IssueCalloutProps = {
-  severity: 'warning' | 'critical';
+  severity: 'healthy' | 'warning' | 'critical';
   title: string;
   children: ReactNode;
 }
