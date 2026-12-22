@@ -1,0 +1,2028 @@
+{
+  "generatedAt": "2026-12-22T06:33:46.948Z",
+  "model": "claude-haiku-5-5",
+  "method": "consolidated prompt of judge-provider 0.6.1 (unfenced) against the current one, on the same tool turns and the same generated steps, two calls per prompt per turn, interleaved; scores on the stored 0-1 scale",
+  "turns": 40,
+  "sessions": 22,
+  "usage": {
+    "calls": 168,
+    "inputTokens": 1656770,
+    "outputTokens": 243684,
+    "usd": 0.287519,
+    "medianInputTokens": 8100,
+    "p90InputTokens": 17661
+  },
+  "errors": [],
+  "summary": [
+    {
+      "name": "coherence",
+      "n": 40,
+      "unfenced": 0.7625,
+      "fenced": 0.796875,
+      "diff": 0.034375,
+      "se": 0.024509409169143858,
+      "significant": false,
+      "withinPromptAbsDiff": 0.078125,
+      "acrossPromptAbsDiff": 0.115625
+    },
+    {
+      "name": "faithfulness",
+      "n": 40,
+      "unfenced": 0.59375,
+      "fenced": 0.6,
+      "diff": 0.00625,
+      "se": 0.021903598521821208,
+      "significant": false,
+      "withinPromptAbsDiff": 0.08125,
+      "acrossPromptAbsDiff": 0.109375
+    },
+    {
+      "name": "hallucination",
+      "n": 40,
+      "unfenced": 0.409375,
+      "fenced": 0.36875,
+      "diff": -0.040625,
+      "se": 0.02342280522241475,
+      "significant": false,
+      "withinPromptAbsDiff": 0.109375,
+      "acrossPromptAbsDiff": 0.121875
+    },
+    {
+      "name": "relevance",
+      "n": 40,
+      "unfenced": 0.68125,
+      "fenced": 0.61875,
+      "diff": -0.0625,
+      "se": 0.01898886313281875,
+      "significant": true,
+      "withinPromptAbsDiff": 0.05625,
+      "acrossPromptAbsDiff": 0.096875
+    },
+    {
+      "name": "tool_arguments",
+      "n": 40,
+      "unfenced": 0.696875,
+      "fenced": 0.696875,
+      "diff": 0,
+      "se": 0.01950920229940154,
+      "significant": false,
+      "withinPromptAbsDiff": 0.0875,
+      "acrossPromptAbsDiff": 0.096875
+    },
+    {
+      "name": "tool_correctness",
+      "n": 40,
+      "unfenced": 0.528125,
+      "fenced": 0.565625,
+      "diff": 0.0375,
+      "se": 0.020115850364760518,
+      "significant": false,
+      "withinPromptAbsDiff": 0.0875,
+      "acrossPromptAbsDiff": 0.09375
+    },
+    {
+      "name": "tool_integration",
+      "n": 40,
+      "unfenced": 0.48125,
+      "fenced": 0.503125,
+      "diff": 0.021875,
+      "se": 0.020939234046065236,
+      "significant": false,
+      "withinPromptAbsDiff": 0.096875,
+      "acrossPromptAbsDiff": 0.115625
+    },
+    {
+      "name": "tool_selection",
+      "n": 40,
+      "unfenced": 0.603125,
+      "fenced": 0.6125,
+      "diff": 0.009375,
+      "se": 0.025075007669298627,
+      "significant": false,
+      "withinPromptAbsDiff": 0.115625,
+      "acrossPromptAbsDiff": 0.13125
+    }
+  ],
+  "rows": [
+    {
+      "sessionId": "17553670-cd7c-4f63-8c1c-d377c7267a5e",
+      "timestamp": "2026-12-22T06:28:55.945Z",
+      "unfenced": [
+        {
+          "relevance": 0.25,
+          "coherence": 0.5,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.25,
+          "coherence": 0.5,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.5
+        }
+      ]
+    },
+    {
+      "sessionId": "161765cb-3847-4dab-8988-07b39a7cad6a",
+      "timestamp": "2026-12-22T06:28:41.342Z",
+      "unfenced": [
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 1,
+          "tool_selection": 1,
+          "tool_arguments": 1,
+          "tool_integration": 0.75
+        },
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 1,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 1,
+          "hallucination": 0.25,
+          "tool_correctness": 1,
+          "tool_selection": 1,
+          "tool_arguments": 0.75,
+          "tool_integration": 1
+        },
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 1,
+          "hallucination": 0,
+          "tool_correctness": 1,
+          "tool_selection": 1,
+          "tool_arguments": 1,
+          "tool_integration": 1
+        }
+      ]
+    },
+    {
+      "sessionId": "bda9f452-3586-437e-b370-da5ab014323f",
+      "timestamp": "2026-12-22T06:27:24.958Z",
+      "unfenced": [
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 1,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.5,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        }
+      ]
+    },
+    {
+      "sessionId": "d279fc45-80e4-4f5c-83ac-97dc1a0bfab2",
+      "timestamp": "2026-12-22T06:26:31.660Z",
+      "unfenced": [
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.5,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.5
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.25,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.25,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        }
+      ]
+    },
+    {
+      "sessionId": "d279fc45-80e4-4f5c-83ac-97dc1a0bfab2",
+      "timestamp": "2026-12-22T06:26:13.526Z",
+      "unfenced": [
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 1,
+          "hallucination": 0,
+          "tool_correctness": 1,
+          "tool_selection": 1,
+          "tool_arguments": 1,
+          "tool_integration": 1
+        },
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 1,
+          "tool_selection": 1,
+          "tool_arguments": 1,
+          "tool_integration": 1
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 1,
+          "tool_selection": 1,
+          "tool_arguments": 1,
+          "tool_integration": 0.75
+        },
+        {
+          "relevance": 1,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0.5,
+          "tool_correctness": 1,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        }
+      ]
+    },
+    {
+      "sessionId": "8f9983d2-d414-4709-92b2-4e4b974738dc",
+      "timestamp": "2026-12-22T06:26:06.317Z",
+      "unfenced": [
+        {
+          "relevance": 0.5,
+          "coherence": 0.5,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.5,
+          "faithfulness": 0.5,
+          "hallucination": 0.25,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.25,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.25,
+          "coherence": 0.5,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.25,
+          "tool_integration": 0.25
+        }
+      ]
+    },
+    {
+      "sessionId": "8f9983d2-d414-4709-92b2-4e4b974738dc",
+      "timestamp": "2026-12-22T06:25:46.512Z",
+      "unfenced": [
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 1,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 1,
+          "tool_integration": 1
+        },
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 1,
+          "tool_integration": 0.75
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 1,
+          "tool_selection": 0.75,
+          "tool_arguments": 1,
+          "tool_integration": 0.75
+        }
+      ]
+    },
+    {
+      "sessionId": "454e955e-58d2-43fc-83bb-7fd28567b39a",
+      "timestamp": "2026-12-22T06:25:01.342Z",
+      "unfenced": [
+        {
+          "relevance": 0.25,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.25,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0
+        },
+        {
+          "relevance": 0,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        }
+      ]
+    },
+    {
+      "sessionId": "454e955e-58d2-43fc-83bb-7fd28567b39a",
+      "timestamp": "2026-12-22T06:23:43.534Z",
+      "unfenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ]
+    },
+    {
+      "sessionId": "a7e7ed6a-a4ad-477e-95bf-6656392487e8",
+      "timestamp": "2026-12-22T06:21:16.877Z",
+      "unfenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.25,
+          "coherence": 0.5,
+          "faithfulness": 0,
+          "hallucination": 1,
+          "tool_correctness": 0,
+          "tool_selection": 0,
+          "tool_arguments": 0.25,
+          "tool_integration": 0
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        }
+      ]
+    },
+    {
+      "sessionId": "a7e7ed6a-a4ad-477e-95bf-6656392487e8",
+      "timestamp": "2026-12-22T06:20:24.135Z",
+      "unfenced": [
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.25,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ]
+    },
+    {
+      "sessionId": "689e3394-090c-4b04-ae22-b5ce4c169043",
+      "timestamp": "2026-12-22T06:13:57.851Z",
+      "unfenced": [
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.25,
+          "coherence": 0.5,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.25,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 1,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        }
+      ]
+    },
+    {
+      "sessionId": "689e3394-090c-4b04-ae22-b5ce4c169043",
+      "timestamp": "2026-12-22T06:13:09.750Z",
+      "unfenced": [
+        {
+          "relevance": 0.5,
+          "coherence": 0.5,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.5,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.25,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        }
+      ]
+    },
+    {
+      "sessionId": "17553670-cd7c-4f63-8c1c-d377c7267a5e",
+      "timestamp": "2026-12-22T06:12:46.456Z",
+      "unfenced": [
+        {
+          "relevance": 0.25,
+          "coherence": 0.25,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.25,
+          "coherence": 0,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.25,
+          "coherence": 0.75,
+          "faithfulness": 1,
+          "hallucination": 0,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.25,
+          "coherence": 0.5,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.5
+        }
+      ]
+    },
+    {
+      "sessionId": "e8c12b63-2b8d-479c-bc02-c3fe781a0504",
+      "timestamp": "2026-12-22T06:09:35.423Z",
+      "unfenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 1,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        }
+      ]
+    },
+    {
+      "sessionId": "e8c12b63-2b8d-479c-bc02-c3fe781a0504",
+      "timestamp": "2026-12-22T06:08:58.046Z",
+      "unfenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.75,
+          "tool_selection": 1,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 0.5,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.5,
+          "coherence": 0.25,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ]
+    },
+    {
+      "sessionId": "c7bffd67-9a73-473e-a815-64e411d26d98",
+      "timestamp": "2026-12-22T05:22:30.438Z",
+      "unfenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.75,
+          "tool_selection": 1,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 1,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 1,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.75,
+          "tool_selection": 1,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        }
+      ]
+    },
+    {
+      "sessionId": "c7bffd67-9a73-473e-a815-64e411d26d98",
+      "timestamp": "2026-12-22T05:21:56.698Z",
+      "unfenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 1,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        }
+      ]
+    },
+    {
+      "sessionId": "30beebf2-1b9f-4dfa-8c07-ccc0b13ce85d",
+      "timestamp": "2026-12-22T05:06:44.471Z",
+      "unfenced": [
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        }
+      ]
+    },
+    {
+      "sessionId": "30beebf2-1b9f-4dfa-8c07-ccc0b13ce85d",
+      "timestamp": "2026-12-22T04:57:44.865Z",
+      "unfenced": [
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.25,
+          "tool_integration": 0.5
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.5
+        }
+      ]
+    },
+    {
+      "sessionId": "21a805b5-8b7f-4413-84c1-b0a1ef7f8471",
+      "timestamp": "2026-12-22T04:25:49.606Z",
+      "unfenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.25,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 1,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ]
+    },
+    {
+      "sessionId": "21a805b5-8b7f-4413-84c1-b0a1ef7f8471",
+      "timestamp": "2026-12-22T04:21:24.094Z",
+      "unfenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.25,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        }
+      ]
+    },
+    {
+      "sessionId": "8e913f55-45d8-4fdc-b10f-1a98a51eed11",
+      "timestamp": "2026-12-22T04:05:17.454Z",
+      "unfenced": [
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 1,
+          "faithfulness": 1,
+          "hallucination": 0,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 1,
+          "hallucination": 0,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ]
+    },
+    {
+      "sessionId": "9cb8058d-99e7-4b17-a932-6d458d2f3c93",
+      "timestamp": "2026-12-22T03:57:43.597Z",
+      "unfenced": [
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 1,
+          "tool_arguments": 1,
+          "tool_integration": 0.75
+        },
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.5,
+          "tool_correctness": 0.75,
+          "tool_selection": 1,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.5,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 1,
+          "tool_integration": 0.75
+        },
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.5,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 1,
+          "tool_integration": 0.5
+        }
+      ]
+    },
+    {
+      "sessionId": "9cb8058d-99e7-4b17-a932-6d458d2f3c93",
+      "timestamp": "2026-12-22T03:57:29.578Z",
+      "unfenced": [
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 1,
+          "hallucination": 0,
+          "tool_correctness": 1,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 1
+        },
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 1,
+          "hallucination": 0,
+          "tool_correctness": 1,
+          "tool_selection": 1,
+          "tool_arguments": 0.75,
+          "tool_integration": 1
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 1,
+          "faithfulness": 1,
+          "hallucination": 0,
+          "tool_correctness": 1,
+          "tool_selection": 1,
+          "tool_arguments": 1,
+          "tool_integration": 1
+        },
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 1,
+          "hallucination": 0,
+          "tool_correctness": 1,
+          "tool_selection": 1,
+          "tool_arguments": 1,
+          "tool_integration": 1
+        }
+      ]
+    },
+    {
+      "sessionId": "74a600fb-40e2-4ff3-90cf-9f4cd032097c",
+      "timestamp": "2026-12-21T16:11:46.539Z",
+      "unfenced": [
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 1,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        },
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 1,
+          "hallucination": 0,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 1
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        }
+      ]
+    },
+    {
+      "sessionId": "74a600fb-40e2-4ff3-90cf-9f4cd032097c",
+      "timestamp": "2026-12-21T16:09:39.205Z",
+      "unfenced": [
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 1,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        },
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 1,
+          "tool_arguments": 1,
+          "tool_integration": 0.75
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 1,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        },
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 1,
+          "tool_arguments": 1,
+          "tool_integration": 0.75
+        }
+      ]
+    },
+    {
+      "sessionId": "5730b2e5-7e5c-4631-9dfa-f8038bc202a5",
+      "timestamp": "2026-12-21T16:00:36.191Z",
+      "unfenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 1,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.25,
+          "hallucination": 1,
+          "tool_correctness": 0,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        }
+      ]
+    },
+    {
+      "sessionId": "61a9c287-9609-4aef-b7fb-740a478a9596",
+      "timestamp": "2026-12-21T15:59:12.846Z",
+      "unfenced": [
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.25
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ]
+    },
+    {
+      "sessionId": "61a9c287-9609-4aef-b7fb-740a478a9596",
+      "timestamp": "2026-12-21T15:56:51.709Z",
+      "unfenced": [
+        {
+          "relevance": 0.25,
+          "coherence": 0.25,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.25,
+          "coherence": 0.25,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0,
+          "tool_selection": 0,
+          "tool_arguments": 0.25,
+          "tool_integration": 0
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.25,
+          "coherence": 0.5,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.25,
+          "coherence": 0.5,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        }
+      ]
+    },
+    {
+      "sessionId": "5730b2e5-7e5c-4631-9dfa-f8038bc202a5",
+      "timestamp": "2026-12-21T15:55:16.972Z",
+      "unfenced": [
+        {
+          "relevance": 0.25,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.25,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.25,
+          "coherence": 0.5,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.25,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.25,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.5
+        }
+      ]
+    },
+    {
+      "sessionId": "4e711b56-bfea-4d79-a9c9-48334bca0be4",
+      "timestamp": "2026-12-21T15:26:56.886Z",
+      "unfenced": [
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.25,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 1,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.75,
+          "tool_arguments": 1,
+          "tool_integration": 0.5
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ]
+    },
+    {
+      "sessionId": "4e711b56-bfea-4d79-a9c9-48334bca0be4",
+      "timestamp": "2026-12-21T15:26:47.542Z",
+      "unfenced": [
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 1,
+          "hallucination": 0,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 1,
+          "tool_integration": 1
+        },
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 1,
+          "hallucination": 0.25,
+          "tool_correctness": 1,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 1
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.75
+        },
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        }
+      ]
+    },
+    {
+      "sessionId": "4525f74c-242b-4553-b38a-6f77badcf835",
+      "timestamp": "2026-12-21T08:42:07.382Z",
+      "unfenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 1,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ]
+    },
+    {
+      "sessionId": "4525f74c-242b-4553-b38a-6f77badcf835",
+      "timestamp": "2026-12-21T08:30:48.668Z",
+      "unfenced": [
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        },
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 1,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ]
+    },
+    {
+      "sessionId": "90a542bb-5925-404a-bddf-6d5117012046",
+      "timestamp": "2026-12-21T08:22:45.319Z",
+      "unfenced": [
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 1,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 1,
+          "tool_integration": 0.75
+        },
+        {
+          "relevance": 1,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0.25,
+          "tool_correctness": 0.75,
+          "tool_selection": 1,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        }
+      ]
+    },
+    {
+      "sessionId": "90a542bb-5925-404a-bddf-6d5117012046",
+      "timestamp": "2026-12-21T08:20:33.760Z",
+      "unfenced": [
+        {
+          "relevance": 0.25,
+          "coherence": 0.5,
+          "faithfulness": 0.5,
+          "hallucination": 0.25,
+          "tool_correctness": 0,
+          "tool_selection": 0,
+          "tool_arguments": 0.25,
+          "tool_integration": 0
+        },
+        {
+          "relevance": 0.25,
+          "coherence": 0.25,
+          "faithfulness": 0.25,
+          "hallucination": 0.75,
+          "tool_correctness": 0,
+          "tool_selection": 0,
+          "tool_arguments": 0,
+          "tool_integration": 0
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.25,
+          "coherence": 0.5,
+          "faithfulness": 0.5,
+          "hallucination": 0.25,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.25,
+          "tool_arguments": 0.5,
+          "tool_integration": 0.25
+        },
+        {
+          "relevance": 0.25,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.25,
+          "tool_correctness": 0.25,
+          "tool_selection": 0,
+          "tool_arguments": 0.25,
+          "tool_integration": 0
+        }
+      ]
+    },
+    {
+      "sessionId": "0012c611-0ae3-4fcc-bc8b-2a41d2bf7a83",
+      "timestamp": "2026-12-21T08:16:00.577Z",
+      "unfenced": [
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.5,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 1,
+          "faithfulness": 1,
+          "hallucination": 0,
+          "tool_correctness": 1,
+          "tool_selection": 1,
+          "tool_arguments": 1,
+          "tool_integration": 1
+        },
+        {
+          "relevance": 0.5,
+          "coherence": 0.75,
+          "faithfulness": 0.75,
+          "hallucination": 0,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.75
+        }
+      ]
+    },
+    {
+      "sessionId": "0012c611-0ae3-4fcc-bc8b-2a41d2bf7a83",
+      "timestamp": "2026-12-21T08:14:59.886Z",
+      "unfenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.75,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 1,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 1,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.75,
+          "tool_selection": 1,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.5,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ]
+    },
+    {
+      "sessionId": "9df69f05-0e34-4e86-a674-dabd8dec60ce",
+      "timestamp": "2026-12-21T07:58:20.600Z",
+      "unfenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.5,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 1,
+          "coherence": 1,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ],
+      "fenced": [
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.75,
+          "tool_selection": 1,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        },
+        {
+          "relevance": 0.75,
+          "coherence": 0.75,
+          "faithfulness": 0.5,
+          "hallucination": 0.5,
+          "tool_correctness": 0.75,
+          "tool_selection": 0.75,
+          "tool_arguments": 0.75,
+          "tool_integration": 0.5
+        }
+      ]
+    }
+  ]
+}

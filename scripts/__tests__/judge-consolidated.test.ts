@@ -1,4 +1,5 @@
 import { JUDGE_METRIC_NAMES, JUDGE_PRODUCERS, TOOL_CORRECTNESS_CRITERIA, type GenerateOptions, type LLMProvider } from 'observability-toolkit-judge-provider';
+import { turnJudgedKey } from 'observability-toolkit-judge-provider/evaluation-record';
 import { describe, it, expect, beforeEach, beforeAll, afterAll, vi } from 'vitest';
 import {
   createAnthropicConsolidatedProvider,
@@ -531,7 +532,7 @@ describe('evaluateTurnConsolidated', () => {
     const records = await evaluateTurnConsolidated(judgeOver(createFakeProvider({})), turn, new Set(), { criteria });
 
     expect(records.map(r => r.judgeModel)).toEqual(PLAIN_CRITERIA.map(() => OTHER_JUDGE_MODEL));
-    const judged = new Set(records.map(r => defined(r.stableEvaluationKey)));
+    const judged = new Set(records.map(r => turnJudgedKey(turn, r.evaluationName, defined(r.judgeModel))));
     expect(selectCriteria(turn, judged, criteria).recordNames).toEqual([]);
   });
 
