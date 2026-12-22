@@ -105,10 +105,10 @@ const NO_PREVIEW = 'stored';
 
 /** Where a save was made: the model form, or one vendor's Replace key form. Its confirmation shows there. */
 type SaveSource = 'judge' | JudgeVendorId;
-/** The last successful save. `orgId` keeps it from showing after a switch to another org. */
-type SavedNotice = { orgId: string | null; source: SaveSource; title: string; detail: string };
+/** The last successful save. */
+type SavedNotice = { source: SaveSource; title: string; detail: string };
 /** A stored key's "Make active" click: opens the model form on that vendor. `click` tells repeated clicks apart. */
-type ActivateRequest = { orgId: string | null; vendor: JudgeVendorId; click: number };
+type ActivateRequest = { vendor: JudgeVendorId; click: number };
 type SavedMessage = Pick<SavedNotice, 'title' | 'detail'>;
 
 /** The confirmation for a model save. It never says the provider accepted the key: a save whose key check was inconclusive also succeeds. */
@@ -367,6 +367,55 @@ function keyNotice(provider: JudgeProvider, storedVendors: JudgeVendorId[], repl
 }
 
 /**
+ * The model form's outcome: a form error, or the state of the last save. It names what was sent,
+ * not what the form shows now: the provider can be changed after a failed save.
+ */
+function JudgeSaveStatus({ sent, isPending, error, formError, saved }: {
+  sent: SetJudgeConfigRequest | undefined;
+  isPending: boolean;
+  error: Error | null;
+  formError: string | null;
+  saved: SavedMessage | null;
+}) {
+  if (formError) return <div className="text-xs text-critical" role="alert">{formError}</div>;
+  if (!sent) return <SaveStatus pending={null} failure={null} saved={saved} />;
+  const label = PROVIDER_LABELS[sent.provider];
+  const sentKey = sent.apiKey !== undefined;
+  return (
+    <SaveStatus
+      pending={isPending ? savingText(label, sentKey) : null}
+      failure={error && { title: saveFailedTitle(label, sentKey), message: error.message }}
+      saved={saved}
+    />
+  );
+}
+
+/** The free-text model id, for a model the list does not offer. */
+function CustomModelField({ id, provider, value, onChange, disabled }: {
+  id: string;
+  provider: JudgeProvider;
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+}) {
+  return (
+    <div className="settings-form__field text-xs">
+      <label htmlFor={id} className="field-label text-muted">Model id</label>
+      <input
+        id={id}
+        className="form-input mono"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={MODEL_PLACEHOLDERS[provider]}
+        autoComplete="off"
+        spellCheck={false}
+        disabled={disabled}
+      />
+    </div>
+  );
+}
+
+/**
  * Form to set the active judge model and, when the provider has no stored key, store one too.
  * Defaults to the active vendor's provider so the model list opens on the current judge's vendor,
  * or to `activating`, the stored key the user asked to make active; the form then takes focus.
@@ -385,9 +434,6 @@ function JudgeKeyForm({ storedVendors, activeVendor, activating, saved, onStart,
     onStart,
     onSaved: (body) => onSaved('judge', judgeSavedMessage(body)),
   });
-  // What was sent, not what the form shows now: the provider can be changed after a failed save.
-  const sentLabel = PROVIDER_LABELS[save.variables?.provider ?? 'anthropic'];
-  const sentKey = save.variables?.apiKey !== undefined;
   const groups = useMemo(() => listJudgeModelGroups(), []);
   const [choice, setChoice] = useState(NO_MODEL);
   const initialVendor = activating ?? activeVendor;
@@ -486,72 +532,67 @@ function JudgeKeyForm({ storedVendors, activeVendor, activating, saved, onStart,
           <span id={ids.priceNotice} className="text-muted">{MODEL_PRICE_NOTICE}</span>
           <UnscheduledListNotice id={ids.batchNotice} provider={provider} shown={hasUnscheduledModel} />
         </fieldset>
-        {isOther && (
-          <div className="settings-form__field text-xs">
-            <label htmlFor={ids.model} className="field-label text-muted">Model id</label>
-            <input
-              id={ids.model}
-              className="form-input mono"
-              value={customModel}
-              onChange={(e) => setCustomModel(e.target.value)}
-              placeholder={MODEL_PLACEHOLDERS[provider]}
-              autoComplete="off"
-              spellCheck={false}
-              disabled={save.isPending}
-            />
-          </div>
-        )}
+        {isOther && <CustomModelField id={ids.model} provider={provider} value={customModel} onChange={setCustomModel} disabled={save.isPending} />}
         <div>
           <button className="btn-sm" type="submit" disabled={save.isPending}>Save as active judge</button>
         </div>
-        {formError && <div className="text-xs text-critical" role="alert">{formError}</div>}
-        <SaveStatus
-          pending={save.isPending ? savingText(sentLabel, sentKey) : null}
-          failure={!formError && save.error ? { title: saveFailedTitle(sentLabel, sentKey), message: save.error.message } : null}
-          saved={formError ? null : saved}
-        />
+        <JudgeSaveStatus sent={save.variables} isPending={save.isPending} error={save.error} formError={formError} saved={saved} />
       </form>
     </div>
   );
 }
 
-export function JudgeSettingsPage() {
+/** The loaded page. Keyed by org, so a confirmation or an open form never carries over to another org. */
+function JudgeSettings({ view }: { view: JudgeConfigView }) {
   const [replacingVendor, setReplacingVendor] = useState<JudgeVendorId | undefined>(undefined);
-  const orgId = useOrgOptional()?.activeOrgId ?? null;
-  const [notice, setNotice] = useState<SavedNotice | null>(null);
-  const saved = notice?.orgId === orgId ? notice : null;
-  const [activateRequest, setActivateRequest] = useState<ActivateRequest | null>(null);
-  const activating = activateRequest?.orgId === orgId ? activateRequest : null;
+  const [saved, setSaved] = useState<SavedNotice | null>(null);
+  const [activating, setActivating] = useState<ActivateRequest | null>(null);
+  const activeVendor = view.active?.vendor;
+  const storedVendors = view.keys.map((k) => k.vendor);
+  const clearSaved = () => setSaved(null);
+  const showSaved = (source: SaveSource, message: SavedMessage) => setSaved({ source, ...message });
   const activate = (vendor: JudgeVendorId) => {
-    setNotice(null);
-    setActivateRequest((last) => ({ orgId, vendor, click: (last?.click ?? 0) + 1 }));
+    clearSaved();
+    setActivating((last) => ({ vendor, click: (last?.click ?? 0) + 1 }));
   };
-  const clearNotice = () => setNotice(null);
-  const showSaved = (source: SaveSource, message: SavedMessage) => setNotice({ orgId, source, ...message });
+
+  return (
+    <>
+      <ActiveJudge active={view.active} />
+      <StoredKeys
+        keys={view.keys}
+        activeVendor={activeVendor}
+        replacingVendor={replacingVendor}
+        onActivate={activate}
+        onReplace={setReplacingVendor}
+        onCloseReplace={() => setReplacingVendor(undefined)}
+        saved={saved}
+        onStart={clearSaved}
+        onSaved={showSaved}
+      />
+      <JudgeKeyForm
+        key={`${storedVendors.join(',')}:${activating?.click ?? 0}`}
+        storedVendors={storedVendors}
+        activeVendor={activeVendor}
+        activating={activating?.vendor}
+        saved={saved?.source === 'judge' ? saved : null}
+        onStart={clearSaved}
+        onSaved={showSaved}
+      />
+    </>
+  );
+}
+
+export function JudgeSettingsPage() {
+  const orgId = useOrgOptional()?.activeOrgId ?? null;
   const { data, isLoading, error } = useApiQuery<unknown, JudgeConfigView>(JUDGE_QUERY_KEY, () => JUDGE_CONFIG_API_PATH, {
     select: (raw) => JudgeConfigViewSchema.parse(raw),
   });
 
-  const storedVendors = data?.keys.map((k) => k.vendor) ?? [];
-
   return (
     <PageShell isLoading={isLoading} error={error} skeletonHeight={SKELETON_HEIGHT_MD}>
       <DetailPageHeader title="Judge Model" />
-      {data && <ActiveJudge active={data.active} />}
-      {data && (
-        <StoredKeys
-          keys={data.keys}
-          activeVendor={data.active?.vendor}
-          replacingVendor={replacingVendor}
-          onActivate={activate}
-          onReplace={setReplacingVendor}
-          onCloseReplace={() => setReplacingVendor(undefined)}
-          saved={saved}
-          onStart={clearNotice}
-          onSaved={showSaved}
-        />
-      )}
-      {data && <JudgeKeyForm key={`${storedVendors.join(',')}:${activating?.click ?? 0}`} storedVendors={storedVendors} activeVendor={data.active?.vendor} activating={activating?.vendor} saved={saved?.source === 'judge' ? saved : null} onStart={clearNotice} onSaved={showSaved} />}
+      {data && <JudgeSettings key={orgId} view={data} />}
     </PageShell>
   );
 }

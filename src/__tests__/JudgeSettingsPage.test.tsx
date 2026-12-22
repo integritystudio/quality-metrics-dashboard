@@ -413,7 +413,9 @@ describe('JudgeSettingsPage', () => {
 
     expect(await screen.findByText(/Checking the key with Anthropic/)).toBeInTheDocument();
     release();
-    expect(await screen.findByText('Anthropic key saved')).toBeInTheDocument();
+    // The refetch remounts the form; the confirmation must outlive the one that sent the save.
+    await screen.findByText('A key is stored for Anthropic. Choosing another model keeps it.');
+    expect(screen.getByText('Anthropic key saved')).toBeInTheDocument();
     expect(screen.queryByText(/Checking the key/)).toBeNull();
   });
 
