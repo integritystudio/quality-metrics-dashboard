@@ -63,6 +63,42 @@ dashboard.pipeline.read | dashboard.compliance.read | dashboard.admin
 
 `dashboard.admin` passes every `hasPermission` check. `allowedViews` is derived server-side (`viewsForPermissions`), strictly from `dashboard.executive`/`operator`/`auditor` — no admin shortcut, so an org `admin` gets `[]` views but keeps data-route access.
 
+### Intended design: global roles and org memberships
+
+**Status: owner decision, 2026-12-22. (A) is not built; (B) is how the Worker already behaves.** Everything else in this document describes what the code does today.
+
+**(A) Global roles (`user_roles` → `roles.permissions`) are only assignable to internal users, meaning Integrity Studio employees, and the permissions they grant apply across all orgs.** Customers get their access from `organization_memberships.role` alone.
+
+**(B) Org membership permissions only apply within that org.** A role in one org grants nothing in any other: an `owner` of org X who is a `member` of org Y has only `dashboard.read` while Y is active. Only a global role under (A) reaches across orgs.
+
+The Worker does (B) today: `orgGrant` (`worker/auth.ts`) reads the active org's membership alone, and the org-admin routes act on `session.activeOrgId`, never on an org the client names in a path or body. One gap: `fetchGrants` does not check `organization_memberships.status`, so a membership that is suspended but not deleted still grants its permissions in that org.
+
+(A) replaces the org-scoping plan's rule that permissions derive only from the active org's membership (parent `docs/roadmap/org-scoped-multi-tenancy.md`).
+
+For global roles:
+
+| | Today | Intended |
+|---|---|---|
+| Who holds a global role | Every user: the `on_user_created` trigger and API-key provisioning both assign `provisioned-dashboard-viewer` | Internal users only |
+| Who can be given one | Anyone; the assign route checks that the caller is staff, not who the target is | Internal users only; any other target is refused |
+| What it grants | Nothing; only its name is shown | Its `roles.permissions` |
+| Where it applies | Nowhere | Every org, with or without a membership there |
+
+**What (A) has to change, in this order.** 🔴 Enforcing global permissions before steps 1 to 3 are done would give existing customers nine permissions in every other customer's org.
+
+1. **Define "internal" in one place.** Nothing records it today; `STAFF_USER_IDS` is the nearest thing, and it means owner access everywhere.
+2. **Stop assigning global roles to customers:** the `assign_default_role()` trigger (IntegrityLandingPage migrations), and in the parent's `services/api-provisioning-receiver`, `grantDashboardAccess` and `scripts/seed-dashboard-viewer-role.ts`.
+3. **Remove the `user_roles` rows customers already hold**, and refuse new ones for non-internal users. A database constraint or trigger covers every writer; a check in `POST /api/admin/users/:userId/roles` covers only that route.
+4. **Enforce the grants in `worker/auth.ts`:** use `roles.permissions` (already fetched, then dropped), let holders enter any org, and stop refusing holders who have no membership. Check again there that the holder is internal, so a stray row grants nothing. Accept only the ten known permissions, since the column takes any string.
+5. **Update what assumes the old rule:** the integration tests give their test user the global `e2e-dashboard-reader` role, and `src/lib/org-rbac.ts` and `AdminPage.tsx` describe `user_roles` as legacy.
+
+**Open questions**
+
+- What marks a user as internal: a list, a database column, or membership of an Integrity Studio org? An email domain alone is weak unless the address is verified.
+- Do global roles replace `STAFF_USER_IDS`, or sit beside it? api-gateway keeps its own copy of that list for `/admin/customers`.
+- When a user has both a global role and a membership, do they get the permissions of both combined?
+- May a global role carry `dashboard.admin`? It would allow changing members, judge settings and privacy settings in every customer's org.
+
 ### Protected Routes
 
 | Route | Required permission |
