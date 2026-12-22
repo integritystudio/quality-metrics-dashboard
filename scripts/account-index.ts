@@ -26,6 +26,7 @@
  * here (`local-stamps.ts`), by `ship-turn-content`.
  */
 
+import { startedInWindow } from 'observability-toolkit-turn-content';
 import { asHrTime, hrtToMs, type HrTime } from './hrt.js';
 import { pushTo } from './collections.js';
 import { SESSION_ATTRIBUTES } from '../../src/lib/otel/constants-otel.js';
@@ -201,7 +202,6 @@ export function turnSpan(
 
 /** A session's spans in `[fromMs, toMs)`, in start order. */
 function spansInTurn(index: AccountIndex, sessionId: string, fromMs: number, toMs: number): SessionSpan[] {
-  if (!Number.isFinite(fromMs)) return [];
-  const spans = index.sessionSpans.get(sessionId) ?? [];
-  return spans.filter((s) => s.atMs >= fromMs && s.atMs < toMs);
+  const window = { startMs: fromMs, endMs: toMs };
+  return (index.sessionSpans.get(sessionId) ?? []).filter(({ atMs }) => startedInWindow(atMs, window));
 }
