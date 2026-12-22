@@ -13,6 +13,7 @@ import {
   useAdminBillingStatus,
   useAdminEntitlements,
   useAdminOrgDirectory,
+  useChangeAdminPlan,
   useAdminQuotaStatus,
   useAdminUsageQuota,
   useAdminUsageSummary,
@@ -34,7 +35,7 @@ import { TEST_ACCESS_TOKEN, makeQueryWrapper } from './support/query-harness.js'
 import { startFakeGateway } from './support/fake-gateway.js';
 import { BILLING_ACTIVE, ORG_A, ORG_B, QUOTA_GROWTH, QUOTA_UNINITIALIZED, USAGE_SUMMARY } from './support/admin-customer-fixtures.js';
 import { assertDefined, defined } from './support/defined.js';
-import { HttpStatus } from '../lib/http-constants.js';
+import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../lib/http-constants.js';
 
 /** A staff session with an active org, so the X-Org-Id choke point has a value it could send. */
 const STAFF_SESSION: AppSession = {
@@ -131,6 +132,19 @@ describe('what the hooks send', () => {
     const [observer] = defined(query).observers;
     expect(defined(observer).options.refetchInterval).toBe(USAGE_POLL_INTERVAL_MS);
     expect(USAGE_POLL_INTERVAL_MS).toBe(EXPECTED_USAGE_POLL_INTERVAL_MS);
+  });
+});
+
+describe('useChangeAdminPlan', () => {
+  it('posts JSON with the bearer token and no X-Org-Id', async () => {
+    const gateway = startFakeGateway({ changePlan: () => ({}), billing: () => ({ ...BILLING_ACTIVE, current_plan: 'starter' }) });
+    const { result } = renderHook(() => ({ change: useChangeAdminPlan(ORG_A.id), billing: useAdminBillingStatus(ORG_A.id) }), makeWrapper());
+
+    await expect(result.current.change.mutateAsync('starter')).resolves.toEqual({ plan: 'starter', applied: true });
+
+    const [request] = gateway.requestsFor('changePlan');
+    expect(request).toMatchObject({ url: `${API_GATEWAY_URL}/v1/admin/orgs/${ORG_A.id}/plan`, body: { plan: 'starter' } });
+    expect(defined(request).headers).toEqual({ Authorization: `Bearer ${TEST_ACCESS_TOKEN}`, [CONTENT_TYPE_HEADER]: ContentType.Json });
   });
 });
 

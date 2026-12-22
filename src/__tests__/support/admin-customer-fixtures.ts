@@ -66,3 +66,19 @@ export const ENTITLEMENTS_GROWTH = {
 };
 
 export const ENTITLEMENTS_EMPTY = { org_id: ORG_A.id, entitlements: {} };
+
+const usd = (amount: number, seats = 1, extra_seat_amount: number | null = null) =>
+  ({ currency: 'usd', interval: 'month', amount, seats, extra_seat_amount });
+
+/** `handleAdminOrgPlan`'s answer for an org on growth with a live subscription. */
+export const PLAN_GROWTH = {
+  org_id: ORG_A.id,
+  current_plan: 'growth',
+  subscription: { status: 'active', current_period_end: '2027-01-15T12:00:00+00:00', cancel_at_period_end: false },
+  can_change_plan: true,
+  plans: [
+    { key: 'starter', display_name: 'Starter', monthly_units: 10000, requests_per_minute: 10, data_retention_days: 30, purchasable: true, price: usd(0) },
+    { key: 'growth', display_name: 'Growth', monthly_units: 500000, requests_per_minute: 60, data_retention_days: 90, purchasable: true, price: usd(7900) },
+    { key: 'enterprise', display_name: 'Enterprise', monthly_units: null, requests_per_minute: 600, data_retention_days: 365, purchasable: true, price: usd(30000, 6, 5000) },
+  ],
+};

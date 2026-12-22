@@ -1,16 +1,14 @@
 /**
  * Billing Status (ADMIN-CV-BILLING): the Flutter `BillingStatusPage`
- * (lib/pages/billing_status_page.dart) for any org. The customer's call to action opens
- * Stripe; here it is a read-only label, since the admin view never mutates. The endpoint
- * sends no `plan_display_name`, `current_period_end` or `cancel_at_period_end` today, so
- * the card is titled "Plan" and renews on "—" for every org, as it does for the customer;
- * the fields are parsed so the page follows the gateway when it adds them.
+ * (lib/pages/billing_status_page.dart) for any org, plus the staff plan card. The
+ * customer's call to action opens Stripe as the customer; here it is a read-only label.
  */
 import type { ReactNode } from 'react';
 import { useAdminBillingStatus } from '../../hooks/useAdminCustomer.js';
 import { billingStatusBadge, formatRenewalDate } from '../../lib/admin-customer.js';
 import { ADMIN_VIEW, CUSTOMER_VIEW } from '../../lib/admin-customer-strings.js';
 import { routes } from '../../lib/routes.js';
+import { AdminPlanCard } from '../../components/admin-customer/AdminPlanCard.js';
 import { CustomerPageScaffold } from '../../components/admin-customer/CustomerPageScaffold.js';
 import { CustomerCard, CustomerCardActions, CustomerErrorCard, CustomerRow, StatusPill } from '../../components/admin-customer/CustomerCard.js';
 
@@ -24,7 +22,7 @@ function billingCtaLabel(data: BillingData, isContractBilled: boolean): string |
   return data.hasBillingAccount ? text.manageBilling : text.choosePlan;
 }
 
-/** `planDisplayName.isNotEmpty ? planDisplayName : 'Plan'`: the endpoint sends none today. */
+/** `planDisplayName.isNotEmpty ? planDisplayName : 'Plan'`. */
 function billingCardTitle(data: BillingData): string {
   if (data !== undefined && data.planDisplayName.length > 0) return data.planDisplayName;
   return text.defaultCardTitle;
@@ -78,6 +76,8 @@ export function AdminCustomerBillingPage({ orgId }: { orgId: string }) {
           </CustomerCardActions>
         </CustomerCard>
       )}
+      {/* Keyed by org, so a choice, a confirmation or a result never carries over to another one. */}
+      <AdminPlanCard key={orgId} orgId={orgId} cancelScheduled={data?.cancelAtPeriodEnd ?? false} />
     </CustomerPageScaffold>
   );
 }

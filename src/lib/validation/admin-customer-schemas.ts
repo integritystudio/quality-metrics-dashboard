@@ -124,3 +124,50 @@ export const QuotaStatusSchema = z.object({
   uninitialized: raw.status === 'uninitialized',
 }));
 export type QuotaStatusData = z.infer<typeof QuotaStatusSchema>;
+
+const planPriceSchema = z.object({
+  currency: z.string(),
+  interval: z.string().nullable(),
+  /** In the currency's minor unit, for `seats` seats. */
+  amount: z.number(),
+  seats: z.number(),
+  extra_seat_amount: z.number().nullable(),
+}).transform(({ extra_seat_amount, ...raw }) => ({ ...raw, extraSeatAmount: extra_seat_amount }));
+export type PlanPrice = z.infer<typeof planPriceSchema>;
+
+/**
+ * `GET /v1/admin/orgs/:id/plan`. Staff only, so there is no Dart model to follow and no
+ * defaults: a payload missing a field fails the read rather than offer a wrong change.
+ */
+export const AdminPlanSchema = z.object({
+  current_plan: z.string(),
+  subscription: z.object({ status: z.string() }).nullable(),
+  can_change_plan: z.boolean(),
+  plans: z.array(z.object({
+    key: z.string(),
+    display_name: z.string(),
+    monthly_units: z.number().nullable(),
+    requests_per_minute: z.number().nullable(),
+    data_retention_days: z.number().nullable(),
+    purchasable: z.boolean(),
+    price: planPriceSchema.nullable(),
+  }).transform((raw) => ({
+    key: raw.key,
+    displayName: raw.display_name,
+    monthlyUnits: raw.monthly_units,
+    requestsPerMinute: raw.requests_per_minute,
+    dataRetentionDays: raw.data_retention_days,
+    purchasable: raw.purchasable,
+    price: raw.price,
+  }))),
+}).transform((raw) => ({
+  currentPlan: raw.current_plan,
+  subscriptionStatus: raw.subscription?.status ?? null,
+  canChangePlan: raw.can_change_plan,
+  plans: raw.plans,
+}));
+export type AdminPlanData = z.infer<typeof AdminPlanSchema>;
+export type AdminPlanOption = AdminPlanData['plans'][number];
+
+/** The gateway's refusal envelope, `{ error: { message } }`. */
+export const GatewayRefusalSchema = z.object({ error: z.object({ message: z.string().min(1) }) });
