@@ -20,7 +20,6 @@ import {
   normalizeScore,
   toOTelRecord,
   EVAL_SCORE_PRECISION,
-  LEGACY_EVALUATOR_TYPE_ATTR,
   legacyEvaluatorTypeField,
   type EvalRecord,
 } from '../eval-record.js';
@@ -387,7 +386,8 @@ describe('toOTelRecord', () => {
   it('no longer writes the two overloaded gen_ai evaluator keys', () => {
     const attrs = attributesOf(makeEvalRecord());
 
-    expect(attrs[LEGACY_EVALUATOR_TYPE_ATTR]).toBeUndefined();
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- asserting the retired key is not written
+    expect(attrs[GENAI_EVALUATION_ATTRIBUTES.EVALUATOR_TYPE]).toBeUndefined();
     expect(attrs[GENAI_EVALUATION_ATTRIBUTES.EVALUATOR]).toBeUndefined();
   });
 

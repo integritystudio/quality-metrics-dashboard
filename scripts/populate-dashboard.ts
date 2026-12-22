@@ -7,14 +7,17 @@
  *   0. hook-gap-check      → flags background sessions whose turns ran without hooks
  *                            (local transcripts, read-only; skipped by `--skip-judge`,
  *                            `--skip-hook-gap-check` skips it)
- *   1. derive-evaluations  → rule-based (tool_correctness, evaluation_latency, task_completion,
- *                            handoff_correctness) plus the five agent heuristics from local transcripts
+ *   1. derive-evaluations  → the five agent heuristics from local transcripts
  *                            over the cloud's last 7 days of spans, the last 2 days
- *                            POSTed to ingest (`--days=7 --post-days=2`)
+ *                            POSTed to ingest (`--days=7 --post-days=2`); with
+ *                            `--derive-rules` also the rule metrics (tool_correctness,
+ *                            evaluation_latency, task_completion, handoff_correctness) and
+ *                            calibration, which the parent's derive Workflow owns
  *   2. ship-turn-content   → redacted turn text from this machine's transcripts,
  *                            POSTed to ingest per account over the judge's scope
- *                            (runs with the judge; `--skip-ship-turns` skips it)
- *   3. judge-evaluations   → LLM-based (relevance, coherence, faithfulness, hallucination)
+ *                            (`--skip-judge` and `--skip-ship-turns` skip it)
+ *   3. judge-evaluations   → only with `--judge`, since the parent's judge Workflow scores
+ *                            the same turns: LLM-based (relevance, coherence, faithfulness, hallucination)
  *                            over turns the cloud lists for the last 7 days
  *                            (`--days=7`), POSTed to ingest
  *
@@ -22,24 +25,27 @@
  * as log events through the span shipper.
  *
  * Usage:
- *   npm run populate                          # full pipeline (needs LLM_JUDGE_ANTHROPIC_KEY or ANTHROPIC_API_KEY; exits 1 without one)
+ *   npm run populate                          # hook gaps, agent heuristics, turn shipping; spends nothing
+ *   npm run populate -- --judge               # and the local judge (needs LLM_JUDGE_ANTHROPIC_KEY or ANTHROPIC_API_KEY; exits 1 without one)
+ *   npm run populate -- --derive-rules        # and derive's rule metrics; overwrites the Workflow's meta:calibration
  *   npm run populate -- --dry-run             # preview only, no writes
- *   npm run populate -- --skip-judge          # rule-based only
- *   npm run populate -- --skip-judge-scoring  # everything but the judge itself: turns are still shipped, for a judge that runs elsewhere
- *   npm run populate -- --skip-derive-rules   # derive posts the agent heuristics only (the rule metrics are the Workflow's)
- *   npm run populate -- --limit 5             # judge at most 5 turns
- *   npm run populate -- --batch               # judge through the Message Batches API (half price, unattended)
- *   npm run populate -- --per-criterion       # one call per criterion (~10x cost, opt-out of consolidated)
- *   npm run populate -- --judge-model <id>    # judge with <id> instead of the default (or JUDGE_MODEL)
- *   npm run populate -- --judge-days=30       # judge turns from the last 30 days instead of 7
+ *   npm run populate -- --skip-judge          # derive only
+ *   npm run populate -- --judge --limit 5     # judge at most 5 turns
+ *   npm run populate -- --judge --batch       # judge through the Message Batches API (half price, unattended)
+ *   npm run populate -- --judge --per-criterion # one call per criterion (~10x cost, opt-out of consolidated)
+ *   npm run populate -- --judge --judge-model <id> # judge with <id> instead of the default (or JUDGE_MODEL)
+ *   npm run populate -- --judge-days=30       # ship (and judge) turns from the last 30 days instead of 7
  *   npm run populate -- --derive-days=14      # derive over the last 14 days instead of 7
+ *
+ * `--skip-judge-scoring` and `--skip-derive-rules` name what is now the default and are still accepted.
+ * A judge option without `--judge` is an error.
  *
  * Exit codes (read by the launchd wrapper, which logs FAILED for anything non-zero):
  *   0     every stage succeeded
  *   3-15  a stage's soft failure, forwarded after the remaining stages still
  *         ran; each code is documented on its constant in pipeline-stages.ts
  *   1     any other stage failure, and the pipeline stops there. Also: no judge
- *         key and no --skip-judge given, so nothing runs
+ *         key given with --judge, so nothing runs
  *
  * derive-evaluations and ship-turn-content are retried on transient
  * network failures with the bounded schedule in pipeline-stages.ts.
@@ -49,13 +55,17 @@ import { sum } from 'd3-array';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import {
+  DERIVE_RULES_FLAG,
   DERIVE_SKIP_RULES_FLAG,
   DRY_RUN_FLAG,
   JUDGE_BATCH_FLAG,
+  JUDGE_FLAG,
   JUDGE_LIMIT_FLAG,
   JUDGE_PER_CRITERION_FLAG,
   JUDGE_PROVIDER_FLAG,
   JUDGE_MODEL_FLAG,
+  SKIP_JUDGE_FLAG,
+  SKIP_JUDGE_SCORING_FLAG,
   rejectRemovedFlags,
   NETWORK_RETRY_DELAYS_MS,
   deriveScopeArgs,
@@ -64,6 +74,8 @@ import {
   nextStepAfter,
   runWithRetry,
   stagesToRun,
+  wantsDeriveRules,
+  wantsJudge,
   type PipelineStage,
 } from './pipeline-stages.js';
 import { DEFAULT_API_KEY_ENV, JUDGE_API_KEY_ENV, resolveJudgeApiKey } from './judge-credentials.js';
@@ -76,15 +88,12 @@ const SCRIPTS_DIR = import.meta.dirname;
 const STDERR_CAPTURE_MAX_BYTES = 16 * BYTES.MB;
 
 const SKIP_DERIVE_FLAG = '--skip-derive';
-const SKIP_JUDGE_FLAG = '--skip-judge';
-/** Skips judge-evaluations alone; `--skip-judge` also skips the two stages that feed it. */
-const SKIP_JUDGE_SCORING_FLAG = '--skip-judge-scoring';
 const SKIP_SHIP_TURNS_FLAG = '--skip-ship-turns';
 const SKIP_HOOK_GAP_CHECK_FLAG = '--skip-hook-gap-check';
 const POPULATE_CLI: CliSpec = {
   values: [JUDGE_LIMIT_FLAG, JUDGE_PROVIDER_FLAG, JUDGE_MODEL_FLAG],
   switches: [
-    SKIP_DERIVE_FLAG, DERIVE_SKIP_RULES_FLAG, SKIP_JUDGE_FLAG, SKIP_JUDGE_SCORING_FLAG, SKIP_SHIP_TURNS_FLAG, SKIP_HOOK_GAP_CHECK_FLAG, DRY_RUN_FLAG,
+    SKIP_DERIVE_FLAG, DERIVE_RULES_FLAG, DERIVE_SKIP_RULES_FLAG, JUDGE_FLAG, SKIP_JUDGE_FLAG, SKIP_JUDGE_SCORING_FLAG, SKIP_SHIP_TURNS_FLAG, SKIP_HOOK_GAP_CHECK_FLAG, DRY_RUN_FLAG,
     JUDGE_BATCH_FLAG, JUDGE_PER_CRITERION_FLAG,
   ],
 };
@@ -96,9 +105,9 @@ const POPULATE_CLI: CliSpec = {
  */
 type PopulateArgs = {
   skipDerive: boolean;
-  skipDeriveRules: boolean;
+  deriveRules: boolean;
   skipJudge: boolean;
-  skipJudgeScoring: boolean;
+  judge: boolean;
   skipShipTurns: boolean;
   skipHookGapCheck: boolean;
   dryRun: boolean;
@@ -118,9 +127,9 @@ function readArgs(argv: readonly string[]): PopulateArgs {
   const limit = positiveIntArg(JUDGE_LIMIT_FLAG, cli.value(JUDGE_LIMIT_FLAG));
   return {
     skipDerive: cli.has(SKIP_DERIVE_FLAG),
-    skipDeriveRules: cli.has(DERIVE_SKIP_RULES_FLAG),
+    deriveRules: wantsDeriveRules(cli),
     skipJudge: cli.has(SKIP_JUDGE_FLAG),
-    skipJudgeScoring: cli.has(SKIP_JUDGE_SCORING_FLAG),
+    judge: wantsJudge(cli),
     skipShipTurns: cli.has(SKIP_SHIP_TURNS_FLAG),
     skipHookGapCheck: cli.has(SKIP_HOOK_GAP_CHECK_FLAG),
     dryRun: cli.has(DRY_RUN_FLAG),
@@ -134,13 +143,13 @@ function readArgs(argv: readonly string[]): PopulateArgs {
   };
 }
 
-const { skipDerive, skipDeriveRules, skipJudge, skipJudgeScoring, skipShipTurns, skipHookGapCheck, dryRun, batch, perCriterion, limit, judgeProvider, judgeModel, deriveScope, judgeScope } =
+const { skipDerive, deriveRules, skipJudge, judge, skipShipTurns, skipHookGapCheck, dryRun, batch, perCriterion, limit, judgeProvider, judgeModel, deriveScope, judgeScope } =
   exitOnCliArgError('[populate] Error:', () => readArgs(process.argv.slice(2)));
-const stagesRun: ReadonlySet<PipelineStage> = new Set(stagesToRun({ dryRun, skipDerive, skipJudge, skipJudgeScoring, skipShipTurns, skipHookGapCheck }));
+const stagesRun: ReadonlySet<PipelineStage> = new Set(stagesToRun({ dryRun, skipDerive, skipJudge, judge, skipShipTurns, skipHookGapCheck }));
 
 // Fail closed when the judge would run with no key: never fall back to
 // synthetic scores, which fill the dashboard with plausible numbers while every
-// stage reports success. --skip-judge and --skip-judge-scoring leave judge metrics out.
+// stage reports success. Without --judge no key is needed.
 // resolveJudgeApiKey counts both credential names.
 // Dry runs are exempt: the judge's own --dry-run spends nothing.
 if (stagesRun.has('judge') && !dryRun && !resolveJudgeApiKey()) {
@@ -148,7 +157,7 @@ if (stagesRun.has('judge') && !dryRun && !resolveJudgeApiKey()) {
     `[populate] Error: neither ${JUDGE_API_KEY_ENV} nor ${DEFAULT_API_KEY_ENV} is set, so the ` +
     'judge cannot run. Refusing to fall back to synthetic scores: a seeded dashboard looks ' +
     'populated and is fabricated. Set the key (e.g. run under `doppler run --project ' +
-    'integrity-studio --config prd`), or pass --skip-judge to leave judge metrics out.',
+    'integrity-studio --config prd`), or drop --judge to leave judge metrics out.',
   );
   process.exit(1);
 }
@@ -238,7 +247,7 @@ const STAGES: readonly StageSpec[] = [
   {
     stage: 'derive',
     script: 'derive-evaluations',
-    args: [...deriveScope, ...(skipDeriveRules ? [DERIVE_SKIP_RULES_FLAG] : [])],
+    args: [...deriveScope, ...(deriveRules ? [DERIVE_RULES_FLAG] : [])],
     networkRetry: true,
     continuation: CONTINUE_TO_JUDGE,
   },

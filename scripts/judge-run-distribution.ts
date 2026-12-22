@@ -5,7 +5,9 @@
  * such as judge-model-tiers Phase 0's acceptance check.
  *
  * A row belongs to the scheduled run whose start is the latest at or before its
- * ingest receipt time (the `z<ms>` in `r2_key`), in this machine's local time.
+ * ingest receipt time (the `z<ms>` in `r2_key`), in UTC. The hours are the judge
+ * Workflow's cron, live since 2026-12-11; a row from the launchd job before it
+ * (06:00 and 18:00 local) is labelled with the Workflow slot it falls in.
  * A single OBTOOL_API_KEY sees only its own org, hence D1 rather than obtool-api.
  *
  * Needs wrangler's own login, not `doppler run`: the Doppler `prd` Cloudflare
@@ -30,10 +32,10 @@ export const EVALUATOR_FLAG = '--evaluator';
 export const JSON_FLAG = '--json';
 const LOG_PREFIX = '[judge-run-distribution]';
 
-const MORNING_RUN_HOUR = 6;
-const EVENING_RUN_HOUR = 18;
-/** The launchd schedule's start hours, ascending (`scripts/launchd/` in the parent). */
-export const SCHEDULED_RUN_HOURS = [MORNING_RUN_HOUR, EVENING_RUN_HOUR] as const;
+const FIRST_RUN_HOUR_UTC = 2;
+const SECOND_RUN_HOUR_UTC = 14;
+/** The judge cron's start hours in UTC, ascending (`0 2,14 * * *`, the parent's `services/dashboard-pipeline-workflow/wrangler.toml`). */
+export const SCHEDULED_RUN_HOURS = [FIRST_RUN_HOUR_UTC, SECOND_RUN_HOUR_UTC] as const;
 const HOUR_MS = TIME_MS.HOUR;
 const D1_DATABASE = 'obtool-telemetry-db';
 const INGEST_SERVICE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'services', 'obtool-ingest');
@@ -70,19 +72,19 @@ export type RunSummary = {
   criteria: Record<string, CriterionSummary>;
 };
 
-/** `YYYY-MM-DD HH:00` (local) of the latest scheduled run start at or before `receiptMs`. */
+/** `YYYY-MM-DD HH:00Z` of the latest scheduled run start at or before `receiptMs`. */
 export function scheduledRunLabel(receiptMs: number, runHours: readonly number[] = SCHEDULED_RUN_HOURS): string {
   const received = new Date(receiptMs);
-  const startHour = [...runHours].reverse().find(hour => hour <= received.getHours());
+  const startHour = [...runHours].reverse().find(hour => hour <= received.getUTCHours());
   const start = new Date(received);
   if (startHour === undefined) {
-    start.setDate(start.getDate() - 1);
-    start.setHours(max(runHours) ?? 0, 0, 0, 0);
+    start.setUTCDate(start.getUTCDate() - 1);
+    start.setUTCHours(max(runHours) ?? 0, 0, 0, 0);
   } else {
-    start.setHours(startHour, 0, 0, 0);
+    start.setUTCHours(startHour, 0, 0, 0);
   }
   const pad = (value: number): string => String(value).padStart(2, '0');
-  return `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())} ${pad(start.getHours())}:00`;
+  return `${start.getUTCFullYear()}-${pad(start.getUTCMonth() + 1)}-${pad(start.getUTCDate())} ${pad(start.getUTCHours())}:00Z`;
 }
 
 function summarizeCriterion(dist: Map<number | null, number>): CriterionSummary {

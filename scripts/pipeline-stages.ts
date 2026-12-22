@@ -8,7 +8,7 @@
  * clock instead of a real thirty-minute wait.
  */
 
-import { CliArgError, parseCli, positiveIntArg } from './cli-args.js';
+import { CliArgError, parseCli, positiveIntArg, type CliArgs } from './cli-args.js';
 import { sleep } from './sleep.js';
 import { DURATION_MS, TIME_MS } from '../../src/lib/core/units.js';
 
@@ -93,20 +93,20 @@ export type StageSwitches = {
   skipDerive: boolean;
   /** Leaves out the judge and the two stages that only feed it. */
   skipJudge: boolean;
-  /** Leaves out the judge alone: turns are still checked for hook gaps and shipped, for a judge that runs elsewhere. */
-  skipJudgeScoring: boolean;
+  /** Runs the local judge. Off unless asked for: the parent's judge Workflow scores the same turns, so both is paying twice. */
+  judge: boolean;
   skipShipTurns: boolean;
   skipHookGapCheck: boolean;
 }
 
 /** The stages a populate run with these switches runs, in run order. */
 export function stagesToRun(switches: StageSwitches): PipelineStage[] {
-  const { dryRun, skipDerive, skipJudge, skipJudgeScoring, skipShipTurns, skipHookGapCheck } = switches;
+  const { dryRun, skipDerive, skipJudge, judge, skipShipTurns, skipHookGapCheck } = switches;
   const runs: Record<PipelineStage, boolean> = {
     'hook-gap-check': !skipJudge && !skipHookGapCheck,
     derive: !dryRun && !skipDerive,
     'ship-turns': !skipJudge && !skipShipTurns,
-    judge: !skipJudge && !skipJudgeScoring,
+    judge: judge && !skipJudge,
   };
   return PIPELINE_STAGES.filter(stage => runs[stage]);
 }
@@ -262,13 +262,50 @@ export const JUDGE_MODEL_FLAG = '--judge-model';
 /** Every stage's preview switch: compute and report, write nothing. */
 export const DRY_RUN_FLAG = '--dry-run';
 /**
- * derive-evaluations flag, forwarded by populate-dashboard.ts: post only the
- * agent heuristics, which need this machine's transcripts. The four rule
- * metrics, calibration and the input-drift check are then the parent's derive
- * Workflow's (`services/dashboard-pipeline-workflow`), which must be posting
- * on its cron before a scheduled run passes this.
+ * derive-evaluations flag, forwarded by populate-dashboard.ts: also derive the
+ * four rule metrics, calibration and the input-drift check. Off by default:
+ * they are the parent's derive Workflow's (`services/dashboard-pipeline-workflow`),
+ * and a run here overwrites its `meta:calibration` from this machine's state.
  */
+export const DERIVE_RULES_FLAG = '--derive-rules';
+/** The default since 2026-12-22; still accepted, since the parent's wrapper passes it. */
 export const DERIVE_SKIP_RULES_FLAG = '--skip-derive-rules';
+/** populate flag: run the local judge, which spends on turns the judge Workflow also covers. */
+export const JUDGE_FLAG = '--judge';
+/** populate flag: leave out the judge and the two stages that feed it. */
+export const SKIP_JUDGE_FLAG = '--skip-judge';
+/** populate flag: the default since 2026-12-22; still accepted, since the parent's wrapper passes it. */
+export const SKIP_JUDGE_SCORING_FLAG = '--skip-judge-scoring';
+
+const JUDGE_VALUE_FLAGS = [JUDGE_LIMIT_FLAG, JUDGE_PROVIDER_FLAG, JUDGE_MODEL_FLAG];
+const JUDGE_SWITCH_FLAGS = [JUDGE_BATCH_FLAG, JUDGE_PER_CRITERION_FLAG];
+
+/** Whether derive should run the rule metrics. Throws when the flags contradict each other. */
+export function wantsDeriveRules(cli: CliArgs): boolean {
+  const wanted = cli.has(DERIVE_RULES_FLAG);
+  if (wanted && cli.has(DERIVE_SKIP_RULES_FLAG)) {
+    throw new CliArgError(`${DERIVE_RULES_FLAG} and ${DERIVE_SKIP_RULES_FLAG} contradict each other`);
+  }
+  return wanted;
+}
+
+/**
+ * Whether populate should run the local judge. Throws when the flags contradict
+ * each other, and on a judge option without `--judge`: a command written when
+ * the judge ran by default must not pass for one that judged.
+ */
+export function wantsJudge(cli: CliArgs): boolean {
+  if (cli.has(JUDGE_FLAG)) {
+    const contrary = [SKIP_JUDGE_FLAG, SKIP_JUDGE_SCORING_FLAG].find(flag => cli.has(flag));
+    if (contrary) throw new CliArgError(`${JUDGE_FLAG} and ${contrary} contradict each other`);
+    return true;
+  }
+  const option = JUDGE_VALUE_FLAGS.find(flag => cli.value(flag) !== undefined) ?? JUDGE_SWITCH_FLAGS.find(flag => cli.has(flag));
+  if (option) {
+    throw new CliArgError(`${option} needs ${JUDGE_FLAG}: populate no longer judges by default, since the judge Workflow scores the same turns`);
+  }
+  return false;
+}
 
 const NETWORK_RETRY_COUNT = 5;
 /**

@@ -21,8 +21,11 @@ import {
   rejectRemovedFlags,
   runWithRetry,
   stagesToRun,
+  wantsDeriveRules,
+  wantsJudge,
   type StageSwitches,
 } from '../pipeline-stages.js';
+import { parseCli } from '../cli-args.js';
 import { defined } from '../../src/__tests__/support/defined.js';
 
 const MS_PER_MINUTE = 60_000;
@@ -204,14 +207,14 @@ describe('nextStepAfter', () => {
 });
 
 describe('stagesToRun', () => {
-  const NONE: StageSwitches = { dryRun: false, skipDerive: false, skipJudge: false, skipJudgeScoring: false, skipShipTurns: false, skipHookGapCheck: false };
+  const NONE: StageSwitches = { dryRun: false, skipDerive: false, skipJudge: false, judge: true, skipShipTurns: false, skipHookGapCheck: false };
 
-  it('runs every stage in order when nothing is skipped', () => {
+  it('runs every stage in order when the judge is asked for and nothing is skipped', () => {
     expect(stagesToRun(NONE)).toEqual(['hook-gap-check', 'derive', 'ship-turns', 'judge']);
   });
 
-  it('leaves out only the judge under skipJudgeScoring, so turns are still shipped for a judge that runs elsewhere', () => {
-    expect(stagesToRun({ ...NONE, skipJudgeScoring: true })).toEqual(['hook-gap-check', 'derive', 'ship-turns']);
+  it('leaves out only the judge when it is not asked for, so turns are still shipped for the judge Workflow', () => {
+    expect(stagesToRun({ ...NONE, judge: false })).toEqual(['hook-gap-check', 'derive', 'ship-turns']);
   });
 
   it('leaves out the judge and the two stages that feed it under skipJudge', () => {
@@ -228,6 +231,47 @@ describe('stagesToRun', () => {
     [{ skipHookGapCheck: true }, 'hook-gap-check'],
   ] as const)('leaves out one stage for %o', (switches, stage) => {
     expect(stagesToRun({ ...NONE, ...switches })).toEqual(stagesToRun(NONE).filter(name => name !== stage));
+  });
+});
+
+const parseOptIns = (argv: readonly string[]) => parseCli(argv, {
+  values: ['--limit', '--judge-provider', '--judge-model'],
+  switches: ['--derive-rules', '--skip-derive-rules', '--judge', '--skip-judge', '--skip-judge-scoring', '--batch', '--per-criterion'],
+});
+
+describe('wantsDeriveRules', () => {
+  it.each([
+    [[], false],
+    [['--skip-derive-rules'], false],
+    [['--derive-rules'], true],
+  ])('reads %j as %s', (argv, wanted) => {
+    expect(wantsDeriveRules(parseOptIns(argv))).toBe(wanted);
+  });
+
+  it('refuses both flags at once', () => {
+    expect(() => wantsDeriveRules(parseOptIns(['--derive-rules', '--skip-derive-rules']))).toThrow(/contradict/);
+  });
+});
+
+describe('wantsJudge', () => {
+  it.each([
+    [[], false],
+    [['--skip-judge'], false],
+    [['--skip-judge-scoring'], false],
+    [['--judge'], true],
+    [['--judge', '--batch', '--limit', '5'], true],
+  ])('reads %j as %s', (argv, wanted) => {
+    expect(wantsJudge(parseOptIns(argv))).toBe(wanted);
+  });
+
+  it.each(['--skip-judge', '--skip-judge-scoring'])('refuses --judge with %s', flag => {
+    expect(() => wantsJudge(parseOptIns(['--judge', flag]))).toThrow(/contradict/);
+  });
+
+  it.each([
+    ['--batch'], ['--per-criterion'], ['--limit', '5'], ['--judge-provider', 'openai'], ['--judge-model', 'm'],
+  ])('refuses %s without --judge instead of skipping the judge silently', (...argv) => {
+    expect(() => wantsJudge(parseOptIns(argv))).toThrow(`${argv[0]} needs --judge`);
   });
 });
 

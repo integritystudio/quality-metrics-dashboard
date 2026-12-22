@@ -8,7 +8,7 @@ import { createHmac } from 'node:crypto';
 
 import { evaluationId, INGEST_URL_ENV, keyedRequest, mapRecord, resolveSendConfig, sendBatch, WEBHOOK_DESTINATION, webhookRequest, type EvaluationPayload } from '../evaluation-delivery.js';
 import { EVALUATION_ID_LENGTH, EVALUATION_RESULT_EVENT, JUDGE_RECORD_ATTRS } from 'observability-toolkit-judge-provider/evaluation-record';
-import { LEGACY_EVALUATOR_TYPE_ATTR, toOTelRecord } from '../eval-record.js';
+import { toOTelRecord } from '../eval-record.js';
 import { GENAI_EVALUATION_ATTRIBUTES } from '../../../src/lib/otel/genai-attributes.js';
 import { SESSION_ATTRIBUTES } from '../../../src/lib/otel/constants-otel.js';
 import { WEBHOOK_MAX_EXPLANATION_LENGTH, WEBHOOK_MAX_NAME_LENGTH, WEBHOOK_SIGNATURE_HEADER, WEBHOOK_TIMESTAMP_HEADER } from '../../../src/lib/core/obtool-contract.js';
@@ -109,10 +109,10 @@ describe('mapRecord', () => {
     expect(Object.keys(unjudged ?? {}).filter(key => key.startsWith('integritystudio.'))).toEqual([]);
   });
 
-  it('maps a derive record that carries only the legacy overloaded evaluator.type', () => {
+  it('names the producer and kind of a derive record', () => {
     const { payload } = mapRecord(record({
-      [GENAI_EVALUATION_ATTRIBUTES.EVALUATOR]: 'derive-evaluations',
-      [LEGACY_EVALUATOR_TYPE_ATTR]: 'rule',
+      [JUDGE_RECORD_ATTRS.PRODUCER]: 'derive-evaluations',
+      [JUDGE_RECORD_ATTRS.EVALUATOR_KIND]: 'rule',
     }));
 
     expect(payload).toMatchObject({

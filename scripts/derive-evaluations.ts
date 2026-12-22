@@ -18,7 +18,9 @@
  *   tsx scripts/derive-evaluations.ts --dry-run                    # what populate runs: 7 days read, 2 posted
  *   tsx scripts/derive-evaluations.ts --date=2026-10-01 --dry-run
  *   tsx scripts/derive-evaluations.ts --days=3
- *   tsx scripts/derive-evaluations.ts --skip-derive-rules          # the agent heuristics only; see DERIVE_SKIP_RULES_FLAG
+ *   tsx scripts/derive-evaluations.ts --derive-rules --dry-run     # the rule metrics, calibration and drift check too; see DERIVE_RULES_FLAG
+ *
+ * Without `--derive-rules` only the agent heuristics are derived.
  */
 
 import { ascending, rollup } from 'd3-array';
@@ -52,10 +54,10 @@ import {
 import { emptyAccountIndex, formatPostSummary, postEvaluationRecords } from './post-evaluations.js';
 import { loadCloudSpans, queryEachAccount, type LoadedSpans } from './cloud-trace-source.js';
 import { CALIBRATION_WINDOW_DAYS } from '../../src/lib/quality/quality-constants.js';
-import { DAYS_FLAG as DAYS_ARG, DERIVE_DEFAULT_DAYS, DERIVE_EXIT_INPUT_DRIFT, DERIVE_EXIT_POST_FAILED, DERIVE_EXIT_READ_FAILED, DERIVE_SKIP_RULES_FLAG, DRY_RUN_FLAG, POST_DAYS_FLAG as POST_DAYS_ARG, rejectRemovedFlags } from './pipeline-stages.js';
+import { DAYS_FLAG as DAYS_ARG, DERIVE_DEFAULT_DAYS, DERIVE_EXIT_INPUT_DRIFT, DERIVE_EXIT_POST_FAILED, DERIVE_EXIT_READ_FAILED, DERIVE_RULES_FLAG, DERIVE_SKIP_RULES_FLAG, DRY_RUN_FLAG, POST_DAYS_FLAG as POST_DAYS_ARG, rejectRemovedFlags, wantsDeriveRules } from './pipeline-stages.js';
 import { DURATION_MS, TIME_MS } from '../../src/lib/core/units.js';
 import { hrtToSeconds, msToNs } from './hrt.js';
-import { CliArgError, parseCli, positiveIntArg, type CliSpec } from './cli-args.js';
+import { CliArgError, parseCli, positiveIntArg, type CliSpec, exitOnCliArgError } from './cli-args.js';
 import { runIfMain } from './cli-main.js';
 import { computeAgentHeuristicEvaluations } from '../../src/lib/agent-judge/agent-eval-metrics.js';
 import { knownLabelSchema } from '../../src/lib/quality/qfe-label-ordinals.js';
@@ -193,7 +195,7 @@ export async function deriveAgentHeuristics(
 const ISO_DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_ARG = '--date=';
 /** Every flag derive reads; judge-evaluations reuses the readers below. */
-const DERIVE_CLI: CliSpec = { values: [DATE_ARG, DAYS_ARG, POST_DAYS_ARG], switches: [DRY_RUN_FLAG, DERIVE_SKIP_RULES_FLAG] };
+const DERIVE_CLI: CliSpec = { values: [DATE_ARG, DAYS_ARG, POST_DAYS_ARG], switches: [DRY_RUN_FLAG, DERIVE_RULES_FLAG, DERIVE_SKIP_RULES_FLAG] };
 
 /**
  * The dates a run reads: the caller's `--date=`/`--days=`, else the last
@@ -288,7 +290,7 @@ async function main(): Promise<void> {
   const postDays = resolvePostDays(argv);
   const cli = parseCli(argv, DERIVE_CLI);
   const dryRun = cli.has(DRY_RUN_FLAG);
-  const skipRules = cli.has(DERIVE_SKIP_RULES_FLAG);
+  const deriveRules = exitOnCliArgError('[derive] Error:', () => wantsDeriveRules(cli));
 
   let loaded: LoadedSpans;
   try {
@@ -303,7 +305,7 @@ async function main(): Promise<void> {
   }
   // The heuristics stamp each record from the same span accounts the rule scorers set.
   setSpanAccounts(loaded.accounts);
-  const allEvals = skipRules ? [] : deriveAll(loaded);
+  const allEvals = deriveRules ? deriveAll(loaded) : [];
   // The window comes from the caller's scope, not the defaulted read, so an
   // unscoped run posts the last DERIVE_POST_WINDOW_DAYS of its 7-day read.
   const floorMs = postFloorMs(dateScope, Date.now(), postDays);
@@ -328,7 +330,7 @@ async function main(): Promise<void> {
     process.exitCode = DERIVE_EXIT_POST_FAILED;
   }
 
-  if (!skipRules) {
+  if (deriveRules) {
     await updateCalibration(dryRun);
     await publishCalibration(dryRun);
   }
@@ -337,7 +339,7 @@ async function main(): Promise<void> {
   const counts = [...byName].toSorted(([a], [b]) => ascending(a, b)).map(([name, n]) => `${name}=${n}`);
   console.log(`[derive] records: ${counts.join(' ') || 'none'}`);
 
-  const drift = skipRules ? [] : detectInputDrift(loaded.spans, scope);
+  const drift = deriveRules ? detectInputDrift(loaded.spans, scope) : [];
   for (const warning of drift) console.error(`[derive] input drift on ${warning}`);
   // A failed post is the more urgent code; drift persists and shows on the next run.
   if (drift.length > 0 && process.exitCode === undefined) process.exitCode = DERIVE_EXIT_INPUT_DRIFT;

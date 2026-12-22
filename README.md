@@ -78,37 +78,39 @@ Failures are reported to Sentry (`SENTRY_DSN` from Doppler) via `e2e/integration
 
 ## Populating Data
 
-`npm run populate` runs four stages in one command. It writes no dashboard KV aggregate: the
+`npm run populate` runs the first three stages below in one command, and the judge with `--judge`. It writes no dashboard KV aggregate: the
 parent's `kv-sync` Workflow builds those hourly from the cloud.
 
 | Step | Script | Output |
 |------|--------|--------|
 | 0. Hook gap check | `hook-gap-check.ts` | Flags background sessions whose turns ran without hooks (local transcripts, read-only) |
-| 1. Derive | `derive-evaluations.ts` | Rule-based: tool_correctness, evaluation_latency, task_completion, handoff_correctness, plus the five agent heuristics from local transcripts, over spans the cloud holds for the last 7 days (`--days=7 --post-days=2`); the last 2 days are POSTed straight to ingest. Never posts a record dated before 2026-11-22T01:01Z (`DERIVE_NO_REPOST_BEFORE_MS`) |
+| 1. Derive | `derive-evaluations.ts` | The five agent heuristics from local transcripts and, only with `--derive-rules`, the rule metrics (tool_correctness, evaluation_latency, task_completion, handoff_correctness), over spans the cloud holds for the last 7 days (`--days=7 --post-days=2`); the last 2 days are POSTed straight to ingest. Never posts a record dated before 2026-11-22T01:01Z (`DERIVE_NO_REPOST_BEFORE_MS`) |
 | 2. Ship turns | `ship-turn-content.ts` | Redacts each judge turn from this machine's transcripts and POSTs it to ingest `/v1/turns` under its own account. It applies the built-in rules, the client config the file `OBTOOL_REDACTION_CONFIG` names (custom rules, path denylist) and the categories the account's org turned off, and withholds a tool result whose call path is gone from disk; `--preview=N` shows what changed. Since `observability-toolkit-hooks` 2.9.2 (2026-12-22) the hooks' detached shipper sends each turn at Stop (env-settings `docs/roadmap/STOP_TIME_TURN_SHIPPER.md` step 6b); this stage is the backfill for older turns and for machines without that release, and needs no regular run |
-| 3. Judge | `judge-evaluations.ts` | LLM-based: relevance and coherence on every turn; faithfulness, hallucination and the four tool metrics (`tool_correctness`, `tool_selection`, `tool_arguments`, `tool_integration`) on turns with tool results; then `explanation_quality` on a 10% sample of the scores. Over turns the cloud lists for the last 7 days (`--days=7`; turn text is read back from `GET /v1/turns`, never a local transcript), POSTed straight to ingest; a failed post waits in `.judge-pending.jsonl` for the next run |
+| 3. Judge (`--judge` only) | `judge-evaluations.ts` | LLM-based: relevance and coherence on every turn; faithfulness, hallucination and the four tool metrics (`tool_correctness`, `tool_selection`, `tool_arguments`, `tool_integration`) on turns with tool results; then `explanation_quality` on a 10% sample of the scores. Over turns the cloud lists for the last 7 days (`--days=7`; turn text is read back from `GET /v1/turns`, never a local transcript), POSTed straight to ingest; a failed post waits in `.judge-pending.jsonl` for the next run |
 
-The four rule metrics, calibration and the input-drift check also run in the parent's derive
-Workflow (`services/dashboard-pipeline-workflow`), so the scheduled wrapper passes
-`--skip-derive-rules`. A run without that flag overwrites the Workflow's `meta:calibration`.
+The parent's `services/dashboard-pipeline-workflow` runs the four rule metrics, calibration, the
+input-drift check and the judge on a cron, so since 2026-12-22 both are opt-in here.
+`--derive-rules` overwrites the Workflow's `meta:calibration`; `--judge` pays to judge turns the
+Workflow also covers. A judge option (`--batch`, `--limit`, …) without `--judge` is an error. The
+old opt-outs, `--skip-derive-rules` and `--skip-judge-scoring`, are still accepted.
 
 ```bash
-npm run populate                    # full (needs a judge API key, see below)
+npm run populate                    # hook gaps, agent heuristics, turn shipping; spends nothing
+npm run populate -- --judge         # and the local judge (needs a judge API key, see below)
+npm run populate -- --derive-rules  # and the rule metrics and calibration
 npm run populate -- --dry-run      # preview only, no writes
-npm run populate -- --skip-judge    # rule-based only
-npm run populate -- --skip-judge-scoring  # ship turns but do not judge them (the judge Workflow does)
-npm run populate -- --skip-derive-rules   # derive posts the agent heuristics only
-npm run populate -- --limit 5      # judge at most 5 turns
-npm run populate -- --batch         # judge through the Message Batches API: 50% off, minutes not seconds
-npm run populate -- --per-criterion # one call per criterion (~10x cost)
-npm run populate -- --judge-days=30 # judge turns from the last 30 days instead of 7
+npm run populate -- --skip-judge    # derive only
+npm run populate -- --judge --limit 5 # judge at most 5 turns
+npm run populate -- --judge --batch # judge through the Message Batches API: 50% off, minutes not seconds
+npm run populate -- --judge --per-criterion # one call per criterion (~10x cost)
+npm run populate -- --judge-days=30 # ship (and judge) turns from the last 30 days instead of 7
 npm run populate -- --derive-days=14      # derive over the last 14 days instead of 7
 ```
 
 **Judge credentials.** The judge prefers `LLM_JUDGE_ANTHROPIC_KEY` and falls back to
 `ANTHROPIC_API_KEY`, so judge spend is attributable to its own key in the Usage and Cost
-Admin API rather than blended into a shared one. With neither set, populate fails closed
-(exit 1) rather than publishing synthetic scores; `--dry-run` prices a run without one. The `[judge] summary:` line reports the key's variable name (never its
+Admin API rather than blended into a shared one. With neither set, `populate -- --judge` fails closed
+(exit 1) rather than publishing synthetic scores; `--judge --dry-run` prices a run without one. The `[judge] summary:` line reports the key's variable name (never its
 value) alongside real `response.usage` totals, the USD they imply, and the pre-run estimate.
 
 **Judge cost modes.** `--batch` is the cheap default for unattended runs and is what
@@ -142,7 +144,7 @@ Requires parent `dist/` — run `npm run build` in the parent observability-tool
 |---------|-------------|
 | `npm run dev` | Vite dev server + Hono API |
 | `npm run build` | Production Vite build |
-| `npm run populate` | Full data pipeline (hook-gap-check + derive + ship-turn-content + judge) |
+| `npm run populate` | Data pipeline (hook-gap-check + derive + ship-turn-content; judge with `--judge`) |
 | `npm test` | Vitest for `src/` + `worker/` (Vite context) |
 | `npm run test:scripts` | Vitest for `scripts/` (separate config; a bare `npx vitest run <path>` under `scripts/__tests__` finds no tests) |
 | `npm run lint` | ESLint (`src/`, `scripts/`, `worker/`) |

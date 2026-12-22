@@ -65,22 +65,6 @@ export function ruleRecord(span: LocalTraceSpan, sessionId: string, score: RuleS
   };
 }
 
-/**
- * MCP post-tool keys as `[canonical, legacy]`. The hooks moved `mcp.*` under
- * `integritystudio.` on 2026-09-29 and no migration renamed the stored rows,
- * so an older span keeps the unprefixed key.
- */
-const MCP_ATTR = {
-  TOOL: [MCP_ATTRIBUTES.TOOL, 'mcp.tool'],
-  ERROR_TYPE: [MCP_ATTRIBUTES.ERROR_TYPE, 'mcp.error_type'],
-  SERVER: [MCP_ATTRIBUTES.SERVER, 'mcp.server'],
-} as const satisfies Record<string, readonly [string, string]>;
-
-/** A renamed attribute's value: the canonical key first, then the legacy one. */
-function renamedValue(attrs: Record<string, unknown>, [canonical, legacy]: readonly [string, string]): unknown {
-  return attrs[canonical] ?? attrs[legacy];
-}
-
 /** Span attributes are `unknown`-valued; render primitives, never objects. */
 export function attrString(value: unknown, fallback = ''): string {
   if (typeof value === 'string') return value;
@@ -145,8 +129,8 @@ export function deriveToolCorrectness(span: LocalTraceSpan): EvalRecord | null {
   // Completed span (PostToolUse): scores 1 by span type regardless of the success flag.
   const isBuiltin = span.name === BUILTIN_POST_TOOL_SPAN;
   const isMcp = !isBuiltin;
-  const tool = attrString(isBuiltin ? attrs[GENAI_TOOL_ATTRIBUTES.TOOL_NAME] : renamedValue(attrs, MCP_ATTR.TOOL), 'unknown');
-  const server = isMcp ? attrString(renamedValue(attrs, MCP_ATTR.SERVER)) : '';
+  const tool = attrString(isBuiltin ? attrs[GENAI_TOOL_ATTRIBUTES.TOOL_NAME] : attrs[MCP_ATTRIBUTES.TOOL], 'unknown');
+  const server = isMcp ? attrString(attrs[MCP_ATTRIBUTES.SERVER]) : '';
   const toolLabel = server ? `${server}/${tool}` : tool;
 
   return ruleRecord(span, attrString(attrs[SESSION_ATTRIBUTES.ID]), {
@@ -171,7 +155,7 @@ export function deriveEvaluationLatency(span: LocalTraceSpan): EvalRecord | null
 
   let hookType: string;
   if (span.name === BUILTIN_POST_TOOL_SPAN) hookType = `builtin/${attrString(attrs[GENAI_TOOL_ATTRIBUTES.TOOL_NAME], 'unknown')}`;
-  else if (span.name === MCP_POST_TOOL_SPAN) hookType = `mcp/${attrString(renamedValue(attrs, MCP_ATTR.TOOL), 'unknown')}`;
+  else if (span.name === MCP_POST_TOOL_SPAN) hookType = `mcp/${attrString(attrs[MCP_ATTRIBUTES.TOOL], 'unknown')}`;
   else if (span.name === AGENT_FINALIZE_SPAN) hookType = `agent/${attrString(attrs[AGENT_ATTRIBUTES.TYPE], 'unknown')}`;
   else hookType = span.name.replace(HOOK_SPAN_PREFIX, '');
 

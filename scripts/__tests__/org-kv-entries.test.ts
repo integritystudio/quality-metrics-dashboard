@@ -7,7 +7,7 @@
  * reader receives.
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { RULE_EVALUATOR_TYPE, SEED_COHORT } from '../eval-record.js';
+import { RULE_EVALUATOR_TYPE } from '../eval-record.js';
 import { dashboardEntry } from '../../src/api/aggregates/kv-entry.js';
 import { computeOrgKvEntries, QUERY_LIMIT, type OrgComputation, type OrgReadBackend } from './support/whole-org-kv-entries.js';
 import { addRecentSession } from '../../src/api/aggregates/session-entries.js';
@@ -218,7 +218,7 @@ describe('computeOrgKvEntries synthetic cohorts', () => {
     new Map(result.allEntries.filter(e => e.key.startsWith('dashboard:')).map(e => [e.key, e.hashBasis]));
 
   it('leaves every dashboard key unchanged when a seed row is added', async () => {
-    const synthetic = evaluation(SEED_COHORT, '2026-10-07T13:00:00.000Z', { scoreValue: 0, cohort: SEED_COHORT });
+    const synthetic = evaluation('seed', '2026-10-07T13:00:00.000Z', { scoreValue: 0, cohort: 'seed' });
     const baseline = await compute(rows);
     const withSynthetic = await compute([synthetic, ...rows]);
 

@@ -21,7 +21,7 @@
 import { createHmac } from 'node:crypto';
 
 import { EVALUATION_ID_PATTERN, EVALUATION_RESULT_EVENT, evaluationIdOf, JUDGE_RECORD_ATTRS } from 'observability-toolkit-judge-provider/evaluation-record';
-import { LEGACY_EVALUATOR_TYPE_ATTR, toOTelRecord, type EvalRecord } from './eval-record.js';
+import { toOTelRecord, type EvalRecord } from './eval-record.js';
 import {
   IDENTITY_KEY_REF_FIELD,
   IDENTITY_KEY_REF_PATTERN,
@@ -43,7 +43,6 @@ import {
 import { evaluationCohortSchema, INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES } from '../../src/lib/core/shared-schemas.js';
 import { TIME_MS } from '../../src/lib/core/units.js';
 import { getOrThrow } from './collections.js';
-import { GENAI_EVALUATION_ATTRIBUTES } from '../../src/lib/otel/genai-attributes.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../src/lib/http-constants.js';
 
 export const INGEST_URL_ENV = 'OBTOOL_INGEST_URL';
@@ -259,12 +258,8 @@ function fitsWebhookLimit(payload: EvaluationPayload): boolean {
 }
 
 function buildPayload(core: RecordCore, r: Record<string, unknown>, attrs: Record<string, unknown>): EvaluationPayload {
-  const evaluator = asString(attrs[JUDGE_RECORD_ATTRS.PRODUCER])
-    ?? asString(attrs[GENAI_EVALUATION_ATTRIBUTES.EVALUATOR])
-    ?? 'unknown';
-  const evaluatorType = asString(attrs[JUDGE_RECORD_ATTRS.EVALUATOR_KIND])
-    ?? asString(attrs[LEGACY_EVALUATOR_TYPE_ATTR])
-    ?? 'rule';
+  const evaluator = asString(attrs[JUDGE_RECORD_ATTRS.PRODUCER]) ?? 'unknown';
+  const evaluatorType = asString(attrs[JUDGE_RECORD_ATTRS.EVALUATOR_KIND]) ?? 'rule';
 
   const payload: EvaluationPayload = {
     evaluationName: truncate(core.evaluationName, WEBHOOK_MAX_NAME_LENGTH),
@@ -290,9 +285,8 @@ function buildPayload(core: RecordCore, r: Record<string, unknown>, attrs: Recor
 }
 
 /**
- * Map one record, as `toOTelRecord` writes it, to a webhook payload. Derive's
- * records carry only the legacy overloaded `evaluator.type`; the judge's carry
- * cohort and kind.
+ * Map one record, as `toOTelRecord` writes it, to a webhook payload. Every
+ * record names its producer, kind and cohort under the canonical keys.
  */
 export function mapRecord(record: unknown): MapResult {
   if (typeof record !== 'object' || record === null) return { skip: 'not-an-evaluation' };

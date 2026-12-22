@@ -6,7 +6,6 @@
 
 import { EVALUATION_RESULT_EVENT, EVALUATION_SCHEMA_URL, JUDGE_RECORD_ATTRS, type JudgeMethod } from 'observability-toolkit-judge-provider/evaluation-record';
 import { INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES, type EvaluatorType, type EvaluatorKind, type EvaluationCohort } from '../../src/lib/core/shared-schemas.js';
-import { GENAI_EVALUATION_ATTRIBUTES } from '../../src/lib/otel/genai-attributes.js';
 import { knownLabelSchema, type KnownLabel } from '../../src/lib/quality/qfe-label-ordinals.js';
 import { IDENTITY_KEY_REF_FIELD, type AccountRef } from './account-index.js';
 import { RULE_EVALUATOR_TYPE as _RULE_EVALUATOR_TYPE, SCORE_ROUND_FACTOR } from '../src/api/api-constants.js';
@@ -39,13 +38,7 @@ export function legacyEvaluatorTypeField(kind: EvaluatorKind): Pick<EvalRecord, 
 
 export const NORMAL_COHORT: EvaluationCohort = 'normal';
 
-export const SEED_COHORT: EvaluationCohort = 'seed';
-
 export const BACKFILL_COHORT: EvaluationCohort = 'backfill';
-
-/** Legacy overloaded key, read-only — still present on every pre-OBP16 record. */
-// eslint-disable-next-line @typescript-eslint/no-deprecated -- the legacy key is what pre-OBP16 records carry
-export const LEGACY_EVALUATOR_TYPE_ATTR = GENAI_EVALUATION_ATTRIBUTES.EVALUATOR_TYPE;
 
 export function normalizeScore(score: number): number {
   return Math.round(score * SCORE_ROUND_FACTOR) / SCORE_ROUND_FACTOR;

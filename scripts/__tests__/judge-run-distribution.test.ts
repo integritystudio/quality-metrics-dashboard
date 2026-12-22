@@ -12,23 +12,20 @@ import {
   type ReceiptGroup,
 } from '../judge-run-distribution.js';
 
-type LocalTime = readonly [year: number, monthIndex: number, day: number, hour: number, minute: number];
-const localMs = (time: LocalTime): number => new Date(...time).getTime();
-
 const AT = {
-  eveningRunStart: [2026, 10, 21, 18, 0],
-  eveningRunPost: [2026, 10, 21, 18, 8],
-  eveningRunLate: [2026, 10, 21, 19, 0],
-  morningRunStart: [2026, 10, 21, 6, 0],
-  beforeEveningRun: [2026, 10, 21, 17, 59],
-  afterMidnight: [2026, 10, 22, 1, 30],
-  monthStart: [2026, 10, 1, 0, 5],
-} as const satisfies Record<string, LocalTime>;
+  firstRunStart: Date.parse('2026-12-21T02:00:00Z'),
+  beforeSecondRun: Date.parse('2026-12-21T13:59:00Z'),
+  secondRunStart: Date.parse('2026-12-21T14:00:00Z'),
+  secondRunPost: Date.parse('2026-12-21T14:08:00Z'),
+  secondRunLate: Date.parse('2026-12-21T15:00:00Z'),
+  afterMidnight: Date.parse('2026-12-22T01:30:00Z'),
+  monthStart: Date.parse('2026-12-01T00:05:00Z'),
+};
 
 const SINCE_MS = 1_795_046_400_000;
 
 const group = (overrides: Partial<ReceiptGroup>): ReceiptGroup => ({
-  hour_ms: localMs(AT.eveningRunStart),
+  hour_ms: AT.secondRunStart,
   evaluation_name: 'coherence',
   score_value: 1,
   judge_model: 'claude-haiku-5-5',
@@ -39,14 +36,14 @@ const group = (overrides: Partial<ReceiptGroup>): ReceiptGroup => ({
 
 describe('scheduledRunLabel', () => {
   it('assigns a receipt to the run that started at or before it', () => {
-    expect(scheduledRunLabel(localMs(AT.eveningRunPost))).toBe('2026-11-21 18:00');
-    expect(scheduledRunLabel(localMs(AT.morningRunStart))).toBe('2026-11-21 06:00');
-    expect(scheduledRunLabel(localMs(AT.beforeEveningRun))).toBe('2026-11-21 06:00');
+    expect(scheduledRunLabel(AT.secondRunPost)).toBe('2026-12-21 14:00Z');
+    expect(scheduledRunLabel(AT.firstRunStart)).toBe('2026-12-21 02:00Z');
+    expect(scheduledRunLabel(AT.beforeSecondRun)).toBe('2026-12-21 02:00Z');
   });
 
-  it('assigns a receipt before the first run of the day to the previous evening', () => {
-    expect(scheduledRunLabel(localMs(AT.afterMidnight))).toBe('2026-11-21 18:00');
-    expect(scheduledRunLabel(localMs(AT.monthStart))).toBe('2026-10-31 18:00');
+  it('assigns a receipt before the first run of the day to the last run of the day before', () => {
+    expect(scheduledRunLabel(AT.afterMidnight)).toBe('2026-12-21 14:00Z');
+    expect(scheduledRunLabel(AT.monthStart)).toBe('2026-11-30 14:00Z');
   });
 });
 
@@ -54,24 +51,24 @@ describe('summarizeRuns', () => {
   it('folds groups into runs with model counts, judge-attribute coverage and per-criterion distributions', () => {
     const runs = summarizeRuns([
       group({ score_value: 1, n: 3, has_judge_attrs: 1 }),
-      group({ score_value: 0.5, n: 1, hour_ms: localMs(AT.eveningRunLate) }),
+      group({ score_value: 0.5, n: 1, hour_ms: AT.secondRunLate }),
       group({ score_value: null, n: 2, judge_model: null }),
-      group({ hour_ms: localMs(AT.morningRunStart), evaluation_name: 'relevance', score_value: 0.25, n: 4 }),
+      group({ hour_ms: AT.firstRunStart, evaluation_name: 'relevance', score_value: 0.25, n: 4 }),
     ]);
 
-    expect(Object.keys(runs)).toEqual(['2026-11-21 06:00', '2026-11-21 18:00']);
-    expect(runs['2026-11-21 18:00']).toEqual({
+    expect(Object.keys(runs)).toEqual(['2026-12-21 02:00Z', '2026-12-21 14:00Z']);
+    expect(runs['2026-12-21 14:00Z']).toEqual({
       rows: 6,
       judgeModels: { 'claude-haiku-5-5': 4, '(none)': 2 },
       withJudgeAttrs: 3,
       criteria: { coherence: { n: 6, mean: 0.875, dist: { '0.50': 1, '1.00': 3, null: 2 } } },
     });
-    expect(runs['2026-11-21 06:00']?.criteria.relevance).toEqual({ n: 4, mean: 0.25, dist: { '0.25': 4 } });
+    expect(runs['2026-12-21 02:00Z']?.criteria.relevance).toEqual({ n: 4, mean: 0.25, dist: { '0.25': 4 } });
   });
 
   it('reports no mean for a criterion with only unscored rows', () => {
     const runs = summarizeRuns([group({ score_value: null })]);
-    expect(runs['2026-11-21 18:00']?.criteria.coherence?.mean).toBeNull();
+    expect(runs['2026-12-21 14:00Z']?.criteria.coherence?.mean).toBeNull();
   });
 });
 

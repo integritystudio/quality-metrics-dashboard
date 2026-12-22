@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempDir } from './support/temp-dir.js';
@@ -113,6 +113,11 @@ describe('known hook gaps', () => {
   });
 
   it('parses the committed list', () => {
-    expect(readKnownHookGaps(KNOWN_HOOK_GAPS_FILE).size).toBeGreaterThan(0);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    readKnownHookGaps(KNOWN_HOOK_GAPS_FILE);
+
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
   });
 });

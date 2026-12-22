@@ -433,39 +433,21 @@ function mcpToolSpan(attributes: Record<string, unknown>): TraceSpan {
   };
 }
 
-describe('deriveToolCorrectness across the mcp.* rename', () => {
-  it.each([
-    ['canonical', { [MCP_ATTRIBUTES.SERVER]: 'github', [MCP_ATTRIBUTES.TOOL]: 'get_me', [MCP_ATTRIBUTES.SUCCESS]: true }],
-    ['legacy', { 'mcp.server': 'github', 'mcp.tool': 'get_me', 'mcp.success': true }],
-  ])('scores a successful call 1 from %s keys', (_era, attributes) => {
-    expect(deriveToolCorrectness(mcpToolSpan(attributes)))
-      .toMatchObject({ scoreValue: 1, explanation: 'Tool github/get_me completed successfully' });
-  });
-
-  it('scores a completed call as 1 by span type even when success flag is false', () => {
-    expect(deriveToolCorrectness(mcpToolSpan({ [MCP_ATTRIBUTES.SERVER]: 'github', [MCP_ATTRIBUTES.TOOL]: 'create_issue', [MCP_ATTRIBUTES.SUCCESS]: false })))
-      .toMatchObject({ scoreValue: 1, explanation: 'Tool github/create_issue completed successfully' });
-  });
-
-  it('reads the canonical server and tool key when a span carries both', () => {
+describe('deriveToolCorrectness on MCP spans', () => {
+  it.each([true, false])('scores a completed call 1 by span type when its success flag is %s', success => {
     const record = deriveToolCorrectness(mcpToolSpan({
       [MCP_ATTRIBUTES.SERVER]: 'github',
-      [MCP_ATTRIBUTES.TOOL]: 'create_issue',
-      'mcp.server': 'gitlab',
-      'mcp.tool': 'get_me',
+      [MCP_ATTRIBUTES.TOOL]: 'get_me',
+      [MCP_ATTRIBUTES.SUCCESS]: success,
     }));
 
-    expect(record).toMatchObject({ scoreValue: 1, explanation: 'Tool github/create_issue completed successfully' });
+    expect(record).toMatchObject({ scoreValue: 1, explanation: 'Tool github/get_me completed successfully' });
   });
 });
 
-describe('deriveEvaluationLatency across the mcp.* rename', () => {
-  it.each([
-    ['only the canonical key', { [MCP_ATTRIBUTES.TOOL]: 'get_me' }],
-    ['only the legacy key', { 'mcp.tool': 'get_me' }],
-    ['both keys, canonical first', { [MCP_ATTRIBUTES.TOOL]: 'get_me', 'mcp.tool': 'stale' }],
-  ])('names the tool from a span with %s', (_era, attributes) => {
-    expect(deriveEvaluationLatency(mcpToolSpan(attributes))?.explanation).toMatch(/^Hook mcp\/get_me executed in /);
+describe('deriveEvaluationLatency on MCP spans', () => {
+  it('names the tool the span ran', () => {
+    expect(deriveEvaluationLatency(mcpToolSpan({ [MCP_ATTRIBUTES.TOOL]: 'get_me' }))?.explanation).toMatch(/^Hook mcp\/get_me executed in /);
   });
 });
 
