@@ -134,7 +134,7 @@ describe(`PUT ${PRIVACY_CATEGORY_API_PATH}/:category`, () => {
   }
 
   it("sends the active org's change signed with the caller's token, and a reload reads the new status", async () => {
-    const calls = serveReceiver(HttpStatus.Ok, { ok: true, status: CHANGED });
+    const calls = serveReceiver(HttpStatus.Ok, { ok: true, changed: true, status: CHANGED });
     const kv = new MemoryKv({ [orgPrefixedKey(ORG_ID, PRIVACY_KV_KEY)]: enveloped(STATUS) });
 
     const res = await put(kv, 'phone', { redacted: false, organization_id: HOME_ORG_ID });
@@ -148,8 +148,17 @@ describe(`PUT ${PRIVACY_CATEGORY_API_PATH}/:category`, () => {
     expect(await (await get(kv)).json()).toEqual(CHANGED);
   });
 
+  it.each([[true, 1], [false, 0]])('writes an audit row only for a real change (changed: %s)', async (changed, rows) => {
+    serveReceiver(HttpStatus.Ok, { ok: true, changed, status: CHANGED });
+
+    expect((await put(new MemoryKv(), 'phone', { redacted: false })).status).toBe(HttpStatus.Ok);
+
+    const auditWrites = fetchMock.mock.calls.filter(([, init]) => typeof init?.body === 'string' && init.body.includes('privacy.category_off'));
+    expect(auditWrites).toHaveLength(rows);
+  });
+
   it('refuses a member who is not an org admin before calling the receiver', async () => {
-    const calls = serveReceiver(HttpStatus.Ok, { ok: true, status: CHANGED }, 'member');
+    const calls = serveReceiver(HttpStatus.Ok, { ok: true, changed: true, status: CHANGED }, 'member');
 
     const res = await put(new MemoryKv(), 'phone', { redacted: false });
 
@@ -158,7 +167,7 @@ describe(`PUT ${PRIVACY_CATEGORY_API_PATH}/:category`, () => {
   });
 
   it.each([['secret', { redacted: false }], ['phone', { redacted: 'no' }], ['phone', {}]])('answers 400 for %s with %j and calls nothing', async (category, body) => {
-    const calls = serveReceiver(HttpStatus.Ok, { ok: true, status: CHANGED });
+    const calls = serveReceiver(HttpStatus.Ok, { ok: true, changed: true, status: CHANGED });
 
     const res = await put(new MemoryKv(), category, body);
 
@@ -183,7 +192,7 @@ describe(`PUT ${PRIVACY_CATEGORY_API_PATH}/:category`, () => {
   });
 
   it("answers 502 and stores nothing when the reply is another org's status", async () => {
-    serveReceiver(HttpStatus.Ok, { ok: true, status: { ...CHANGED, orgId: HOME_ORG_ID } });
+    serveReceiver(HttpStatus.Ok, { ok: true, changed: true, status: { ...CHANGED, orgId: HOME_ORG_ID } });
     const kv = new MemoryKv();
 
     const res = await put(kv, 'phone', { redacted: false });
@@ -193,7 +202,7 @@ describe(`PUT ${PRIVACY_CATEGORY_API_PATH}/:category`, () => {
   });
 
   it('answers 503 when the receiver is not configured', async () => {
-    serveReceiver(HttpStatus.Ok, { ok: true, status: CHANGED });
+    serveReceiver(HttpStatus.Ok, { ok: true, changed: true, status: CHANGED });
 
     const res = await put(new MemoryKv(), 'phone', { redacted: false }, { PROVISIONING_RECEIVER_URL: undefined });
 

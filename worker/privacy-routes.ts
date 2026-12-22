@@ -5,6 +5,7 @@
  * owner or admin membership again and alone writes the setting to D1.
  */
 import type { Hono } from 'hono';
+import { z } from 'zod';
 import { isDisableableCategory } from 'observability-toolkit-turn-content';
 import { HttpStatus } from '../src/lib/http-constants.js';
 import {
@@ -51,14 +52,16 @@ async function storeStatus(c: AppContext, status: PrivacyStatus): Promise<void> 
   }
 }
 
-/** The status in the receiver's reply, when it is the active org's. */
-async function statusFrom(c: AppContext, res: Response): Promise<PrivacyStatus | undefined> {
-  const body: unknown = await res.json().catch(() => null);
-  const parsed = PrivacyStatusSchema.safeParse((body as { status?: unknown } | null)?.status);
-  return parsed.success && parsed.data.orgId === c.get('orgId') ? parsed.data : undefined;
+/** `changed` is false when the category already had the requested value. */
+const ReceiverReplySchema = z.object({ changed: z.boolean(), status: PrivacyStatusSchema });
+
+/** The receiver's reply, when its status is the active org's. */
+async function replyFrom(c: AppContext, res: Response): Promise<z.infer<typeof ReceiverReplySchema> | undefined> {
+  const parsed = ReceiverReplySchema.safeParse(await res.json().catch(() => null));
+  return parsed.success && parsed.data.status.orgId === c.get('orgId') ? parsed.data : undefined;
 }
 
-/** The browser's answer to a change the receiver did not make: its refusal in our words, or a 502. */
+/** The browser's answer to a change the receiver did not confirm: its refusal in our words, or a 502. */
 function failedChange(c: AppContext, receiverStatus: number | undefined): Response {
   const refusal = REFUSALS.get(receiverStatus as RefusalStatus);
   if (refusal) return c.json({ error: refusal }, receiverStatus as RefusalStatus);
@@ -77,10 +80,10 @@ export function registerPrivacyRoutes(app: Hono<AppEnv>): void {
     if (!jwt) return unauthorized(c);
 
     const res = await postToReceiver(access, { action: RECEIVER_ACTION, jwt, organization_id: c.get('orgId'), category, redacted }, c.req.header(CLIENT_IP_HEADER));
-    const status = res?.status === HttpStatus.Ok ? await statusFrom(c, res) : undefined;
-    if (!status) return failedChange(c, res?.status);
-    logAuditEvent(c, redacted ? 'privacy.category_on' : 'privacy.category_off', c.get('session').appUserId, { organizationId: c.get('orgId') });
-    await storeStatus(c, status);
-    return c.json(status);
+    const reply = res?.status === HttpStatus.Ok ? await replyFrom(c, res) : undefined;
+    if (!reply) return failedChange(c, res?.status);
+    if (reply.changed) logAuditEvent(c, redacted ? 'privacy.category_on' : 'privacy.category_off', c.get('session').appUserId, { organizationId: c.get('orgId') });
+    await storeStatus(c, reply.status);
+    return c.json(reply.status);
   });
 }
