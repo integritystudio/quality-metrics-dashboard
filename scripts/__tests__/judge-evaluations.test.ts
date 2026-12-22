@@ -313,7 +313,7 @@ describe('extractTurns', () => {
   });
 
   it('truncates each side of a turn to MAX_TURN_TEXT_LENGTH', async () => {
-    const longText = 'x'.repeat(MAX_TURN_TEXT_LENGTH + 1);
+    const longText = 'x '.repeat(MAX_TURN_TEXT_LENGTH / 2 + 1);
 
     const [turn] = await extract(user(longText), assistant(longText));
 
@@ -610,7 +610,7 @@ describe('fitContextForJudge', () => {
   });
 
   it('truncates an oversized item to exactly the cap and marks the cut', () => {
-    const [fitted] = fitContextForJudge(['x'.repeat(MAX_TEXT_LENGTH + 1)]);
+    const [fitted] = fitContextForJudge(['x '.repeat(MAX_TEXT_LENGTH / 2 + 1)]);
 
     expect(fitted).toHaveLength(MAX_TEXT_LENGTH);
     expect(defined(fitted).endsWith(CONTEXT_TRUNCATION_MARKER)).toBe(true);

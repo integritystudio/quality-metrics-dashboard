@@ -121,7 +121,7 @@ describe('toTurnContentRecord', () => {
   });
 
   it('cuts a call\'s arguments to the judge\'s cap', () => {
-    const shipped = record(turn({ toolParts: [{ type: 'tool_call', id: 'toolu_1', name: 'Write', arguments: JSON.stringify({ file_path: '/repo/a.ts', content: 'x'.repeat(MAX_TOOL_ARGUMENTS_LENGTH * 2) }) }] }));
+    const shipped = record(turn({ toolParts: [{ type: 'tool_call', id: 'toolu_1', name: 'Write', arguments: JSON.stringify({ file_path: '/repo/a.ts', content: 'x '.repeat(MAX_TOOL_ARGUMENTS_LENGTH) }) }] }));
 
     expect(shipped.toolParts?.[0]).toMatchObject({ arguments: expect.stringMatching(/truncated/) as string });
     expect((shipped.toolParts?.[0] as { arguments: string }).arguments.length).toBe(MAX_TOOL_ARGUMENTS_LENGTH);
