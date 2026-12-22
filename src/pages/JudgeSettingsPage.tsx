@@ -5,7 +5,7 @@
  * write-only: a key is sent once in the save request, cleared from state at once, and never
  * shown again; the page displays only the last four characters AI Gateway returns as the preview.
  */
-import { useId, useMemo, useState, type SyntheticEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { format } from 'date-fns';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useApiQuery } from '../hooks/useApiQuery.js';
@@ -40,6 +40,7 @@ import {
   type JudgeKeyRecord,
   type JudgeProvider,
   type JudgeVendorId,
+  type SetJudgeConfigRequest,
 } from '../lib/validation/judge-config-schemas.js';
 
 const JUDGE_QUERY_KEY = ['admin', 'judge'] as const;
@@ -50,7 +51,7 @@ const VENDOR_LABELS: Record<JudgeVendorId, string> = { anthropic: 'Anthropic', o
 const PROVIDER_OF_VENDOR: Record<JudgeVendorId, JudgeProvider> = { anthropic: 'anthropic', openai: 'openai', x_ai: 'grok' };
 const MODEL_PLACEHOLDERS: Record<JudgeProvider, string> = { anthropic: 'claude-haiku-5-5', openai: 'gpt-5.1', grok: 'grok-4.6' };
 
-const ERR_NETWORK = 'Network error';
+const ERR_NETWORK = 'Network error: no answer from the server, so the change may not have been saved. Check your connection, then try again.';
 const ERR_SAVE_FAILED = 'Saving the judge settings failed';
 const ERR_REMOVE_FAILED = 'Removing the judge key failed';
 const ERR_INVALID_FORM = 'Choose a provider and a model (or enter a model id: lowercase letters, digits, dots, colons, hyphens).';
@@ -102,6 +103,55 @@ const CONFIRM_REMOVE = (vendor: JudgeVendorId): string =>
 const KEY_NOTICE = 'The key is stored in the gateway and never shown again.';
 const NO_PREVIEW = 'stored';
 
+/** Where a save was made: the model form, or one vendor's Replace key form. Its confirmation shows there. */
+type SaveSource = 'judge' | JudgeVendorId;
+/** The last successful save. `orgId` keeps it from showing after a switch to another org. */
+type SavedNotice = { orgId: string | null; source: SaveSource; title: string; detail: string };
+/** A stored key's "Make active" click: opens the model form on that vendor. `click` tells repeated clicks apart. */
+type ActivateRequest = { orgId: string | null; vendor: JudgeVendorId; click: number };
+type SavedMessage = Pick<SavedNotice, 'title' | 'detail'>;
+
+/** The confirmation for a model save. It never says the provider accepted the key: a save whose key check was inconclusive also succeeds. */
+function judgeSavedMessage({ provider, model, apiKey }: SetJudgeConfigRequest): SavedMessage {
+  return {
+    title: apiKey === undefined ? 'Judge model saved' : `${PROVIDER_LABELS[provider]} key saved`,
+    detail: `The active judge is now ${model} (${PROVIDER_LABELS[provider]}).`,
+  };
+}
+
+function keyReplacedMessage(vendor: JudgeVendorId): SavedMessage {
+  return { title: `${VENDOR_LABELS[vendor]} key replaced`, detail: 'The new key is stored. The active judge is not changed.' };
+}
+
+function saveFailedTitle(label: string, sentKey: boolean): string {
+  return sentKey ? `Saving the ${label} key failed` : 'Saving the judge model failed';
+}
+
+function savingText(label: string, sentKey: boolean): string {
+  return sentKey ? `Checking the key with ${label} and saving it. This can take about 10 seconds.` : 'Saving the judge model.';
+}
+
+/** The outcome of a save, beside its button: in progress, failed and why, or saved. */
+function SaveStatus({ pending, failure, saved }: {
+  pending: string | null;
+  failure: { title: string; message: string } | null;
+  saved: SavedMessage | null;
+}) {
+  return (
+    <>
+      <div role="status">
+        {pending && <span className="text-xs text-secondary">{pending}</span>}
+        {!pending && saved && <IssueCallout severity="healthy" title={saved.title}>{saved.detail}</IssueCallout>}
+      </div>
+      {!pending && failure && (
+        <div role="alert">
+          <IssueCallout severity="critical" title={failure.title}>{failure.message}</IssueCallout>
+        </div>
+      )}
+    </>
+  );
+}
+
 /** The worker's `{ error }` message, or `fallback`. */
 async function failureMessage(res: Response, fallback: string): Promise<string> {
   const body: unknown = await res.json().catch(() => null);
@@ -113,8 +163,13 @@ async function failureMessage(res: Response, fallback: string): Promise<string> 
 /**
  * A mutation that invalidates the judge query on settle. `path` is the fetch URL; `method` and an
  * optional JSON body are passed through. On a non-ok response the worker's error message is thrown.
+ * `onStart` and `onSaved` run even when the refetch remounts the form that made the change, which
+ * callbacks given to `mutate` do not.
  */
-function useJudgeMutation<T>(path: string, method: string, fallback: string) {
+function useJudgeMutation<T>(path: string, method: string, fallback: string, { onStart, onSaved }: {
+  onStart: () => void;
+  onSaved?: (body: T) => void;
+}) {
   const { getAccessToken } = useAuth();
   const queryClient = useQueryClient();
   const activeOrgId = useOrgOptional()?.activeOrgId ?? null;
@@ -135,6 +190,8 @@ function useJudgeMutation<T>(path: string, method: string, fallback: string) {
       }
       if (!res.ok) throw new Error(await failureMessage(res, fallback));
     },
+    onMutate: () => { onStart(); },
+    onSuccess: (_data, body) => { onSaved?.(body); },
     onSettled: async () => queryClient.invalidateQueries({ queryKey: [activeOrgId, ...JUDGE_QUERY_KEY] }),
   });
 }
@@ -162,8 +219,15 @@ function ActiveJudge({ active }: { active: JudgeConfigView['active'] }) {
 }
 
 /** One stored key row: vendor label, masked preview, updated date, and remove / replace buttons. */
-function StoredKeyRow({ keyRecord, onReplace }: { keyRecord: JudgeKeyRecord; onReplace: (vendor: JudgeVendorId) => void }) {
-  const remove = useJudgeMutation<undefined>(`${JUDGE_KEY_API_PATH}/${keyRecord.vendor}`, 'DELETE', ERR_REMOVE_FAILED);
+function StoredKeyRow({ keyRecord, isActive, saved, onActivate, onReplace, onStart }: {
+  keyRecord: JudgeKeyRecord;
+  isActive: boolean;
+  onActivate: (vendor: JudgeVendorId) => void;
+  saved: SavedMessage | null;
+  onReplace: (vendor: JudgeVendorId) => void;
+  onStart: () => void;
+}) {
+  const remove = useJudgeMutation<undefined>(`${JUDGE_KEY_API_PATH}/${keyRecord.vendor}`, 'DELETE', ERR_REMOVE_FAILED, { onStart });
 
   function handleRemove() {
     if (!window.confirm(CONFIRM_REMOVE(keyRecord.vendor))) return;
@@ -181,17 +245,32 @@ function StoredKeyRow({ keyRecord, onReplace }: { keyRecord: JudgeKeyRecord; onR
         )}
       </FieldList>
       <div className="mt-2 flex gap-1">
+        {!isActive && (
+          <button className="btn-sm" onClick={() => onActivate(keyRecord.vendor)} disabled={remove.isPending} aria-label={`Make ${VENDOR_LABELS[keyRecord.vendor]} the active provider`}>Make active</button>
+        )}
         <button className="btn-sm" onClick={() => onReplace(keyRecord.vendor)} disabled={remove.isPending}>Replace key</button>
         <button className="btn-sm" onClick={handleRemove} disabled={remove.isPending}>Remove key</button>
       </div>
+      <SaveStatus pending={null} failure={null} saved={saved} />
       {remove.error && <div className="text-xs text-critical mt-1" role="alert">{remove.error.message}</div>}
     </div>
   );
 }
 
 /** Inline form to replace one vendor's API key (the active model is not changed). */
-function ReplaceKeyForm({ vendor, onCancel }: { vendor: JudgeVendorId; onCancel: () => void }) {
-  const save = useJudgeMutation<{ apiKey: string }>(`${JUDGE_KEY_API_PATH}/${vendor}`, 'PUT', ERR_SAVE_FAILED);
+function ReplaceKeyForm({ vendor, onClose, onStart, onSaved }: {
+  vendor: JudgeVendorId;
+  onClose: () => void;
+  onStart: () => void;
+  onSaved: (source: SaveSource, message: SavedMessage) => void;
+}) {
+  const save = useJudgeMutation<{ apiKey: string }>(`${JUDGE_KEY_API_PATH}/${vendor}`, 'PUT', ERR_SAVE_FAILED, {
+    onStart,
+    onSaved: () => {
+      onSaved(vendor, keyReplacedMessage(vendor));
+      onClose();
+    },
+  });
   const [apiKey, setApiKey] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const baseId = useId();
@@ -207,10 +286,8 @@ function ReplaceKeyForm({ vendor, onCancel }: { vendor: JudgeVendorId; onCancel:
       return;
     }
     setFormError(null);
-    save.mutate(parsed.data, { onSuccess: () => onCancel() });
+    save.mutate(parsed.data);
   }
-
-  const error = formError ?? save.error?.message ?? null;
 
   return (
     <div className="card mb-2">
@@ -232,9 +309,14 @@ function ReplaceKeyForm({ vendor, onCancel }: { vendor: JudgeVendorId; onCancel:
         </div>
         <div className="flex gap-1">
           <button className="btn-sm" type="submit" disabled={save.isPending}>Save key</button>
-          <button className="btn-sm" type="button" onClick={onCancel} disabled={save.isPending}>Cancel</button>
+          <button className="btn-sm" type="button" onClick={onClose} disabled={save.isPending}>Cancel</button>
         </div>
-        {error && <div className="text-xs text-critical mt-1" role="alert">{error}</div>}
+        {formError && <div className="text-xs text-critical mt-1" role="alert">{formError}</div>}
+        <SaveStatus
+          pending={save.isPending ? savingText(VENDOR_LABELS[vendor], true) : null}
+          failure={!formError && save.error ? { title: saveFailedTitle(VENDOR_LABELS[vendor], true), message: save.error.message } : null}
+          saved={null}
+        />
       </form>
     </div>
   );
@@ -244,11 +326,16 @@ function ReplaceKeyForm({ vendor, onCancel }: { vendor: JudgeVendorId; onCancel:
  * All the org's stored keys, with inline replace forms. When there are none, a note says so.
  * When `replacingVendor` is set, that vendor's row shows the replace form instead.
  */
-function StoredKeys({ keys, replacingVendor, onReplace, onCancelReplace }: {
+function StoredKeys({ keys, activeVendor, replacingVendor, saved, onActivate, onReplace, onCloseReplace, onStart, onSaved }: {
   keys: JudgeKeyRecord[];
+  activeVendor: JudgeVendorId | undefined;
   replacingVendor: JudgeVendorId | undefined;
+  onActivate: (vendor: JudgeVendorId) => void;
   onReplace: (vendor: JudgeVendorId) => void;
-  onCancelReplace: () => void;
+  onCloseReplace: () => void;
+  saved: SavedNotice | null;
+  onStart: () => void;
+  onSaved: (source: SaveSource, message: SavedMessage) => void;
 }) {
   if (keys.length === 0) {
     return <div className="card mb-4 text-secondary text-xs">No judge key is stored for this organization.</div>;
@@ -257,8 +344,8 @@ function StoredKeys({ keys, replacingVendor, onReplace, onCancelReplace }: {
     <div className="mb-4">
       {keys.map((key) =>
         replacingVendor === key.vendor
-          ? <ReplaceKeyForm key={key.vendor} vendor={key.vendor} onCancel={onCancelReplace} />
-          : <StoredKeyRow key={key.vendor} keyRecord={key} onReplace={onReplace} />,
+          ? <ReplaceKeyForm key={key.vendor} vendor={key.vendor} onClose={onCloseReplace} onStart={onStart} onSaved={onSaved} />
+          : <StoredKeyRow key={key.vendor} keyRecord={key} isActive={activeVendor === key.vendor} onActivate={onActivate} saved={saved?.source === key.vendor ? saved : null} onReplace={onReplace} onStart={onStart} />,
       )}
     </div>
   );
@@ -281,15 +368,34 @@ function keyNotice(provider: JudgeProvider, storedVendors: JudgeVendorId[], repl
 
 /**
  * Form to set the active judge model and, when the provider has no stored key, store one too.
- * Defaults to the active vendor's provider so the model list opens on the current judge's vendor.
+ * Defaults to the active vendor's provider so the model list opens on the current judge's vendor,
+ * or to `activating`, the stored key the user asked to make active; the form then takes focus.
  * When a key is already stored for the chosen provider, only the model is sent; use the stored
  * key card's "Replace key" button to replace the key independently of the model selection.
  */
-function JudgeKeyForm({ storedVendors, activeVendor }: { storedVendors: JudgeVendorId[]; activeVendor: JudgeVendorId | undefined }) {
-  const save = useJudgeMutation<unknown>(JUDGE_CONFIG_API_PATH, 'PUT', ERR_SAVE_FAILED);
+function JudgeKeyForm({ storedVendors, activeVendor, activating, saved, onStart, onSaved }: {
+  storedVendors: JudgeVendorId[];
+  activeVendor: JudgeVendorId | undefined;
+  activating: JudgeVendorId | undefined;
+  saved: SavedMessage | null;
+  onStart: () => void;
+  onSaved: (source: SaveSource, message: SavedMessage) => void;
+}) {
+  const save = useJudgeMutation<SetJudgeConfigRequest>(JUDGE_CONFIG_API_PATH, 'PUT', ERR_SAVE_FAILED, {
+    onStart,
+    onSaved: (body) => onSaved('judge', judgeSavedMessage(body)),
+  });
+  // What was sent, not what the form shows now: the provider can be changed after a failed save.
+  const sentLabel = PROVIDER_LABELS[save.variables?.provider ?? 'anthropic'];
+  const sentKey = save.variables?.apiKey !== undefined;
   const groups = useMemo(() => listJudgeModelGroups(), []);
   const [choice, setChoice] = useState(NO_MODEL);
-  const initialProvider = activeVendor ? PROVIDER_OF_VENDOR[activeVendor] : JUDGE_PROVIDERS[0];
+  const initialVendor = activating ?? activeVendor;
+  const initialProvider = initialVendor ? PROVIDER_OF_VENDOR[initialVendor] : JUDGE_PROVIDERS[0];
+  const providerRef = useRef<HTMLSelectElement>(null);
+  useEffect(() => {
+    if (activating) providerRef.current?.focus();
+  }, [activating]);
   const [provider, setProvider] = useState<JudgeProvider>(initialProvider);
   const [customModel, setCustomModel] = useState('');
   const [apiKey, setApiKey] = useState('');
@@ -329,14 +435,14 @@ function JudgeKeyForm({ storedVendors, activeVendor }: { storedVendors: JudgeVen
     save.mutate(parsed.data, { onSuccess: () => { setChoice(NO_MODEL); setCustomModel(''); } });
   }
 
-  const error = formError ?? save.error?.message ?? null;
-
   return (
     <div className="card">
+      <h2 className="text-lg mb-3">Set the active provider and model</h2>
+      <p className="text-xs text-secondary mb-2">Choose a provider and one of its models, then save. Every stored key is kept, so you can switch back at any time.</p>
       <form className="settings-form" onSubmit={handleSubmit} aria-label="Judge settings">
         <div className="settings-form__field text-xs">
           <label htmlFor={ids.provider} className="field-label text-muted">Provider</label>
-          <select id={ids.provider} className="form-select" value={provider} onChange={(e) => handleProviderChange(e.target.value as JudgeProvider)} disabled={save.isPending}>
+          <select ref={providerRef} id={ids.provider} className="form-select" value={provider} onChange={(e) => handleProviderChange(e.target.value as JudgeProvider)} disabled={save.isPending}>
             {JUDGE_PROVIDERS.map((p) => <option key={p} value={p}>{PROVIDER_LABELS[p]}</option>)}
           </select>
         </div>
@@ -396,9 +502,14 @@ function JudgeKeyForm({ storedVendors, activeVendor }: { storedVendors: JudgeVen
           </div>
         )}
         <div>
-          <button className="btn-sm" type="submit" disabled={save.isPending}>Save</button>
+          <button className="btn-sm" type="submit" disabled={save.isPending}>Save as active judge</button>
         </div>
-        {error && <div className="text-xs text-critical" role="alert">{error}</div>}
+        {formError && <div className="text-xs text-critical" role="alert">{formError}</div>}
+        <SaveStatus
+          pending={save.isPending ? savingText(sentLabel, sentKey) : null}
+          failure={!formError && save.error ? { title: saveFailedTitle(sentLabel, sentKey), message: save.error.message } : null}
+          saved={formError ? null : saved}
+        />
       </form>
     </div>
   );
@@ -406,6 +517,17 @@ function JudgeKeyForm({ storedVendors, activeVendor }: { storedVendors: JudgeVen
 
 export function JudgeSettingsPage() {
   const [replacingVendor, setReplacingVendor] = useState<JudgeVendorId | undefined>(undefined);
+  const orgId = useOrgOptional()?.activeOrgId ?? null;
+  const [notice, setNotice] = useState<SavedNotice | null>(null);
+  const saved = notice?.orgId === orgId ? notice : null;
+  const [activateRequest, setActivateRequest] = useState<ActivateRequest | null>(null);
+  const activating = activateRequest?.orgId === orgId ? activateRequest : null;
+  const activate = (vendor: JudgeVendorId) => {
+    setNotice(null);
+    setActivateRequest((last) => ({ orgId, vendor, click: (last?.click ?? 0) + 1 }));
+  };
+  const clearNotice = () => setNotice(null);
+  const showSaved = (source: SaveSource, message: SavedMessage) => setNotice({ orgId, source, ...message });
   const { data, isLoading, error } = useApiQuery<unknown, JudgeConfigView>(JUDGE_QUERY_KEY, () => JUDGE_CONFIG_API_PATH, {
     select: (raw) => JudgeConfigViewSchema.parse(raw),
   });
@@ -419,12 +541,17 @@ export function JudgeSettingsPage() {
       {data && (
         <StoredKeys
           keys={data.keys}
+          activeVendor={data.active?.vendor}
           replacingVendor={replacingVendor}
+          onActivate={activate}
           onReplace={setReplacingVendor}
-          onCancelReplace={() => setReplacingVendor(undefined)}
+          onCloseReplace={() => setReplacingVendor(undefined)}
+          saved={saved}
+          onStart={clearNotice}
+          onSaved={showSaved}
         />
       )}
-      {data && <JudgeKeyForm key={storedVendors.join(',')} storedVendors={storedVendors} activeVendor={data.active?.vendor} />}
+      {data && <JudgeKeyForm key={`${storedVendors.join(',')}:${activating?.click ?? 0}`} storedVendors={storedVendors} activeVendor={data.active?.vendor} activating={activating?.vendor} saved={saved?.source === 'judge' ? saved : null} onStart={clearNotice} onSaved={showSaved} />}
     </PageShell>
   );
 }
