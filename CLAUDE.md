@@ -19,6 +19,10 @@ npm run deploy:worker        # Deploy Cloudflare Worker
 doppler run --project integrity-studio --config dev -- npm run test:e2e:integration  # Auth0 integration tests
 ```
 
+## Local environment (`.auth0_cli`)
+
+`zsh .auth0_cli` writes `.env` from Doppler `dev` (dev Auth0 tenant, dev Supabase, dev api-gateway) and does nothing else. **`--deploy-tenant` changes the shared dev Auth0 tenant**: it imports `local/tenant.yaml` (gitignored, so absent on most machines). Adding `--allow-delete` lets that import delete whatever the file leaves out. Never pass either unless the user asked for a tenant deploy.
+
 ## TypeScript versions (7 + 6 side-by-side)
 
 Two TypeScripts are installed because typescript-eslint throws at import on TS >= 7 ([#10940](https://github.com/typescript-eslint/typescript-eslint/issues/10940)):
@@ -97,7 +101,7 @@ Requires parent `dist/` — run `npm run build` in observability-toolkit first.
 
 A staff-only clone of the Flutter customer dashboard (IntegrityLandingPage `lib/pages/{dashboard,billing_status,usage_summary,quota_status,entitlements}_page.dart`) for **any** org: hub, Billing, Usage, Quota, Entitlements (ADMIN-CUSTOMER-VIEW, 2026-10-06). It never calls the portal, checkout or key routes; its one write is the plan change on Billing.
 
-- **It reads api-gateway, not this app's worker.** `src/lib/gateway.ts` calls `GET /v1/admin/orgs` and `/v1/admin/orgs/:id/{billing-status,usage/summary,quota/status,entitlements,plan}` on `VITE_API_GATEWAY_URL` (Doppler: `prd` → `https://api.integritystudio.dev`, which is also the code default; `dev` → `api-gateway-dev`; `deploy.yml` exports the prd value beside the `VITE_AUTH0_*` ones, and a dev Worker build needs `doppler run --config dev -- npm run build` so the dev tenant and dev gateway are embedded together) with `Authorization` only — never through `apiFetch`, whose `X-Org-Id` the gateway's CORS refuses and which means nothing there (the viewed org is in the path). Same Auth0 token, same audience, no second login. Those gateway routes are IntegrityLandingPage CR63 (`workers/api-gateway/src/routes/admin.ts`); they are unmetered and check staff themselves.
+- **It reads api-gateway, not this app's worker.** `src/lib/gateway.ts` calls `GET /v1/admin/orgs` and `/v1/admin/orgs/:id/{billing-status,usage/summary,quota/status,entitlements,plan}` on `VITE_API_GATEWAY_URL` (Doppler: `prd` → `https://api.integritystudio.dev`, which is also the default of a build with it unset, while the dev server falls back to the dev gateway (`resolveGatewayUrl`); `dev` → `api-gateway-dev`; `deploy.yml` exports the prd value beside the `VITE_AUTH0_*` ones, and a dev Worker build needs `doppler run --config dev -- npm run build` so the dev tenant and dev gateway are embedded together) with `Authorization` only — never through `apiFetch`, whose `X-Org-Id` the gateway's CORS refuses and which means nothing there (the viewed org is in the path). Same Auth0 token, same audience, no second login. Those gateway routes are IntegrityLandingPage CR63 (`workers/api-gateway/src/routes/admin.ts`); they are unmetered and check staff themselves.
 - **The plan change can charge a customer** (`AdminPlanCard.tsx`, `useChangeAdminPlan`, gateway `POST /v1/admin/orgs/:id/plan`). The gateway only reprices the Stripe subscription; `stripe-webhook` writes the plan seconds later, so the page re-reads billing-status until the plan moves and never says it changed before that. It is not retried. The Quota page can show the old plan until the org's next metered request, because the quota object learns a plan only from one.
 - **Gate = `isStaff`, never `dashboard.admin`** (`StaffGuard`, `StaffCustomersLink`): every customer org owner holds `dashboard.admin` under org scoping. The client gate is presentation; the gateway's check is the enforcement. Staff are the active `owner`s of the home org (`HOME_ORG_ID`), a rule kept in two places, `isHomeOrgOwner` in `worker/auth.ts` and in the gateway's `routes/admin.ts`: change both together.
 - **The org is the URL**: `/admin/customers?org=<id>` on the hub, `/admin/customers/<id>/<screen>` on the screens, so reloads and deep links work and sub-pages return to the hub with the org kept (`PageShell` `backHref`/`backLabel`, defaults unchanged for every other caller). Choosing an org on the hub never calls `POST /api/org/switch`; the Observability card does, deliberately — it is how staff reach a non-member org's observability at all.
@@ -112,6 +116,16 @@ A staff-only clone of the Flutter customer dashboard (IntegrityLandingPage `lib/
 - **Never say a saved key was verified**: a save whose check was inconclusive also succeeds.
 - **The model form remounts when the stored keys change**, so the save confirmation lives in the parent component and is set by `useJudgeMutation`'s `onSaved`. Callbacks passed to `mutate` do not run after the remount.
 - 404s in the console for `/api/dashboard?period=90d` and, outside the home org, `/api/calibration` are no-data answers the app handles.
+
+## Org privacy settings
+
+Two separate settings, both bound to the session's active org:
+
+- **Judge prompt privacy** (`JudgePromptPrivacySection.tsx`, `worker/judge-settings-routes.ts`, `/api/org/judge-settings`): `promptsPrivate`, stored in Supabase `org_judge_settings`, default off. While on, the org is not judged on its own provider key, and nothing runs on the platform's key instead. Any member may read it; changing it needs `dashboard.admin`.
+- **Content privacy** (`/admin/privacy`, `PrivacySettingsPage.tsx`, `worker/privacy-routes.ts`, `/api/org/privacy`): the org's content level, turn storage and redaction categories. All of it needs `dashboard.admin`.
+  - The read is KV `org:<id>:privacy`, which the parent's KV sync writes hourly from D1; 404 until the first sync.
+  - An org admin can only turn a redaction category off or on, through the api-provisioning-receiver, which writes D1; the worker then updates the KV copy itself. An operator sets the content level in D1.
+  - Turning a category back on does not redact turns already stored.
 
 ## Worker types
 
