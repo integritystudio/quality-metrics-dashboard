@@ -4,8 +4,9 @@ import { quantileSorted, sum } from 'd3-array';
 import { rowRequestCostUsd, TOKENS_PER_CHAR, type RequestMode } from '../../src/lib/core/constants-models.js';
 import { MAX_STATEMENTS } from '../../src/lib/judge/llm-judge-constants.js';
 import { getEffectivePricing, type PricingEntry } from '../../src/lib/cost/pricing-cache.js';
-import { JUDGE_METRIC_NAMES, META_EVAL_SAMPLE_RATE, turnCriteria } from 'observability-toolkit-judge-provider';
-import { HAIKU_MODEL, META_EVAL_ENABLED } from './judge-criteria.js';
+import { META_EVAL_SAMPLE_RATE, turnCriteria, type JudgeUsage } from 'observability-toolkit-judge-provider';
+import { EST_OUTPUT_TOKENS_PER_EVAL } from '../src/lib/judge-estimate-constants.js';
+import { HAIKU_MODEL, META_EVAL_ENABLED, QAG_MODE_RECORDS } from './judge-criteria.js';
 import { type Turn } from './judge-turns.js';
 import { fitContextForJudge } from 'observability-toolkit-turn-content';
 
@@ -32,6 +33,11 @@ export function toJudgeTokenUsage(usage: ProviderUsage): JudgeTokenUsage {
     cacheCreationInputTokens: usage.cache_creation_input_tokens ?? 0,
     cacheReadInputTokens: usage.cache_read_input_tokens ?? 0,
   };
+}
+
+/** A usage from a provider that reports no cache counts. */
+export function withoutCache(usage: JudgeUsage): JudgeTokenUsage {
+  return { ...usage, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 };
 }
 
 export function createUsageTotals(): JudgeTokenUsage {
@@ -94,10 +100,10 @@ export function judgePricing(model: string = HAIKU_MODEL): PricingEntry {
 
 /**
  * USD a usage implies at list rates, priced by the catalog (`rowRequestCostUsd`): cache reads at the row's
- * cache-read price (the catalog's default where the row sets none), writes at its provider's 5-minute write premium (the judge sets no cache lifetime, so every
- * write is the API's 5-minute default), and the batch rate when `mode` is `'batch'`. Always at the base rate
- * tier: a usage here is usually a sum over many calls, whose total would cross a long-context threshold no
- * single judge prompt does. The one place judge spend is priced.
+ * cache-read price (the catalog's default where the row sets none), writes at its provider's 5-minute write
+ * premium (the judge sets no cache lifetime, so every write is the API's 5-minute default), and the batch rate
+ * when `mode` is `'batch'`. Always at the base rate tier: a usage here is usually a sum over many calls, whose
+ * total would cross a long-context threshold no single judge prompt does. The one place judge spend is priced.
  */
 export function tokenUsageCostUsd(usage: JudgeTokenUsage, pricing: PricingEntry, mode: RequestMode = 'call'): number {
   const { longContext: _summedUsageHasNoTier, ...baseTier } = pricing;
@@ -111,7 +117,7 @@ export function tokenUsageCostUsd(usage: JudgeTokenUsage, pricing: PricingEntry,
 
 /** List cost of token counts with no cache traffic — how every pre-run estimate is priced. */
 export function listCostUsd(inputTokens: number, outputTokens: number, pricing: PricingEntry, mode: RequestMode = 'call'): number {
-  return tokenUsageCostUsd({ inputTokens, outputTokens, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 }, pricing, mode);
+  return tokenUsageCostUsd(withoutCache({ inputTokens, outputTokens }), pricing, mode);
 }
 
 /** Estimated tokens for `chars` characters of prompt text (TOKENS_PER_CHAR, rounded up). */
@@ -134,15 +140,6 @@ function estimateCostUsd(inputTokens: number, outputTokens: number, batch: boole
   return listCostUsd(inputTokens, outputTokens, judgePricing(model), batch ? 'batch' : 'call');
 }
 
-/**
- * Estimated output tokens per criterion scored, thinking included: the judge
- * thinks (JUDGE_THINKING at JUDGE_EFFORT) and answers with a short JSON verdict.
- * Consolidated calls on 20 tool turns averaged about 237 per criterion, steps
- * calls amortized (docs/hallucination-probes/, 2026-11-22); with thinking off
- * the same calls used about 110.
- */
-export const EST_OUTPUT_TOKENS_PER_EVAL = 240;
-
 /** Criteria a turn is scored on, and so records it gets: the package's every-turn criteria, plus its tool-turn ones with tool results. */
 function criteriaPerTurn(turn: Turn): number {
   return turnCriteria(turn.toolResults.length > 0).length;
@@ -152,8 +149,10 @@ function criteriaPerTurn(turn: Turn): number {
 const GEVAL_CALLS_PER_CRITERION = 2;
 /** Estimate only: statements a QAG sweep extracts from a reply, half its cap. */
 const QAG_STATEMENTS_ESTIMATE = MAX_STATEMENTS / 2;
+/** A QAG statement's calls: its question, then its answer. */
+const QAG_CALLS_PER_STATEMENT = 2;
 /** Scored by one QAG sweep on the per-criterion path, not by G-Eval. */
-const QAG_SWEEP_METRICS: ReadonlySet<string> = new Set([JUDGE_METRIC_NAMES.FAITHFULNESS, JUDGE_METRIC_NAMES.HALLUCINATION]);
+const QAG_SWEEP_METRICS: ReadonlySet<string> = new Set(Object.values(QAG_MODE_RECORDS).map(({ criterion }) => criterion));
 
 /** The per-criterion path's calls and input tokens for one turn. */
 export type PerCriterionTurnEstimate = { calls: number; inputTokens: number };
@@ -170,12 +169,13 @@ export function estimatePerCriterionTurn(turn: Turn): PerCriterionTurnEstimate {
   const gevalCriteria = criteria.filter(c => !QAG_SWEEP_METRICS.has(c.name)).length;
   const qag = criteria.length > gevalCriteria;
   return {
-    calls: gevalCriteria * GEVAL_CALLS_PER_CRITERION + (qag ? 1 + QAG_STATEMENTS_ESTIMATE * GEVAL_CALLS_PER_CRITERION : 0),
+    calls: gevalCriteria * GEVAL_CALLS_PER_CRITERION + (qag ? 1 + QAG_STATEMENTS_ESTIMATE * QAG_CALLS_PER_STATEMENT : 0),
     inputTokens: (gevalCriteria + (qag ? 1 + QAG_STATEMENTS_ESTIMATE : 0)) * contentTokens,
   };
 }
 
 export type JudgeRunEstimate = {
+  /** Model calls the estimate counts, not records stored. */
   evals: number;
   inputTokens: number;
   outputTokens: number;
@@ -184,13 +184,11 @@ export type JudgeRunEstimate = {
 
 /**
  * What the run's verdicts should cost before it spends anything, priced from
- * content length (TOKENS_PER_CHAR). The dry-run prints it; a real run prints it
- * beside the usage the API reported, which can run well above it. Pass
- * `batch: true` when `--batch` is set — a batch bills at the model's
- * catalog batch multiplier. Pass `consolidated: true` for the
- * default mode, which sends each turn's content once and answers every
- * criterion in that one call. {@link estimateJudgeRunWithMetaEval} adds the
- * meta-evaluation round.
+ * content length (TOKENS_PER_CHAR). Pass `batch: true` when `--batch` is set —
+ * a batch bills at the model's catalog batch multiplier. Pass
+ * `consolidated: true` for the pipeline's default mode, which sends each turn's
+ * content once and answers every criterion in that one call. Runs report
+ * {@link estimateJudgeRunWithMetaEval}, which adds the meta-evaluation round.
  */
 export function estimateJudgeRun(
   turns: readonly Turn[],
@@ -213,14 +211,10 @@ export function estimateJudgeRun(
 
 /**
  * One call per turn: content once, every criterion's reasoning in the reply.
- * The per-criterion steps calls (one per criterion per run) are left out —
- * at most seven short calls, noise beside the verdicts.
+ * The evaluation-steps calls (one short call per criterion per run) are left
+ * out: noise beside the verdicts.
  */
-export function estimateConsolidatedRun(
-  turns: readonly Turn[],
-  batch: boolean,
-  model: string = HAIKU_MODEL,
-): JudgeRunEstimate {
+function estimateConsolidatedRun(turns: readonly Turn[], batch: boolean, model: string): JudgeRunEstimate {
   let inputTokens = 0;
   let outputTokens = 0;
   for (const t of turns) {
@@ -232,29 +226,27 @@ export function estimateConsolidatedRun(
 }
 
 /**
- * The meta-evaluation round: `rate` of the run's records, rounded up, each a
+ * The meta-evaluation round: META_EVAL_SAMPLE_RATE of the run's records, rounded up, each a
  * call that sends the turn's input and one explanation (priced at one verdict's
  * tokens) and answers with one verdict. Nothing while META_EVAL_ENABLED is off.
  */
-export function estimateMetaEvalRun(
-  turns: readonly Turn[],
-  batch: boolean,
-  model: string = HAIKU_MODEL,
-  rate: number = META_EVAL_SAMPLE_RATE,
-): JudgeRunEstimate {
+function estimateMetaEvalRun(turns: readonly Turn[], batch: boolean, model: string): JudgeRunEstimate {
   if (!META_EVAL_ENABLED) return { evals: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
-  const evals = Math.ceil(sum(turns, criteriaPerTurn) * rate);
-  const inputTokens = Math.ceil(sum(turns, t => criteriaPerTurn(t) * (charsToTokens(t.userText.length) + EST_OUTPUT_TOKENS_PER_EVAL)) * rate);
+  const evals = Math.ceil(sum(turns, criteriaPerTurn) * META_EVAL_SAMPLE_RATE);
+  const inputTokens = Math.ceil(sum(turns, t => criteriaPerTurn(t) * (charsToTokens(t.userText.length) + EST_OUTPUT_TOKENS_PER_EVAL)) * META_EVAL_SAMPLE_RATE);
   const outputTokens = evals * EST_OUTPUT_TOKENS_PER_EVAL;
   return { evals, inputTokens, outputTokens, costUsd: estimateCostUsd(inputTokens, outputTokens, batch, model) };
 }
 
-/** {@link estimateJudgeRun} and {@link estimateMetaEvalRun} together: what the whole run should cost. */
+/**
+ * {@link estimateJudgeRun} and {@link estimateMetaEvalRun} together: what the whole run should cost. The dry-run
+ * prints it; a real run prints it beside the usage the API reported, which can run well above it.
+ */
 export function estimateJudgeRunWithMetaEval(
   turns: readonly Turn[],
   batch: boolean,
   consolidated: boolean,
-  model: string = HAIKU_MODEL,
+  model: string,
 ): JudgeRunEstimate {
   const verdicts = estimateJudgeRun(turns, batch, consolidated, model);
   const meta = estimateMetaEvalRun(turns, batch, model);

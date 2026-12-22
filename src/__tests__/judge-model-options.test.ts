@@ -3,13 +3,10 @@
  * `now`, so a catalog release that adds or retires a model, or ages a price, cannot turn a test.
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { MODEL_PRICING, MODEL_PRICING_METADATA, batchMultiplierFor, requestCostUsd, resolveModelPricing } from 'observability-toolkit-model-catalog';
 import { turnCriteria } from 'observability-toolkit-judge-provider';
 import {
   JUDGE_ESTIMATE_CRITERIA,
-  JUDGE_ESTIMATE_OUTPUT_TOKENS_PER_CRITERION,
   JUDGE_ESTIMATE_REQUEST,
   batchesOnStoredKey,
   describeJudgeEstimateRequest,
@@ -20,6 +17,7 @@ import {
   listJudgeModelGroups,
   type JudgeModelOption,
 } from '../lib/judge-model-options.js';
+import { EST_OUTPUT_TOKENS_PER_EVAL } from '../lib/judge-estimate-constants.js';
 
 const NOW = new Date('2026-12-17T12:00:00Z');
 const MS_PER_DAY = 86_400_000;
@@ -127,9 +125,7 @@ describe('listJudgeModelGroups: batch discount', () => {
 describe('listJudgeModelGroups: per-request estimate', () => {
   it('pins the representative request to the pipeline sources it mirrors', () => {
     expect(JUDGE_ESTIMATE_CRITERIA).toBe(turnCriteria(true).length);
-    const usage = readFileSync(resolve(import.meta.dirname, '../../scripts/judge-usage.ts'), 'utf8');
-    expect(usage).toMatch(new RegExp(`export const EST_OUTPUT_TOKENS_PER_EVAL = ${JUDGE_ESTIMATE_OUTPUT_TOKENS_PER_CRITERION};`));
-    expect(JUDGE_ESTIMATE_REQUEST).toEqual({ input: 9_500, output: JUDGE_ESTIMATE_CRITERIA * JUDGE_ESTIMATE_OUTPUT_TOKENS_PER_CRITERION });
+    expect(JUDGE_ESTIMATE_REQUEST).toEqual({ input: 9_500, output: JUDGE_ESTIMATE_CRITERIA * EST_OUTPUT_TOKENS_PER_EVAL });
     expect(describeJudgeEstimateRequest()).toBe('about 9,500 input and 1,920 output tokens');
   });
 

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createJudgeBudget, type BudgetLockOptions, type JudgeBudget } from 'observability-toolkit-judge-provider/budget';
 import type { PricingEntry } from '../../src/lib/cost/pricing-cache.js';
-import { charsToTokens, tokenUsageCostUsd, type JudgeTokenUsage } from './judge-usage.js';
+import { charsToTokens, listCostUsd, tokenUsageCostUsd, type JudgeTokenUsage } from './judge-usage.js';
 
 const CENTS_PER_USD = 100;
 const BUDGET_DIR_PREFIX = 'judge-run-budget-';
@@ -70,13 +70,7 @@ export function usageCents(usage: JudgeTokenUsage, pricing: PricingEntry): numbe
  * cross the cap, or when the counter cannot be written (fail closed).
  */
 export function reserveCall(spend: RunSpendBudget, promptChars: number, maxOutputTokens: number): number {
-  const worstCase: JudgeTokenUsage = {
-    inputTokens: charsToTokens(promptChars),
-    outputTokens: maxOutputTokens,
-    cacheCreationInputTokens: 0,
-    cacheReadInputTokens: 0,
-  };
-  const cents = usageCents(worstCase, spend.pricing);
+  const cents = listCostUsd(charsToTokens(promptChars), maxOutputTokens, spend.pricing) * CENTS_PER_USD;
   if (!spend.budget.tryReserve(cents)) throw new SpendCapReachedError(spend.limitUsd);
   return cents;
 }

@@ -15,7 +15,7 @@ import {
 import { CliArgError } from './cli-args.js';
 import { JUDGE_SDK_MAX_RETRIES, type JudgeCallSlot } from './judge-call-slot.js';
 import { CONSOLIDATED_MAX_TOKENS, consolidatedCallSlot } from './judge-consolidated.js';
-import type { JudgeTokenUsage } from './judge-usage.js';
+import { withoutCache, type JudgeTokenUsage } from './judge-usage.js';
 
 /** The CLI's verdicts are long JSON with reasoning per criterion, so every vendor gets the consolidated cap. */
 const VENDOR_SPECS = createVendorSpecs({
@@ -60,7 +60,7 @@ export function createVendorConsolidatedProvider(options: VendorConsolidatedOpti
     attemptTimeoutMs,
     maxRetries: JUDGE_SDK_MAX_RETRIES,
     queue: slot,
-    ...(onUsage && { onUsage: (usage) => onUsage({ ...usage, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 }) }),
+    ...(onUsage && { onUsage: (usage) => onUsage(withoutCache(usage)) }),
     ...(options.fetchImpl && { fetchImpl: options.fetchImpl }),
   });
 }

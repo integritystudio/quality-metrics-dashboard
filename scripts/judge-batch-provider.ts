@@ -26,13 +26,12 @@ import type {
   BatchLLMProvider as SharedBatchLLMProvider,
   GenerateOptions,
   GenerateResult,
-  JudgeUsage,
 } from 'observability-toolkit-judge-provider';
 import {
   createVendorSpecs, REMOTE_JUDGE_VENDORS, VENDOR_REGISTRY,
   type VendorBatchAdapter, type VendorBatchClient,
 } from 'observability-toolkit-judge-provider/vendors';
-import { toJudgeTokenUsage, type JudgeTokenUsage } from './judge-usage.js';
+import { toJudgeTokenUsage, withoutCache, type JudgeTokenUsage } from './judge-usage.js';
 import { TIME_MS, DURATION_MS } from '../../src/lib/core/units.js';
 import { createJudgeAnthropicClient, judgeRequestSettings, responseText } from './judge-anthropic-client.js';
 import { resolveWorkingJudgeApiKey } from './judge-credentials.js';
@@ -252,12 +251,6 @@ function anthropicBackend(client: BatchClient, options: BatchProviderOptions): B
     results: outcomes,
     cancel: async (batchId) => client.cancel(batchId),
   };
-}
-
-const NO_CACHE_USAGE = { cacheCreationInputTokens: 0, cacheReadInputTokens: 0 } as const;
-
-function withoutCache(usage: JudgeUsage): JudgeTokenUsage {
-  return { ...usage, ...NO_CACHE_USAGE };
 }
 
 /**

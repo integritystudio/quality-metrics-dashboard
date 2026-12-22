@@ -40,11 +40,11 @@ import {
   createUsageTotals,
   estimateJudgeRun,
   estimateTurnTokens,
-  EST_OUTPUT_TOKENS_PER_EVAL,
   judgePricing,
   listCostUsd,
   type JudgeTokenUsage,
 } from '../judge-usage.js';
+import { EST_OUTPUT_TOKENS_PER_EVAL } from '../../src/lib/judge-estimate-constants.js';
 import { batchMultiplierFor } from '../../../src/lib/core/constants-models.js';
 
 /** Haiku's catalog batch multiplier, the default judge's. */

@@ -18,6 +18,7 @@ import {
 } from 'observability-toolkit-model-catalog';
 // The `vendors` subpath is runtime-neutral (no `process`, no `node:*`), so the browser bundle can load it.
 import { batchesOnStoredKey } from 'observability-toolkit-judge-provider/vendors';
+import { EST_OUTPUT_TOKENS_PER_EVAL } from './judge-estimate-constants.js';
 import { JUDGE_PROVIDERS, JUDGE_MODEL_ID_PATTERN, type JudgeProvider } from './validation/judge-config-schemas.js';
 
 /**
@@ -41,12 +42,6 @@ const JUDGE_PROVIDER_OF_CATALOG_PROVIDER: Partial<Record<ModelProvider, JudgePro
  */
 export const JUDGE_ESTIMATE_CRITERIA = 8;
 /**
- * Output tokens per criterion scored, thinking included. Mirrors `EST_OUTPUT_TOKENS_PER_EVAL` in
- * `scripts/judge-usage.ts` (measured on consolidated calls, 2026-11-22), a Node-only module the
- * bundle cannot import. `judge-model-options.test.ts` pins the two.
- */
-export const JUDGE_ESTIMATE_OUTPUT_TOKENS_PER_CRITERION = 240;
-/**
  * Input tokens of the estimated request, measured: the Anthropic API billed 9,083 to 9,184 input tokens per
  * consolidated verdict call on Haiku 5.5 with all 8 criteria (dashboard/docs/archive/judge-hallucination-2026-11-22.json,
  * `usage.consolidatedDirect`, 30 turns), plus at most about 305 for the prompt's part fencing, rounded up.
@@ -58,7 +53,7 @@ export const JUDGE_ESTIMATE_INPUT_TOKENS = 9_500;
 /** One representative judge request: a consolidated call on a turn with tool results. */
 export const JUDGE_ESTIMATE_REQUEST = {
   input: JUDGE_ESTIMATE_INPUT_TOKENS,
-  output: JUDGE_ESTIMATE_CRITERIA * JUDGE_ESTIMATE_OUTPUT_TOKENS_PER_CRITERION,
+  output: JUDGE_ESTIMATE_CRITERIA * EST_OUTPUT_TOKENS_PER_EVAL,
 } as const satisfies RequestTokenCounts;
 
 export type JudgeModelOption = {
