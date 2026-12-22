@@ -13,7 +13,7 @@ import { SignJWT } from 'jose';
 import app from '../index.js';
 import { jsonResponse } from './support/http.js';
 import { TEST_AUTH0_DOMAIN, createTestIssuer, jwksUrlFor, type FetchLike, type TestIssuer } from './support/jwt.js';
-import { NO_STAFF_USER_IDS, makeCtx, makeWorkerEnv } from './support/worker-env.js';
+import { makeCtx, makeWorkerEnv } from './support/worker-env.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
 
 const SECONDS_PER_MINUTE = 60;
@@ -111,7 +111,7 @@ describe('an unset AUTH0_AUDIENCE refuses every token', () => {
 
 describe('Supabase reads during auth', () => {
   const APP_USER_ID = 'a0000000-0000-4000-8000-000000000051';
-  const orgEnv = () => makeWorkerEnv({ HOME_ORG_ID: 'a0000000-0000-4000-8000-0000000000aa', STAFF_USER_IDS: NO_STAFF_USER_IDS });
+  const orgEnv = () => makeWorkerEnv({ HOME_ORG_ID: 'a0000000-0000-4000-8000-0000000000aa' });
 
   async function status(fetchImpl: FetchLike): Promise<number> {
     vi.stubGlobal('fetch', tenant.serveJwks(fetchImpl));

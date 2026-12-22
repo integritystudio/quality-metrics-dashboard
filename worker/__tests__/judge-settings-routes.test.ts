@@ -7,7 +7,7 @@ import app from '../index.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../src/lib/http-constants.js';
 import { JUDGE_SETTINGS_API_PATH } from '../../src/lib/validation/judge-settings-schemas.js';
 import { serveSignedSession } from './support/signed-session.js';
-import { NO_STAFF_USER_IDS, makeCtx, makeWorkerEnv } from './support/worker-env.js';
+import { makeCtx, makeWorkerEnv } from './support/worker-env.js';
 
 const AUTH0_ID = 'auth0|judge-settings-member';
 const APP_USER_ID = 'a0000000-0000-4000-8000-0000000000d1';
@@ -54,7 +54,7 @@ async function request(method: string, body?: unknown): Promise<Response> {
     method,
     headers: { ...authHeaders(), [CONTENT_TYPE_HEADER]: ContentType.Json },
     ...(body !== undefined && { body: JSON.stringify(body) }),
-  }, makeWorkerEnv({ HOME_ORG_ID: ORG_ID, STAFF_USER_IDS: NO_STAFF_USER_IDS }), makeCtx());
+  }, makeWorkerEnv({ HOME_ORG_ID: ORG_ID }), makeCtx());
 }
 
 beforeEach(() => {

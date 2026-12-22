@@ -39,6 +39,6 @@ export type AppSession = {
   memberships?: OrgMembershipSummary[];
   /** Dashboard role for the active org (or 'owner' for staff). */
   role?: DashboardRole;
-  /** Cross-org superuser from the STAFF_USER_IDS allowlist — never derived from permissions. */
+  /** Cross-org superuser: an active owner of the home org — never derived from permissions. */
   isStaff?: boolean;
 }

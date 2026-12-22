@@ -10,7 +10,7 @@ import { RECEIVER_HEADER, signReceiverMessage } from '../receiver-client.js';
 import { orgPrefixedKey } from '../../src/api/aggregates/kv-entry.js';
 import { PRIVACY_API_PATH, PRIVACY_CATEGORY_API_PATH, PRIVACY_KV_KEY, type PrivacyStatus } from '../../src/lib/validation/privacy-schemas.js';
 import { serveSignedSession } from './support/signed-session.js';
-import { NO_STAFF_USER_IDS, makeCtx, makeWorkerEnv } from './support/worker-env.js';
+import { makeCtx, makeWorkerEnv } from './support/worker-env.js';
 import { MemoryKv } from './support/memory-kv.js';
 
 const AUTH0_ID = 'auth0|privacy-admin';
@@ -51,7 +51,7 @@ function serve(membershipRole: string): void {
 
 async function get(kv: MemoryKv): Promise<Response> {
   return app.request(PRIVACY_API_PATH, { headers: authHeaders() },
-    makeWorkerEnv({ DASHBOARD: kv, HOME_ORG_ID, STAFF_USER_IDS: NO_STAFF_USER_IDS }), makeCtx());
+    makeWorkerEnv({ DASHBOARD: kv, HOME_ORG_ID }), makeCtx());
 }
 
 
@@ -128,7 +128,7 @@ describe(`PUT ${PRIVACY_CATEGORY_API_PATH}/:category`, () => {
       headers: { ...authHeaders(), [CONTENT_TYPE_HEADER]: ContentType.Json },
       body: JSON.stringify(body),
     }, makeWorkerEnv({
-      DASHBOARD: kv, HOME_ORG_ID, STAFF_USER_IDS: NO_STAFF_USER_IDS,
+      DASHBOARD: kv, HOME_ORG_ID,
       PROVISIONING_RECEIVER_URL: RECEIVER_URL, PROVISIONING_SIGNING_KEY_ID: SIGNING_KEY_ID, PROVISIONING_SIGNING_SECRET: SIGNING_SECRET, ...bindings,
     }), makeCtx());
   }

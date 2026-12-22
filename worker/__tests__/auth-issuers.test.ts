@@ -11,7 +11,7 @@ import app from '../index.js';
 import { acceptedIssuers } from '../auth.js';
 import { jsonResponse } from './support/http.js';
 import { TEST_AUTH0_DOMAIN, createTestIssuer, issuerFor, type TestIssuer } from './support/jwt.js';
-import { NO_STAFF_USER_IDS, makeCtx, makeWorkerEnv } from './support/worker-env.js';
+import { makeCtx, makeWorkerEnv } from './support/worker-env.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
 
 const TENANT_DOMAIN = TEST_AUTH0_DOMAIN;
@@ -30,7 +30,7 @@ const HOME_MEMBERSHIP = {
 };
 
 function makeEnv(overrides?: Partial<Record<string, unknown>>) {
-  return makeWorkerEnv({ HOME_ORG_ID, STAFF_USER_IDS: NO_STAFF_USER_IDS, ...overrides });
+  return makeWorkerEnv({ HOME_ORG_ID, ...overrides });
 }
 
 function supabase(url: string): Promise<Response> {

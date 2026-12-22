@@ -66,11 +66,6 @@ describe('ALLOW_TEST_BYPASS production-marker assertion', () => {
     expect(res.status).toBe(HttpStatus.Unauthorized);
   });
 
-  it('refuses the bypass when the staff allowlist is non-empty', async () => {
-    const res = await app.request('/api/me', { headers: BYPASS_HEADERS }, makeEnv({ STAFF_USER_IDS: '["f7a787eb-b97f-4636-b68d-2a08c52ae13d"]' }));
-    expect(res.status).toBe(HttpStatus.Unauthorized);
-  });
-
   it('allows the bypass in a marker-free (dev) environment and carries org context', async () => {
     const res = await app.request('/api/me', { headers: BYPASS_HEADERS }, makeEnv());
     expect(res.status).toBe(HttpStatus.Ok);

@@ -26,10 +26,8 @@ export type Bindings = {
   AUTH0_AUDIENCE: string;
   // 'true' enables the test-token bypass. Never set it in production.
   ALLOW_TEST_BYPASS?: string;
-  // Org owning all pre-tenancy data. The auth middleware refuses to serve when it is empty.
+  // Org owning all pre-tenancy data; its active owners are staff. The auth middleware refuses to serve when it is empty.
   HOME_ORG_ID?: string;
-  // JSON array of app user UUIDs: the explicit staff allowlist.
-  STAFF_USER_IDS?: string;
   // Set 'true' to switch off the home-org bare-key dual-read fallback.
   ORG_KV_FALLBACK_DISABLED?: string;
   // The parent's api-provisioning-receiver, which stores an org's judge key in AI Gateway.

@@ -9,7 +9,7 @@ import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../src/lib/http
 import { JUDGE_CONFIG_API_PATH, JUDGE_KEY_API_PATH } from '../../src/lib/validation/judge-config-schemas.js';
 import { CLIENT_IP_HEADER, RECEIVER_HEADER, signReceiverMessage } from '../receiver-client.js';
 import { serveSignedSession } from './support/signed-session.js';
-import { NO_STAFF_USER_IDS, makeCtx, makeWorkerEnv } from './support/worker-env.js';
+import { makeCtx, makeWorkerEnv } from './support/worker-env.js';
 
 const AUTH0_ID = 'auth0|judge-config-admin';
 const APP_USER_ID = 'a0000000-0000-4000-8000-0000000000c1';
@@ -71,7 +71,6 @@ function serve({ membershipRole = 'admin', configRows = [], keyRows = [], receiv
 function env(overrides: Record<string, unknown> = {}) {
   return makeWorkerEnv({
     HOME_ORG_ID: ORG_ID,
-    STAFF_USER_IDS: NO_STAFF_USER_IDS,
     PROVISIONING_RECEIVER_URL: RECEIVER_URL,
     PROVISIONING_SIGNING_KEY_ID: SIGNING_KEY_ID,
     PROVISIONING_SIGNING_SECRET: SIGNING_SECRET,

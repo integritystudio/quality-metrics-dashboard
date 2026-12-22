@@ -12,12 +12,13 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import app from '../index.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../src/lib/http-constants.js';
 import { serveSignedSession, type FetchMock } from './support/signed-session.js';
-import { ORG_BINDINGS, makeCtx, makeWorkerEnv, membershipRows, staffBindings } from './support/worker-env.js';
+import { ORG_ID_HEADER } from '../../src/lib/worker-contract.js';
+import { ORG_BINDINGS, TEST_MEMBER_ORG_ID, makeCtx, makeWorkerEnv, membershipRows, staffMembershipRows } from './support/worker-env.js';
 
 const MOCK_AUTH0_ID = 'auth0|test-admin-user';
 const MOCK_APP_USER_ID = 'a0000000-0000-4000-8000-000000000002';
 
-const staffEnv = () => makeWorkerEnv(staffBindings(MOCK_APP_USER_ID));
+const staffEnv = () => makeWorkerEnv(ORG_BINDINGS);
 const orgOwnerEnv = () => makeWorkerEnv(ORG_BINDINGS);
 
 const VALID_USER_UUID = 'b1111111-1111-4111-8111-111111111111';
@@ -29,7 +30,7 @@ const VALID_KEY_UUID = 'd3333333-3333-4333-8333-333333333333';
  * The auth middleware makes 3 Supabase calls (the token is verified against the served JWKS first):
  *   1. GET /rest/v1/users?auth0_id=eq.{auth0Id}&limit=1 — resolve appUserId
  *   2. GET /rest/v1/user_roles?select=roles(name,permissions)&... — load role names
- *   3. GET /rest/v1/organization_memberships?... — none here: staff resolve to the home org
+ *   3. GET /rest/v1/organization_memberships?... — owner of the home org, which makes the caller staff
  * This helper intercepts those by URL pattern and delegates everything else
  * to the provided routeHandler.
  */
@@ -46,7 +47,7 @@ function withAdminAuth(
       return Promise.resolve(new Response(JSON.stringify([{ roles: { name: 'admin', permissions: [] } }]), { status: HttpStatus.Ok }));
     }
     if (url.includes('/rest/v1/organization_memberships')) {
-      return Promise.resolve(new Response(JSON.stringify([]), { status: HttpStatus.Ok }));
+      return Promise.resolve(new Response(JSON.stringify(staffMembershipRows()), { status: HttpStatus.Ok }));
     }
     return routeHandler(url, init);
   };
@@ -132,6 +133,44 @@ describe('GET /api/admin/members', () => {
     expect(await res.json()).toEqual(rows.map(({ user_id, status }) => ({
       userId: user_id, email: `${status}@test.com`, status, membershipRole: 'member', dashboardRole: 'read',
     })));
+  });
+});
+
+// ─── Owner changes ────────────────────────────────────────────────────────────
+
+describe('changing an org owner', () => {
+  const MEMBER_PATH = `/api/admin/members/${VALID_USER_UUID}`;
+
+  /** The caller's own memberships are `callerRows`; the target is an owner of the org being acted on. */
+  function targetIsOwner(callerRows: unknown[]) {
+    const authenticated = withAdminAuth(() => Promise.resolve(new Response(null, { status: HttpStatus.Ok })));
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (!url.includes('/rest/v1/organization_memberships')) return authenticated(url, init);
+      if (init?.method === 'PATCH' || init?.method === 'DELETE') return Promise.resolve(new Response(null, { status: HttpStatus.NoContent }));
+      const isTarget = new URL(url).searchParams.get('user_id') === `eq.${VALID_USER_UUID}`;
+      return Promise.resolve(new Response(JSON.stringify(isTarget ? [{ role: 'owner' }] : callerRows), { status: HttpStatus.Ok }));
+    });
+  }
+
+  const demote = () => app.request(`${MEMBER_PATH}/role`, {
+    method: 'POST',
+    headers: { ...authHeaders(), [CONTENT_TYPE_HEADER]: ContentType.Json, [ORG_ID_HEADER]: TEST_MEMBER_ORG_ID },
+    body: JSON.stringify({ membershipRole: 'member' }),
+  }, staffEnv(), makeCtx());
+  const remove = () => app.request(MEMBER_PATH, {
+    method: 'DELETE', headers: { ...authHeaders(), [ORG_ID_HEADER]: TEST_MEMBER_ORG_ID },
+  }, staffEnv(), makeCtx());
+
+  it.each([['demote', demote], ['remove', remove]] as const)('a home org owner may %s an owner of any org', async (_name, act) => {
+    targetIsOwner(staffMembershipRows());
+
+    expect((await act()).status).toBe(HttpStatus.NoContent);
+  });
+
+  it.each([['demote', demote], ['remove', remove]] as const)('an admin of the org may not %s its owner', async (_name, act) => {
+    targetIsOwner(membershipRows('admin'));
+
+    expect((await act()).status).toBe(HttpStatus.Forbidden);
   });
 });
 

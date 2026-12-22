@@ -19,7 +19,7 @@ Org-scoping design and phases: parent [`docs/roadmap/org-scoped-multi-tenancy.md
 
 A 401 means the token was rejected or has no `public.users` row. A 503 means the Worker could not decide: Auth0's JWKS was unreachable, the user or membership read failed, or `AUTH0_AUDIENCE` is unset (every token is then refused, since `jose` would skip the audience check).
 
-`ALLOW_TEST_BYPASS=true` lets the literal bearer token `test-token` in as a fixed test owner. **Never set it in production**; as a backstop the Worker answers such a request 401 when `HOME_ORG_ID` or `STAFF_USER_IDS` holds a value.
+`ALLOW_TEST_BYPASS=true` lets the literal bearer token `test-token` in as a fixed test owner. **Never set it in production**; as a backstop the Worker answers such a request 401 when `HOME_ORG_ID` holds a value.
 
 ### Session Resolution
 
@@ -29,9 +29,8 @@ The worker refuses every authenticated request (500) if `HOME_ORG_ID` is empty.
    - `X-Org-Id` header (must be a UUID the user is a member of, or the user is staff; otherwise 403)
    - `users.default_organization_id`, re-validated against memberships
    - first membership
-   - `HOME_ORG_ID` for staff with no membership
-2. **Org path** — permissions derive only from the active org's `organization_memberships.role`, mapped in `src/lib/org-rbac.ts`. Staff (`STAFF_USER_IDS`, JSON array of app user UUIDs) resolve as `owner`.
-3. **No active org** — a non-staff user with no membership gets 403 `No organization membership` on every `/api/*` route but `/api/health`, whatever their `user_roles`. Until 2026-10-01 a user with `user_roles` rows fell back to the old global path and read the home org's bare keys; since the `on_user_created` trigger gives every new user a role, that meant every user who had not yet provisioned an org (`AUTH-NO-ORG-LEGACY-SESSION`). That global path (`user_roles → roles.permissions`) went with the `ORG_SCOPING_ENABLED` flag on 2026-11-21.
+2. **Org path** — permissions derive only from the active org's `organization_memberships.role`, mapped in `src/lib/org-rbac.ts`. Staff resolve as `owner` in every org. Staff are the active `owner`s of the home org (`HOME_ORG_ID`), read on every request (`isHomeOrgOwner`, `worker/auth.ts`).
+3. **No active org** — a user with no active membership gets 403 `No organization membership` on every `/api/*` route but `/api/health`, whatever their `user_roles`. Until 2026-10-01 a user with `user_roles` rows fell back to the old global path and read the home org's bare keys; since the `on_user_created` trigger gives every new user a role, that meant every user who had not yet provisioned an org (`AUTH-NO-ORG-LEGACY-SESSION`). That global path (`user_roles → roles.permissions`) went with the `ORG_SCOPING_ENABLED` flag on 2026-11-21.
 
 | Membership role | Dashboard role | Permissions |
 |---|---|---|
@@ -102,9 +101,7 @@ For global roles:
 
 **Who can become internal.** A user joins a team org through api-gateway's `POST /v1/me/team`, which needs an address on the org's domain that Auth0 reports as verified, and always joins them as `member`. The `integritystudio.ai` team org has its domain set, so anyone with a verified address on it can become internal unaided. To offboard someone, suspend the membership: the dashboard's Remove deletes the row, and while their mailbox works they could join again. A suspended row blocks that (409), but no dashboard control sets it yet.
 
-**Open questions**
-
-- Do global roles replace `STAFF_USER_IDS`, or sit beside it? api-gateway keeps its own copy of that list for `/admin/customers`.
+**Staff sit beside global roles** (owner decision, 2026-12-22, built the same day). The `STAFF_USER_IDS` lists here and in api-gateway are gone: an active `owner` membership of the home org makes a user staff. Staff act as `owner` in every org, so they may change or remove any org's owners, and they alone may open the customer admin pages and the global user and role routes. No global role grants those. An owner role is required, not just any membership, because dev's e2e users are home org `viewer`s. Suspending or demoting a home org owner ends their staff access on their next request.
 
 ### Protected Routes
 
@@ -144,7 +141,7 @@ Fire-and-forget writes to `user_activity` (`USER_ACTIVITY_EVENTS` in `src/types/
 
 Successful admin mutations, judge and privacy changes included, write to `audit_log` (`AuditAction` in `worker/supabase.ts`). The write is best effort: a failure is swallowed, so a missing row does not prove nothing changed. Frontend: `AdminPage.tsx`, `JudgeSettingsPage.tsx` and `PrivacySettingsPage.tsx`, wrapped by `AdminGuard` (`src/App.tsx`).
 
-- **Staff only, enforced elsewhere** (`/admin/customers*`) — the admin customer view (`StaffGuard`, `src/components/StaffGuard.tsx`) is gated on `session.isStaff`, not `dashboard.admin`, and reads api-gateway's `/v1/admin/orgs*` routes directly, which enforce the gateway's own `STAFF_USER_IDS` and write `admin.org_viewed` to `audit_log` there. This worker serves none of its data. See CLAUDE.md § Admin customer view.
+- **Staff only, enforced elsewhere** (`/admin/customers*`) — the admin customer view (`StaffGuard`, `src/components/StaffGuard.tsx`) is gated on `session.isStaff`, not `dashboard.admin`, and reads api-gateway's `/v1/admin/orgs*` routes directly, which apply the same home org owner rule themselves and write `admin.org_viewed` to `audit_log` there. This worker serves none of its data. See CLAUDE.md § Admin customer view.
 
 - **Org-scoped** (`/api/admin/members`) — bound to `session.activeOrgId`, never a client parameter:
   - `GET /api/admin/members` — list members of the active org, each with its `status` (`active`, `invited` or `suspended`; only `active` has access)

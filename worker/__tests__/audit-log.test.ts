@@ -10,7 +10,7 @@ import { describe, it, expect } from 'vitest';
 import app from '../index.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../src/lib/http-constants.js';
 import { serveSignedSession } from './support/signed-session.js';
-import { makeCtx, makeWorkerEnv, staffBindings } from './support/worker-env.js';
+import { ORG_BINDINGS, makeCtx, makeWorkerEnv, staffMembershipRows } from './support/worker-env.js';
 import { defined } from '../../src/__tests__/support/defined.js';
 
 const MOCK_AUTH0_ID = 'auth0|test-admin-user';
@@ -33,9 +33,9 @@ function withAdminAuth(
         new Response(JSON.stringify([{ roles: { name: 'admin', permissions: [] } }]), { status: HttpStatus.Ok }),
       );
     }
-    // No memberships: the staff session resolves to the home org.
+    // Owner of the home org: a staff session.
     if (url.includes('/rest/v1/organization_memberships')) {
-      return Promise.resolve(new Response(JSON.stringify([]), { status: HttpStatus.Ok }));
+      return Promise.resolve(new Response(JSON.stringify(staffMembershipRows()), { status: HttpStatus.Ok }));
     }
     return routeHandler(url, init);
   };
@@ -78,7 +78,7 @@ const ROLE_MUTATIONS: RoleMutation[] = [
 
 function requestMutation({ path, init }: RoleMutation) {
   const headers = { ...init.headers as Record<string, string>, ...authHeaders() };
-  return app.request(path, { ...init, headers }, makeWorkerEnv(staffBindings(MOCK_APP_USER_ID)), makeCtx());
+  return app.request(path, { ...init, headers }, makeWorkerEnv(ORG_BINDINGS), makeCtx());
 }
 
 describe.each(ROLE_MUTATIONS)('audit log: $action', (mutation) => {

@@ -11,7 +11,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import app from '../index.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
 import { serveSignedSession, type FetchMock } from './support/signed-session.js';
-import { NO_STAFF_USER_IDS, TEST_SERVICE_ROLE_KEY, makeCtx, makeWorkerEnv } from './support/worker-env.js';
+import { TEST_SERVICE_ROLE_KEY, makeCtx, makeWorkerEnv } from './support/worker-env.js';
 
 const MOCK_AUTH0_ID = 'auth0|test-admin-key-user';
 const MOCK_APP_USER_ID = 'a0000000-0000-4000-8000-000000000099';
@@ -40,7 +40,7 @@ const AUDITOR_PERMISSIONS = [
 ];
 
 function makeEnv() {
-  return makeWorkerEnv({ HOME_ORG_ID: MOCK_ORG_ID, STAFF_USER_IDS: NO_STAFF_USER_IDS });
+  return makeWorkerEnv({ HOME_ORG_ID: MOCK_ORG_ID });
 }
 
 /**

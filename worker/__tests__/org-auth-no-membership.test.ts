@@ -15,7 +15,8 @@ import app from '../index.js';
 import { jsonResponse } from './support/http.js';
 import { MemoryKv } from './support/memory-kv.js';
 import { TEST_AUTH0_DOMAIN, createTestIssuer, type TestIssuer } from './support/jwt.js';
-import { NO_STAFF_USER_IDS, makeCtx, makeWorkerEnv, membershipRows } from './support/worker-env.js';
+import { makeCtx, makeWorkerEnv, membershipRows } from './support/worker-env.js';
+import type { OrgMembershipRole } from '../../src/types/auth.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
 import { ORG_ID_HEADER } from '../../src/lib/worker-contract.js';
 
@@ -90,7 +91,7 @@ function syncedKv(): MemoryKv {
 }
 
 function makeEnv(overrides?: Partial<Record<string, unknown>>) {
-  return makeWorkerEnv({ DASHBOARD: syncedKv(), HOME_ORG_ID, STAFF_USER_IDS: NO_STAFF_USER_IDS, ...overrides });
+  return makeWorkerEnv({ DASHBOARD: syncedKv(), HOME_ORG_ID, ...overrides });
 }
 
 function json(body: unknown): Promise<Response> {
@@ -122,8 +123,8 @@ function stubMembershipsByStatus(rows: Array<{ status: string }>) {
   }));
 }
 
-function membership(status: string, orgId: string) {
-  return membershipRows('owner', orgId).map((row) => ({ ...row, status }));
+function membership(status: string, orgId: string, role: OrgMembershipRole = 'owner') {
+  return membershipRows(role, orgId).map((row) => ({ ...row, status }));
 }
 
 function request(path: string, env = makeEnv(), method = 'GET', headers: Record<string, string> = {}): Promise<Response> {
@@ -198,13 +199,39 @@ describe('org scoping: sessions that keep access', () => {
     expect(res.status).toBe(HttpStatus.Ok);
     expect(await res.json()).toEqual(MEMBER_PAYLOAD);
   });
+});
 
-  it('staff with no membership resolve to the home org', async () => {
-    stubSupabase([]);
+describe('staff: active owners of the home org', () => {
+  const VIEWED_ORG = { [ORG_ID_HEADER]: MEMBER_ORG_ID };
 
-    const res = await request('/api/me', makeEnv({ STAFF_USER_IDS: JSON.stringify([APP_USER_ID]) }));
+  it('an active owner is staff, and acts as owner in an org they do not belong to', async () => {
+    stubMembershipsByStatus(membership('active', HOME_ORG_ID));
+
+    const res = await request('/api/me', makeEnv(), 'GET', VIEWED_ORG);
 
     expect(res.status).toBe(HttpStatus.Ok);
-    expect(await res.json()).toMatchObject({ activeOrg: HOME_ORG_ID, isStaff: true, role: 'owner' });
+    expect(await res.json()).toMatchObject({ activeOrg: MEMBER_ORG_ID, isStaff: true, role: 'owner' });
+  });
+
+  it.each(['admin', 'billing_admin', 'member', 'viewer'] as const)('an active home org %s is not staff', async (role) => {
+    stubMembershipsByStatus(membership('active', HOME_ORG_ID, role));
+
+    const me = await request('/api/me');
+    const otherOrg = await request('/api/me', makeEnv(), 'GET', VIEWED_ORG);
+
+    expect(await me.json()).toMatchObject({ activeOrg: HOME_ORG_ID, isStaff: false });
+    expect(otherOrg.status).toBe(HttpStatus.Forbidden);
+  });
+
+  it('a suspended home org owner is not staff', async () => {
+    stubMembershipsByStatus([...membership('suspended', HOME_ORG_ID), ...membership('active', MEMBER_ORG_ID)]);
+
+    expect(await (await request('/api/me')).json()).toMatchObject({ activeOrg: MEMBER_ORG_ID, isStaff: false });
+  });
+
+  it('the owner of another org is not staff', async () => {
+    stubMembershipsByStatus(membership('active', MEMBER_ORG_ID));
+
+    expect(await (await request('/api/me')).json()).toMatchObject({ role: 'owner', isStaff: false });
   });
 });

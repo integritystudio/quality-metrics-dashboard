@@ -2,10 +2,10 @@
  * The gate on the admin customer view (ADMIN-CV-STAFF-GATE). `dashboard.admin` will not
  * do: under org scoping every customer org owner and admin holds it, and reusing it would
  * show them every other customer's billing. The only cross-org identity is `isStaff`,
- * which the worker computes from STAFF_USER_IDS and serves on /api/me. A session without
+ * which the worker computes from home org ownership and serves on /api/me. A session without
  * the field (pre-cutover, legacy) is not staff.
  *
- * Presentation only: api-gateway enforces the same list on every admin route itself.
+ * Presentation only: api-gateway enforces the same rule on every admin route itself.
  */
 import type { ReactNode } from 'react';
 import { Link } from 'wouter';

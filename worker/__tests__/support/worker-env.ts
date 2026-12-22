@@ -13,30 +13,27 @@ export const TEST_SERVICE_ROLE_KEY = 'test-service-role-key';
 const SPA_PLACEHOLDER_BODY = 'SPA';
 const BYPASS_TOKEN = 'test-token';
 
-/** A STAFF_USER_IDS value naming no staff. */
-export const NO_STAFF_USER_IDS = '[]';
-
 /** The org the worker's ALLOW_TEST_BYPASS session acts in. */
 export const BYPASS_ORG_ID = 'a0000000-0000-4000-8000-000000000001';
 
-/** ALLOW_TEST_BYPASS on, with both production markers (HOME_ORG_ID, staff list) absent, as on the dev worker. */
-export const BYPASS_BINDINGS = { ALLOW_TEST_BYPASS: 'true', HOME_ORG_ID: '', STAFF_USER_IDS: NO_STAFF_USER_IDS };
+/** ALLOW_TEST_BYPASS on, with the production marker (HOME_ORG_ID) absent. */
+export const BYPASS_BINDINGS = { ALLOW_TEST_BYPASS: 'true', HOME_ORG_ID: '' };
 
 /** The home org of a worker serving signed sessions, and the org its signed-in test user belongs to. */
 export const TEST_HOME_ORG_ID = 'a0000000-0000-4000-8000-0000000000aa';
 export const TEST_MEMBER_ORG_ID = 'a0000000-0000-4000-8000-0000000000bb';
 
-/** What the auth middleware needs to serve a signed session: a home org, and nobody on staff. */
-export const ORG_BINDINGS = { HOME_ORG_ID: TEST_HOME_ORG_ID, STAFF_USER_IDS: NO_STAFF_USER_IDS };
-
-/** ORG_BINDINGS with `appUserId` on the staff allowlist. */
-export function staffBindings(appUserId: string) {
-  return { HOME_ORG_ID: TEST_HOME_ORG_ID, STAFF_USER_IDS: JSON.stringify([appUserId]) };
-}
+/** What the auth middleware needs to serve a signed session: a home org. */
+export const ORG_BINDINGS = { HOME_ORG_ID: TEST_HOME_ORG_ID };
 
 /** The `organization_memberships` rows PostgREST answers for one membership of `orgId` holding `role`. */
 export function membershipRows(role: OrgMembershipRole, orgId: string = TEST_MEMBER_ORG_ID) {
   return [{ role, organization_id: orgId, organizations: { id: orgId, slug: 'test-org', name: 'Test Org' } }];
+}
+
+/** The membership that makes its holder staff: owner of the home org. */
+export function staffMembershipRows() {
+  return membershipRows('owner', TEST_HOME_ORG_ID);
 }
 
 /** A KV holding `entries` under the keys the worker reads for a session acting in `orgId`. */

@@ -76,29 +76,14 @@ function isTokenRejection(err: unknown): boolean {
   ].some((cls) => err instanceof cls);
 }
 
-/** Parsed STAFF_USER_IDS by raw value: env is fixed for an isolate, so each value parses once. */
-const staffIdSets = new Map<string, ReadonlySet<string>>();
-const NO_STAFF: ReadonlySet<string> = new Set();
-
-/** Parse the STAFF_USER_IDS env (JSON array of app user UUIDs) — fail closed on malformed input. */
-function parseStaffIds(raw: string | undefined): ReadonlySet<string> {
-  if (!raw) return NO_STAFF;
-  let ids = staffIdSets.get(raw);
-  if (!ids) {
-    ids = parseStaffIdList(raw);
-    staffIdSets.set(raw, ids);
-  }
-  return ids;
-}
-
-function parseStaffIdList(raw: string): ReadonlySet<string> {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? new Set(parsed.filter((v): v is string => typeof v === 'string')) : NO_STAFF;
-  } catch {
-    console.error('[auth] STAFF_USER_IDS is not valid JSON — treating as empty allowlist');
-    return NO_STAFF;
-  }
+/**
+ * Staff are the active owners of the home org. Owner, not any role: dev's e2e users are home-org
+ * viewers, and staff act as owner in every org. api-gateway's `/v1/admin/*` applies the same rule
+ * (IntegrityLandingPage `workers/api-gateway/src/routes/admin.ts`); change both together.
+ * `memberships` holds active ones only, so suspending an owner ends their staff access.
+ */
+function isHomeOrgOwner(memberships: readonly OrgMembershipSummary[], homeOrgId: string | undefined): boolean {
+  return memberships.some(m => m.orgId === homeOrgId && m.membershipRole === 'owner');
 }
 
 /** Staff may enter any org; everyone else only the orgs they are a member of. */
@@ -149,10 +134,9 @@ const BYPASS_ORG_ID = 'a0000000-0000-4000-8000-000000000001';
  */
 function applyTestBypass(c: AppContext, jwt: string | null): boolean {
   if (c.env.ALLOW_TEST_BYPASS !== 'true' || jwt !== 'test-token') return false;
-  // HOME_ORG_ID and STAFF_USER_IDS carry real values only on the production workers, so
-  // either being set means this binding leaked into production.
-  if ((c.env.HOME_ORG_ID ?? '') !== '' || parseStaffIds(c.env.STAFF_USER_IDS).size > 0) {
-    console.error('[auth] ALLOW_TEST_BYPASS refused: production env markers present (HOME_ORG_ID/STAFF_USER_IDS)');
+  // Every deployed worker sets HOME_ORG_ID, so its presence means this binding leaked there.
+  if ((c.env.HOME_ORG_ID ?? '') !== '') {
+    console.error('[auth] ALLOW_TEST_BYPASS refused: production env marker present (HOME_ORG_ID)');
     abort(unauthorized(c));
   }
   c.set('session', {
@@ -266,8 +250,8 @@ function parseRoleNames(rows: unknown): string[] {
 
 /**
  * Resolve activeOrgId: X-Org-Id (membership-validated, or staff) → default_organization_id
- * (re-validated: the membership may be gone) → first membership, and for staff alone, the
- * home org. Undefined when none of them resolves.
+ * (re-validated: the membership may be gone) → first membership. Undefined when none of them
+ * resolves, which staff never meet: they hold a home org membership.
  */
 function resolveActiveOrg(
   c: AppContext,
@@ -281,7 +265,7 @@ function resolveActiveOrg(
     return requestedOrg;
   }
   if (defaultOrgId && canEnterOrg(isStaff, memberships, defaultOrgId)) return defaultOrgId;
-  return memberships[0]?.orgId ?? (isStaff ? c.env.HOME_ORG_ID : undefined);
+  return memberships[0]?.orgId;
 }
 
 /** Installs the org-scoped session: permissions come from the active org's membership role. */
@@ -291,9 +275,9 @@ function orgScopedSession(
   roles: string[],
   memberships: OrgMembershipSummary[],
 ): void {
-  const isStaff = parseStaffIds(c.env.STAFF_USER_IDS).has(user.appUserId);
+  const isStaff = isHomeOrgOwner(memberships, c.env.HOME_ORG_ID);
 
-  // No active org and not staff: refuse, whatever the user's roles. Every new user is given a
+  // No active org: refuse, whatever the user's roles. Every new user is given a
   // role, so a roles-only session here would read the home org's bare keys.
   const activeOrgId = resolveActiveOrg(c, memberships, isStaff, user.defaultOrgId) ?? abort(noOrg(c));
 
@@ -329,7 +313,7 @@ export const authenticate = factory.defineMiddleware(async (c, next) => {
     return internalError(c, ERR_FAILED_LOAD_USER_ROLES);
   }
   // Fail closed: a failed read must not pass for "no memberships", which answers a
-  // non-retried 403 (or, for staff, the home org).
+  // non-retried 403.
   if (membershipsRes.error) {
     logFailedRead(`membership fetch for user ${user.appUserId}`, membershipsRes);
     return authUnavailable(c);
