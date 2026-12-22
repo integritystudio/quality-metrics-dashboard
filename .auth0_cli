@@ -1,5 +1,28 @@
 #!/usr/bin/env zsh
+# Writes the frontend .env from Doppler `dev`. The Auth0 tenant is touched only when asked:
+#   zsh .auth0_cli                                 write .env, nothing else
+#   zsh .auth0_cli --deploy-tenant                 also import local/tenant.yaml into the dev tenant
+#   zsh .auth0_cli --deploy-tenant --allow-delete  the import may also DELETE what the file leaves out
 set -euo pipefail
+
+TENANT_FILE=local/tenant.yaml
+deploy_tenant=false
+allow_delete=false
+for arg in "$@"; do
+  case "$arg" in
+    --deploy-tenant) deploy_tenant=true ;;
+    --allow-delete) allow_delete=true ;;
+    *) echo "Unknown option: $arg (use --deploy-tenant, --allow-delete)" >&2; exit 2 ;;
+  esac
+done
+if [[ $allow_delete == true && $deploy_tenant == false ]]; then
+  echo "--allow-delete needs --deploy-tenant" >&2
+  exit 2
+fi
+if [[ $deploy_tenant == true && ! -f $TENANT_FILE ]]; then
+  echo "$TENANT_FILE not found; nothing was changed" >&2
+  exit 1
+fi
 
 # Load Doppler cache (function no-ops if cache already loaded)
 export DOTFILES_DIR="${DOTFILES_DIR:-$HOME/dotfiles}"
@@ -8,19 +31,22 @@ source "$DOTFILES_DIR/shell/doppler-secrets.sh"
 
 load_doppler_cache integrity-studio dev
 
-AUTH0_CLI_DOMAIN="$(secret AUTH0_CLI_DOMAIN)"
-AUTH0_CLI_SECRET="$(secret AUTH0_CLI_SECRET)"
-AUTH0_CLI_ID="$(secret AUTH0_CLI_ID)"
+if [[ $deploy_tenant == true ]]; then
+  AUTH0_CLI_DOMAIN="$(secret AUTH0_CLI_DOMAIN)"
+  AUTH0_CLI_SECRET="$(secret AUTH0_CLI_SECRET)"
+  AUTH0_CLI_ID="$(secret AUTH0_CLI_ID)"
 
-# These are values for e2e tests, not production environment
-export AUTH0_DOMAIN="$AUTH0_CLI_DOMAIN"
-export AUTH0_CLIENT_ID="$AUTH0_CLI_ID"
-export AUTH0_CLIENT_SECRET="$AUTH0_CLI_SECRET"
-export AUTH0_ALLOW_DELETE=true
-# Keyword replacements for action secrets in tenant.yaml (##VAR## placeholders)
-export SUPABASE_URL="$(secret SUPABASE_URL)"
-export SUPABASE_SERVICE_ROLE_KEY="$(secret SUPABASE_SERVICE_ROLE_KEY)"
-a0deploy import --input_file=local/tenant.yaml
+  # These are values for e2e tests, not production environment
+  export AUTH0_DOMAIN="$AUTH0_CLI_DOMAIN"
+  export AUTH0_CLIENT_ID="$AUTH0_CLI_ID"
+  export AUTH0_CLIENT_SECRET="$AUTH0_CLI_SECRET"
+  export AUTH0_ALLOW_DELETE=$allow_delete
+  # Keyword replacements for action secrets in tenant.yaml (##VAR## placeholders)
+  export SUPABASE_URL="$(secret SUPABASE_URL)"
+  export SUPABASE_SERVICE_ROLE_KEY="$(secret SUPABASE_SERVICE_ROLE_KEY)"
+  echo "Importing $TENANT_FILE into $AUTH0_DOMAIN (deletes allowed: $allow_delete)"
+  a0deploy import --input_file="$TENANT_FILE"
+fi
 
 # Write frontend .env from Doppler
 cat > .env <<EOF

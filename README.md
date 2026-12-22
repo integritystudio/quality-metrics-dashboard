@@ -57,6 +57,10 @@ VITE_SUPABASE_ANON_KEY=sb_publishable_...                    # the publishable k
 VITE_API_GATEWAY_URL=https://api.integritystudio.dev         # api-gateway for /admin/customers; not written by .auth0_cli
 ```
 
+`zsh .auth0_cli` only writes `.env`. `--deploy-tenant` also imports `local/tenant.yaml` (gitignored)
+into the **dev** Auth0 tenant, and adding `--allow-delete` lets that import delete whatever the file
+leaves out.
+
 `VITE_API_GATEWAY_URL` is optional and defaults to the **production** gateway shown above, so set
 it (Doppler `dev` has the dev gateway) when working against the dev tenant.
 
