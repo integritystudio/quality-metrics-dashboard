@@ -1,7 +1,8 @@
 /**
  * Service-role Supabase access and the two fire-and-forget ledger writes. Every DB call in the
- * worker goes through `db`: Auth0 JWTs cannot satisfy Supabase RLS, so the service role key is
- * the only credential that reaches PostgREST.
+ * worker goes through `db`. The caller's Auth0 access token cannot stand in for the service role
+ * key: Auth0 strips its `role` claim, so PostgREST treats it as anonymous. Only the ID token
+ * satisfies RLS, and only the browser uses it (`src/lib/postgrest-client.ts`).
  */
 
 import { PostgrestClient } from '@supabase/postgrest-js';
