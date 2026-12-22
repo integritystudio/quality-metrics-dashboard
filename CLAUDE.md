@@ -11,7 +11,7 @@ npm test             # Vitest — src/__tests__ + worker/__tests__
 npm run test:scripts # Vitest for scripts/ (separate config)
 npm run typecheck    # TS 7 — use this, NOT bare `npx tsc` (see TypeScript versions)
 npm run typecheck:scripts    # TS 7 against scripts/ (tsconfig.scripts.json); add `-- --pretty false` for greppable output
-npm run lint         # ESLint (src/, scripts/, worker/)
+npm run lint         # ESLint (src/, scripts/, worker/); --max-warnings 0, so a warning fails it too
 npm run build        # Production build
 npm run populate             # Data pipeline (real judge; needs LLM_JUDGE_ANTHROPIC_KEY or ANTHROPIC_API_KEY)
 npm run test:e2e             # Playwright, chromium project (Auth0 stubbed; see E2E)
@@ -86,7 +86,7 @@ Full run with its Doppler env: `bash ../scripts/run-dashboard-pipeline.sh`. **No
 
 Requires parent `dist/` — run `npm run build` in observability-toolkit first.
 
-**Test note**: `npm test` runs `src/__tests__` **and** `worker/__tests__` (Vite context). Script tests (`scripts/*.test.ts`) require parent `dist/` and are run separately with `npm run test:scripts`. CI runs `npm test src/ worker/` in both `.github/workflows/ci.yml` and `deploy.yml`; the parent is cloned, built and symlinked (`../dist`, and `../packages`) **before `npm ci`**, since `package.json` takes `observability-toolkit-judge-provider` from `file:../packages/judge-provider` and `npm ci` without it leaves a dangling link. A standalone checkout cannot install without the parent beside it.
+**Test note**: `npm test` runs `src/__tests__` **and** `worker/__tests__` (Vite context). Script tests (`scripts/*.test.ts`) require parent `dist/` and are run separately with `npm run test:scripts`; no CI workflow runs them, so run them yourself. They also read the parent's `packages/*/dist`: after pulling either repo, rebuild the parent, or new fields and exports of `turn-content` read as missing. CI runs `npm test src/ worker/` in both `.github/workflows/ci.yml` and `deploy.yml`; the parent is cloned, built and symlinked (`../dist`, and `../packages`) **before `npm ci`**, since `package.json` takes `observability-toolkit-judge-provider` from `file:../packages/judge-provider` and `npm ci` without it leaves a dangling link. A standalone checkout cannot install without the parent beside it.
 
 ## Admin customer view (`/admin/customers`)
 
@@ -97,6 +97,15 @@ A staff-only clone of the Flutter customer dashboard (IntegrityLandingPage `lib/
 - **The org is the URL**: `/admin/customers?org=<id>` on the hub, `/admin/customers/<id>/<screen>` on the screens, so reloads and deep links work and sub-pages return to the hub with the org kept (`PageShell` `backHref`/`backLabel`, defaults unchanged for every other caller). Choosing an org on the hub never calls `POST /api/org/switch`; the Observability card does, deliberately — it is how staff reach a non-member org's observability at all.
 - **Parity is pinned, not assumed**: `src/lib/admin-customer-strings.ts` + `-constants.ts` hold every shared string and threshold with its Dart citation; `admin-customer-parity.test.ts` fails if either side moves. Deliberate deviations: org name + id in every header, the billing CTA as a read-only label, and a "Quota not initialized" line on the uninitialized quota. **The Usage page follows the Flutter page as it is after CR52** (usage bar from the enforced quota, 30 s poll of both reads, a plan-less quota refused so the last accepted one stays) — the backlog's "always `monthlyUnitsQuota: 0`" quirk predates that and is stale.
 - **Hooks use `useQuery` directly**, keyed `['admin-customer', …]`, with `DashboardService`'s error wording and retry policy (`GatewayError`; two retries on 500/504/transport, none otherwise). Tests: `admin-customer-{helpers,schemas,hooks,parity}.test.*`, `AdminCustomerPages.test.tsx` (real query stack, real `OrgProvider`, memory router, fake gateway in `__tests__/support/fake-gateway.ts`), and `e2e/admin-customers.spec.ts` (gateway answered by `page.route`; `.env.test` points `VITE_API_GATEWAY_URL` at an unroutable host so a miss is loud).
+
+## Judge settings (`/admin/judge`)
+
+`src/pages/JudgeSettingsPage.tsx` and `worker/judge-config-routes.ts`. An org stores one key per vendor and has one active provider and model.
+
+- **Saves go through the parent's api-provisioning-receiver**, which checks a new key with its vendor first (about 10 s). A 409 is an answer, not a fault: the key was refused, none is stored, or the judge changed meanwhile. The worker words each one (`RECEIVER_CONFLICT_MESSAGE`); 403 (not an owner or admin) and 503 (storage not configured) pass through too. Anything else, the receiver's 429 after 20 changes an hour included, is a generic 502.
+- **Never say a saved key was verified**: a save whose check was inconclusive also succeeds.
+- **The model form remounts when the stored keys change**, so the save confirmation lives in the parent component and is set by `useJudgeMutation`'s `onSaved`. Callbacks passed to `mutate` do not run after the remount.
+- 404s in the console for `/api/dashboard?period=90d` and, outside the home org, `/api/calibration` are no-data answers the app handles.
 
 ## Worker types
 
@@ -146,7 +155,7 @@ All parent observability-toolkit code enters through three sanctioned surfaces �
 
 ESLint configuration (`eslint.config.mjs`) uses `@typescript-eslint/recommendedTypeChecked` with per-context strictness:
 - **`src/` and `worker/`**: strict enforcement (errors)
-- **`scripts/` and `src/__tests__/`**: warnings (allow passing tests while improving code)
+- **`scripts/` and `src/__tests__/`**: warnings, which still fail `npm run lint` (`--max-warnings 0`)
 
 Run `npm run lint` to check `src/`, `scripts/`, and `worker/`. TypeScript type-aware rules enforce proper async handling, type assertions, and void floating promises.
 
@@ -157,7 +166,9 @@ Three Cloudflare Workers serve the dashboard API. The two production ones share 
 - `obs-toolkit-quality-metrics-api` — wrangler.toml default
 - `quality-metrics-api-dev` — dev, from the `[env.dev]` block; own KV namespace and the **dev** Auth0 tenant (`dev-njjmghdzm23uy0p7`)
 
-Deploy all three after worker changes. **Each deploy uploads whatever `dist/` holds as the SPA**, and the tenant is baked in at build time, so build under the matching Doppler config first — a production build deployed to `--env dev` serves a SPA that logs in to the production tenant while the dev Worker verifies against the dev one (every browser login then 401s; seen 2026-10-08):
+**Pushing `main` deploys both production Workers** (`.github/workflows/deploy.yml`), whatever the commit changed; only dev needs a manual deploy after a push. CI builds against the parent's `main` on GitHub, so push a parent change this app needs first.
+
+To deploy by hand, deploy all three after worker changes. **Each deploy uploads whatever `dist/` holds as the SPA**, and the tenant is baked in at build time, so build under the matching Doppler config first — a production build deployed to `--env dev` serves a SPA that logs in to the production tenant while the dev Worker verifies against the dev one (every browser login then 401s; seen 2026-10-08):
 ```bash
 doppler run --project integrity-studio --config prd -- npm run build
 npx wrangler deploy
