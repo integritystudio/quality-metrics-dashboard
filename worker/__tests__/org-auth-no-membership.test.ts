@@ -15,13 +15,15 @@ import app from '../index.js';
 import { jsonResponse } from './support/http.js';
 import { MemoryKv } from './support/memory-kv.js';
 import { TEST_AUTH0_DOMAIN, createTestIssuer, type TestIssuer } from './support/jwt.js';
-import { NO_STAFF_USER_IDS, makeCtx, makeWorkerEnv } from './support/worker-env.js';
+import { NO_STAFF_USER_IDS, makeCtx, makeWorkerEnv, membershipRows } from './support/worker-env.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
+import { ORG_ID_HEADER } from '../../src/lib/worker-contract.js';
 
 const MOCK_AUTH0_ID = 'auth0|no-org-user';
 const APP_USER_ID = 'a0000000-0000-4000-8000-000000000031';
 const HOME_ORG_ID = 'a0000000-0000-4000-8000-0000000000aa';
 const MEMBER_ORG_ID = 'a0000000-0000-4000-8000-0000000000bb';
+const SUSPENDED_ORG_ID = 'a0000000-0000-4000-8000-0000000000cc';
 const ERR_NO_ORG = 'No organization membership';
 const VIEWER_ROLE = {
   name: 'provisioned-dashboard-viewer',
@@ -107,8 +109,25 @@ function stubSupabase(memberships: unknown[]) {
   }));
 }
 
-function request(path: string, env = makeEnv(), method = 'GET'): Promise<Response> {
-  return Promise.resolve(app.request(path, { method, headers: { Authorization: `Bearer ${token}` } }, env, makeCtx()));
+/** Serves `rows` as PostgREST does: a `status=eq.<value>` filter on the request drops the others. */
+function stubMembershipsByStatus(rows: Array<{ status: string }>) {
+  vi.stubGlobal('fetch', tenant.serveJwks((url: string) => {
+    if (url.includes('/rest/v1/users?')) return json([{ id: APP_USER_ID, email: 'viewer@test.com', default_organization_id: SUSPENDED_ORG_ID }]);
+    if (url.includes('/rest/v1/user_roles?')) return json([{ roles: VIEWER_ROLE }]);
+    if (url.includes('/rest/v1/organization_memberships?')) {
+      const filter = new URL(url).searchParams.get('status');
+      return json(rows.filter(({ status }) => filter === null || filter === `eq.${status}`));
+    }
+    return Promise.resolve(new Response(null, { status: HttpStatus.Ok }));
+  }));
+}
+
+function membership(status: string, orgId: string) {
+  return membershipRows('owner', orgId).map((row) => ({ ...row, status }));
+}
+
+function request(path: string, env = makeEnv(), method = 'GET', headers: Record<string, string> = {}): Promise<Response> {
+  return Promise.resolve(app.request(path, { method, headers: { Authorization: `Bearer ${token}`, ...headers } }, env, makeCtx()));
 }
 
 beforeAll(async () => {
@@ -135,6 +154,34 @@ describe('org scoping: a viewer-role user with no membership', () => {
 
     expect(res.status).toBe(HttpStatus.Forbidden);
     expect(await res.json()).toEqual({ error: ERR_NO_ORG });
+  });
+});
+
+describe('org scoping: a membership that is not active', () => {
+  it.each(['suspended', 'invited'])('%s, and the user\'s only one: refused as no membership', async (status) => {
+    stubMembershipsByStatus(membership(status, SUSPENDED_ORG_ID));
+
+    const res = await request(DASHBOARD_PATH);
+
+    expect(res.status).toBe(HttpStatus.Forbidden);
+    expect(await res.json()).toEqual({ error: ERR_NO_ORG });
+  });
+
+  it('is not resolved as the default org, nor listed, beside an active one', async () => {
+    stubMembershipsByStatus([...membership('suspended', SUSPENDED_ORG_ID), ...membership('active', MEMBER_ORG_ID)]);
+
+    const res = await request('/api/me');
+
+    expect(res.status).toBe(HttpStatus.Ok);
+    expect(await res.json()).toMatchObject({ activeOrg: MEMBER_ORG_ID, memberships: [{ orgId: MEMBER_ORG_ID }] });
+  });
+
+  it('cannot be entered by naming its org in X-Org-Id', async () => {
+    stubMembershipsByStatus([...membership('suspended', SUSPENDED_ORG_ID), ...membership('active', MEMBER_ORG_ID)]);
+
+    const res = await request(DASHBOARD_PATH, makeEnv(), 'GET', { [ORG_ID_HEADER]: SUSPENDED_ORG_ID });
+
+    expect(res.status).toBe(HttpStatus.Forbidden);
   });
 });
 

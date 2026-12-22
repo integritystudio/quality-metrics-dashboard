@@ -243,7 +243,10 @@ async function loadAppUser(
   };
 }
 
-/** Roles and memberships fetch in parallel, inside one auth deadline. */
+/** The `organization_memberships.status` that grants access; `invited` and `suspended` grant none. */
+const ACTIVE_MEMBERSHIP_STATUS = 'active';
+
+/** Roles and active memberships fetch in parallel, inside one auth deadline. */
 // eslint-disable-next-line @typescript-eslint/explicit-function-return-type -- a tuple of two postgrest-js responses; restating it would duplicate the builder internals
 async function fetchGrants(supabase: PostgrestClient, appUserId: string, signal: AbortSignal) {
   return Promise.all([
@@ -254,6 +257,7 @@ async function fetchGrants(supabase: PostgrestClient, appUserId: string, signal:
     supabase.from('organization_memberships')
       .select('role,organization_id,organizations(id,slug,name)')
       .eq('user_id', appUserId)
+      .eq('status', ACTIVE_MEMBERSHIP_STATUS)
       .abortSignal(signal),
   ]);
 }

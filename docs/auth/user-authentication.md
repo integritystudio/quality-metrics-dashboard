@@ -71,7 +71,7 @@ dashboard.pipeline.read | dashboard.compliance.read | dashboard.admin
 
 **(B) Org membership permissions only apply within that org.** A role in one org grants nothing in any other: an `owner` of org X who is a `member` of org Y has only `dashboard.read` while Y is active. Only a global role under (A) reaches across orgs.
 
-The Worker does (B) today: `orgGrant` (`worker/auth.ts`) reads the active org's membership alone, and the org-admin routes act on `session.activeOrgId`, never on an org the client names in a path or body. One gap: `fetchGrants` does not check `organization_memberships.status`, so a membership that is suspended but not deleted still grants its permissions in that org.
+The Worker does (B) today: `orgGrant` (`worker/auth.ts`) reads the active org's membership alone, and the org-admin routes act on `session.activeOrgId`, never on an org the client names in a path or body. Only memberships whose `status` is `active` count (`fetchGrants`): an `invited` or `suspended` one grants nothing and is not listed in `/api/me`.
 
 (A) replaces the org-scoping plan's rule that permissions derive only from the active org's membership (parent `docs/roadmap/org-scoped-multi-tenancy.md`).
 
