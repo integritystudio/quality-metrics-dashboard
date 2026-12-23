@@ -8,8 +8,8 @@
  * cap only reaches the loader when the loader asked for that extra row.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { createFixtureServer, evalToWire, type FixtureServer } from './support/fixture-server.js';
+import { describe, it, expect } from 'vitest';
+import { installFixtureServer, evalToWire } from './support/fixture-server.js';
 import { makeEvaluation } from './support/fixtures.js';
 import { LIMIT_EVALS_SESSION, loadEvaluationsBySessionId } from '../api/data-loader.js';
 
@@ -18,21 +18,7 @@ const KEPT_ROW_NAME = 'relevance';
 /** Names the row past the cap, so a test can tell which row was dropped. */
 const OVERFLOW_ROW_NAME = 'past-the-cap';
 
-let fixture: FixtureServer;
-
-beforeAll(async () => {
-  fixture = await createFixtureServer();
-  process.env.OBTOOL_API_URL = fixture.url;
-});
-
-afterAll(async () => {
-  delete process.env.OBTOOL_API_URL;
-  await fixture.close();
-});
-
-beforeEach(() => {
-  fixture.reset();
-});
+const fixture = installFixtureServer();
 
 /** Serve `count` evaluations for the session; rows past the cap carry {@link OVERFLOW_ROW_NAME}. */
 function serveSessionEvaluations(count: number) {

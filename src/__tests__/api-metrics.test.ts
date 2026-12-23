@@ -9,8 +9,8 @@
  * previous-period loads receive the same rows: with data the trend is `stable`.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { createFixtureServer, evalToWire, type FixtureServer } from './support/fixture-server.js';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { installFixtureServer, evalToWire } from './support/fixture-server.js';
 
 import { metricsRoutes } from '../api/routes/metrics.js';
 import type { ErrorResponse, MetricDetailResponse, MetricEvaluationsResponse } from './support/api-responses.js';
@@ -18,17 +18,7 @@ import type { EvaluationResult } from '../types.js';
 import { defined } from './support/defined.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
-let fixture: FixtureServer;
-
-beforeAll(async () => {
-  fixture = await createFixtureServer();
-  process.env.OBTOOL_API_URL = fixture.url;
-});
-
-afterAll(async () => {
-  delete process.env.OBTOOL_API_URL;
-  await fixture.close();
-});
+const fixture = installFixtureServer();
 
 /**
  * Fixtures typed off real parent types — drift-detecting.
@@ -62,7 +52,6 @@ function makeMockEval(overrides: Partial<EvaluationResult> = {}): EvaluationResu
 
 describe('GET /metrics/:name', () => {
   beforeEach(() => {
-    fixture.reset();
     fixture.setEvals([evalToWire(makeMockEval())]);
   });
 
@@ -139,7 +128,6 @@ describe('GET /metrics/:name/evaluations', () => {
   ];
 
   beforeEach(() => {
-    fixture.reset();
     fixture.setEvals(evals.map((e, i) => evalToWire(e, i + 1)));
   });
 

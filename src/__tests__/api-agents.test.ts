@@ -12,8 +12,8 @@
  * is mocked: the graph and evaluation come from the served spans.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { createFixtureServer, evalToWire, spanToWire, type FixtureServer } from './support/fixture-server.js';
+import { describe, it, expect } from 'vitest';
+import { installFixtureServer, evalToWire, spanToWire } from './support/fixture-server.js';
 
 import { agentRoutes } from '../api/routes/agents.js';
 import type { AgentDetailResponse, AgentGraphResponse, ErrorResponse } from './support/api-responses.js';
@@ -28,17 +28,7 @@ import { HttpStatus } from '../lib/http-constants.js';
 const ONE_SECOND_NANOS = 1_000_000_000n;
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
-let fixture: FixtureServer;
-
-beforeAll(async () => {
-  fixture = await createFixtureServer();
-  process.env.OBTOOL_API_URL = fixture.url;
-});
-
-afterAll(async () => {
-  delete process.env.OBTOOL_API_URL;
-  await fixture.close();
-});
+const fixture = installFixtureServer();
 
 /** Build a wire-format span with agent-specific attributes. */
 function makeAgentSpanWire({
@@ -71,10 +61,6 @@ function makeAgentSpanWire({
     },
   });
 }
-
-beforeEach(() => {
-  fixture.reset();
-});
 
 describe('GET /agents', () => {
   it('returns 400 for invalid period', async () => {

@@ -5,25 +5,15 @@
  * and so do the parent's computeDashboardSummary and computePipelineView.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { createFixtureServer, evalToWire, type FixtureServer } from './support/fixture-server.js';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { installFixtureServer, evalToWire } from './support/fixture-server.js';
 
 import { pipelineRoutes } from '../api/routes/pipeline.js';
 import type { PipelineResult } from '../types.js';
 import { recentEvalNanos } from './support/fixtures.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
-let fixture: FixtureServer;
-
-beforeAll(async () => {
-  fixture = await createFixtureServer();
-  process.env.OBTOOL_API_URL = fixture.url;
-});
-
-afterAll(async () => {
-  delete process.env.OBTOOL_API_URL;
-  await fixture.close();
-});
+const fixture = installFixtureServer();
 
 type PipelineResponse = PipelineResult & { period: string };
 
@@ -33,7 +23,6 @@ const EVIDENCE_EVALUATOR_TYPE = 'llm';
 const HEALTHY_SCORES = [0.9, 0.95, 0.92];
 
 beforeEach(() => {
-  fixture.reset();
   fixture.setEvals(HEALTHY_SCORES.map((scoreValue, i) => evalToWire({
     evaluationName: 'relevance',
     scoreValue,

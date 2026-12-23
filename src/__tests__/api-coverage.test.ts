@@ -5,8 +5,8 @@
  * and the parent's computeCoverageMatrix builds the grid from what they load.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { createFixtureServer, evalToWire, type FixtureServer } from './support/fixture-server.js';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { installFixtureServer, evalToWire } from './support/fixture-server.js';
 
 import { coverageRoutes } from '../api/routes/coverage.js';
 import type { CoverageResponse, ErrorResponse } from './support/api-responses.js';
@@ -14,17 +14,7 @@ import { PERCENT_MULTIPLIER } from '../lib/constants.js';
 import { HttpStatus } from '../lib/http-constants.js';
 import { COVERAGE_EXCLUDED_METRICS } from '../api/api-constants.js';
 
-let fixture: FixtureServer;
-
-beforeAll(async () => {
-  fixture = await createFixtureServer();
-  process.env.OBTOOL_API_URL = fixture.url;
-});
-
-afterAll(async () => {
-  delete process.env.OBTOOL_API_URL;
-  await fixture.close();
-});
+const fixture = installFixtureServer();
 
 const JUDGE_EVALUATOR_TYPE = 'llm';
 const EXCLUDED_METRIC_TRACE = 'trace-4';
@@ -45,7 +35,6 @@ function serveCoverageEvals(): void {
 }
 
 beforeEach(() => {
-  fixture.reset();
   serveCoverageEvals();
 });
 

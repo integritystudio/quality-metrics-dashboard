@@ -6,8 +6,8 @@
  * computeMultiAgentEvaluation over the loaded spans.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { createFixtureServer, evalToWire, spanToWire, logToWire, type FixtureServer } from './support/fixture-server.js';
+import { describe, it, expect } from 'vitest';
+import { installFixtureServer, evalToWire, spanToWire, logToWire } from './support/fixture-server.js';
 
 import { sessionRoutes, LIMIT_SESSION_SPANS } from '../api/routes/sessions.js';
 import { LIMIT_EVALS_SESSION } from '../api/data-loader.js';
@@ -25,17 +25,7 @@ import { HttpStatus } from '../lib/http-constants.js';
 /** The route's payload as the page's hook reads it: one declaration, shared with the page test. */
 type SessionDetailBody = JsonSafe<SessionDetailResponse>;
 
-let fixture: FixtureServer;
-
-beforeAll(async () => {
-  fixture = await createFixtureServer();
-  process.env.OBTOOL_API_URL = fixture.url;
-});
-
-afterAll(async () => {
-  delete process.env.OBTOOL_API_URL;
-  await fixture.close();
-});
+const fixture = installFixtureServer();
 
 function makeSessionSpanWire(name = 'hook:builtin-post-tool', attrs: Record<string, unknown> = {}) {
   return spanToWire({
@@ -52,10 +42,6 @@ function makeSessionSpanWire(name = 'hook:builtin-post-tool', attrs: Record<stri
     },
   });
 }
-
-beforeEach(() => {
-  fixture.reset();
-});
 
 describe('GET /sessions/:sessionId', () => {
   it('returns 200 with sessionId in response', async () => {

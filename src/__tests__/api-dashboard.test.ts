@@ -5,8 +5,8 @@
  * and so do the parent's computeDashboardSummary, computeRoleView and computeCQI.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { createFixtureServer, evalToWire, type FixtureServer } from './support/fixture-server.js';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { installFixtureServer, evalToWire } from './support/fixture-server.js';
 
 import { dashboardRoutes } from '../api/routes/dashboard.js';
 import { qualityRoutes } from '../api/routes/quality.js';
@@ -20,17 +20,7 @@ import { EVAL_NANOS, makeEvaluation, recentEvalNanos } from './support/fixtures.
 import { HttpStatus } from '../lib/http-constants.js';
 import type { QualityLiveData } from '../types.js';
 
-let fixture: FixtureServer;
-
-beforeAll(async () => {
-  fixture = await createFixtureServer();
-  process.env.OBTOOL_API_URL = fixture.url;
-});
-
-afterAll(async () => {
-  delete process.env.OBTOOL_API_URL;
-  await fixture.close();
-});
+const fixture = installFixtureServer();
 
 /** An `llm` evaluation: the dashboard summary drops the `seed` cohort makeEvaluation defaults to. */
 const EVIDENCE_EVALUATOR_TYPE = 'llm';
@@ -41,10 +31,6 @@ const AVG_CLOSE_TO_DIGITS = 3;
 function makeMockEval(name = 'relevance', score = RELEVANCE_SCORE, timestamp = EVAL_NANOS) {
   return makeEvaluation({ evaluationName: name, scoreValue: score, timestamp, evaluatorType: EVIDENCE_EVALUATOR_TYPE });
 }
-
-beforeEach(() => {
-  fixture.reset();
-});
 
 // /dashboard route
 

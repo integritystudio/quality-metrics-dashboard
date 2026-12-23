@@ -11,8 +11,8 @@
  * (no cached URL from the non-windowed fixture).
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { createFixtureServer, evalToWire, type FixtureServer } from './support/fixture-server.js';
+import { describe, it, expect } from 'vitest';
+import { installFixtureServer, evalToWire } from './support/fixture-server.js';
 import { dashboardRoutes } from '../api/routes/dashboard.js';
 import type { DashboardResponse } from './support/api-responses.js';
 import { makeEvaluation, recentEvalNanos } from './support/fixtures.js';
@@ -32,17 +32,7 @@ const EVIDENCE_EVALUATOR_TYPE = 'llm';
 const RECENT_SCORE = 0.9;
 const AVG_SCORE_DIGITS = 3;
 
-let fixture: FixtureServer;
-
-beforeAll(async () => {
-  fixture = await createFixtureServer({ dateWindow: true });
-  process.env.OBTOOL_API_URL = fixture.url;
-});
-
-afterAll(async () => {
-  delete process.env.OBTOOL_API_URL;
-  await fixture.close();
-});
+const fixture = installFixtureServer({ dateWindow: true });
 
 describe('GET /dashboard — startDate window parity', () => {
   it('excludes evaluations outside the requested period when dateWindow filtering is active', async () => {

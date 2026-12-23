@@ -6,25 +6,15 @@
  * computations over what the fixture serves.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { createFixtureServer, evalToWire, type FixtureServer } from './support/fixture-server.js';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { installFixtureServer, evalToWire } from './support/fixture-server.js';
 import { trendRoutes } from '../api/routes/trends.js';
 import type { TrendDetailResponse } from './support/api-responses.js';
 import { recentEvalNanos } from './support/fixtures.js';
 import { DEFAULT_TREND_BUCKETS, MAX_TREND_BUCKETS, MIN_TREND_BUCKETS } from '../lib/constants.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
-let fixture: FixtureServer;
-
-beforeAll(async () => {
-  fixture = await createFixtureServer();
-  process.env.OBTOOL_API_URL = fixture.url;
-});
-
-afterAll(async () => {
-  delete process.env.OBTOOL_API_URL;
-  await fixture.close();
-});
+const fixture = installFixtureServer();
 
 const METRIC = 'relevance';
 const ONE_DAY_MS = 86_400_000;
@@ -55,7 +45,6 @@ function serveRelevanceScores(): void {
 }
 
 beforeEach(() => {
-  fixture.reset();
   serveRelevanceScores();
 });
 

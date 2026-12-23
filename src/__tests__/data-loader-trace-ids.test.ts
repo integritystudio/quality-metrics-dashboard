@@ -10,28 +10,14 @@
  * requests that actually went over the wire.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { createFixtureServer, evalToWire, type FixtureServer } from './support/fixture-server.js';
+import { describe, it, expect } from 'vitest';
+import { installFixtureServer, evalToWire } from './support/fixture-server.js';
 import { loadEvaluationsByTraceIds } from '../api/data-loader.js';
 
 const EVALUATIONS_PATH = '/v1/evaluations';
 const TRACE_ID_PARAM = 'traceId';
 
-let fixture: FixtureServer;
-
-beforeAll(async () => {
-  fixture = await createFixtureServer();
-  process.env.OBTOOL_API_URL = fixture.url;
-});
-
-afterAll(async () => {
-  delete process.env.OBTOOL_API_URL;
-  await fixture.close();
-});
-
-beforeEach(() => {
-  fixture.reset();
-});
+const fixture = installFixtureServer();
 
 /** Serve one evaluation per (traceId, name) pair. */
 function serveEvals(rows: Array<{ traceId: string; evaluationName: string }>): void {

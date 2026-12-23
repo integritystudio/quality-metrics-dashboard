@@ -2,7 +2,7 @@
  * DR13: Test coverage for TrendChart, TrendSeries, Sparkline, role views, API route validation.
  * Resolves backlog item DR13.
  */
-import { describe, it, expect, afterAll, afterEach, beforeAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import { Sparkline } from '../components/Sparkline.js';
 import { TrendChart } from '../components/TrendChart.js';
@@ -13,7 +13,7 @@ import { OperatorView } from '../components/views/OperatorView.js';
 import type { MetricTrend, MetricDynamics, ExecutiveView as ExecutiveViewType } from '../types.js';
 import type { TrendBucket } from '../api/aggregates/trend.js';
 import type { ErrorResponse, TrendDetailResponse } from './support/api-responses.js';
-import { createFixtureServer, type FixtureServer } from './support/fixture-server.js';
+import { installFixtureServer } from './support/fixture-server.js';
 import { defined } from './support/defined.js';
 import { TIME_MS } from '../lib/constants.js';
 import { HttpStatus } from '../lib/http-constants.js';
@@ -498,17 +498,7 @@ describe('OperatorView', () => {
 describe('trends API route validation', () => {
   // The real route, data-loader and parent computations, against a fixture
   // server that serves no evaluations.
-  let fixture: FixtureServer;
-
-  beforeAll(async () => {
-    fixture = await createFixtureServer();
-    process.env.OBTOOL_API_URL = fixture.url;
-  });
-
-  afterAll(async () => {
-    delete process.env.OBTOOL_API_URL;
-    await fixture.close();
-  });
+  installFixtureServer();
 
   async function loadTrendRoutes() {
     const { trendRoutes } = await import('../api/routes/trends.js');

@@ -5,8 +5,8 @@
  * fixture server, so each assertion counts the requests that went over the wire.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
-import { createFixtureServer, evalToWire, spanToWire, type FixtureServer } from './support/fixture-server.js';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { installFixtureServer, evalToWire, spanToWire } from './support/fixture-server.js';
 import { loadEvaluationsByMetric, loadEvaluationsForMetric, loadLogsBySessionId, loadTracesBySessionId } from '../api/data-loader.js';
 import { CLOUD_READ_CACHE_TTL_ENV, resetCloudReads } from '../api/cloud-reads.js';
 import { SESSION_ATTRIBUTES } from '../lib/otel-attributes.js';
@@ -22,20 +22,9 @@ const CACHE_TTL_MS = '60000';
 const METRIC = 'relevance';
 const SESSION_ID = 'sess-shared-1';
 
-let fixture: FixtureServer;
-
-beforeAll(async () => {
-  fixture = await createFixtureServer();
-  process.env.OBTOOL_API_URL = fixture.url;
-});
-
-afterAll(async () => {
-  delete process.env.OBTOOL_API_URL;
-  await fixture.close();
-});
+const fixture = installFixtureServer();
 
 beforeEach(() => {
-  fixture.reset();
   resetCloudReads();
   vi.unstubAllEnvs();
   fixture.setEvals([evalToWire({ traceId: 'trace-1', evaluationName: METRIC }, 1)]);

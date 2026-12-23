@@ -7,24 +7,14 @@
  * spans on the fixture's GET /v1/traces.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { createFixtureServer, spanToWire, type FixtureServer } from './support/fixture-server.js';
+import { describe, it, expect } from 'vitest';
+import { installFixtureServer, spanToWire } from './support/fixture-server.js';
 
 import { complianceRoutes } from '../api/routes/compliance.js';
 import type { SlaComplianceResponse, VerificationsResponse } from './support/api-responses.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
-let fixture: FixtureServer;
-
-beforeAll(async () => {
-  fixture = await createFixtureServer();
-  process.env.OBTOOL_API_URL = fixture.url;
-});
-
-afterAll(async () => {
-  delete process.env.OBTOOL_API_URL;
-  await fixture.close();
-});
+const fixture = installFixtureServer();
 
 const ONE_HOUR_MS = 3_600_000;
 const NANOS_PER_MS = 1_000_000n;
@@ -42,10 +32,6 @@ function verificationSpan(sessionId: string): ReturnType<typeof spanToWire> {
     attributes: { [VERIFICATION_TYPE_ATTR]: 'approval' },
   });
 }
-
-beforeEach(() => {
-  fixture.reset();
-});
 
 // /compliance/sla
 

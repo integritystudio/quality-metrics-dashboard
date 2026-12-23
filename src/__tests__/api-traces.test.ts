@@ -8,8 +8,8 @@
  * Fixtures are typed against the real parent return types — drift-detecting.
  */
 
-import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
-import { createFixtureServer, evalToWire, spanToWire, type FixtureServer } from './support/fixture-server.js';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { installFixtureServer, evalToWire, spanToWire } from './support/fixture-server.js';
 
 import { traceRoutes } from '../api/routes/traces.js';
 import type { loadTracesByTraceId, loadEvaluationsByTraceId } from '../api/data-loader.js';
@@ -17,17 +17,7 @@ import type { TraceDetailResponse } from './support/api-responses.js';
 import { defined } from './support/defined.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
-let fixture: FixtureServer;
-
-beforeAll(async () => {
-  fixture = await createFixtureServer();
-  process.env.OBTOOL_API_URL = fixture.url;
-});
-
-afterAll(async () => {
-  delete process.env.OBTOOL_API_URL;
-  await fixture.close();
-});
+const fixture = installFixtureServer();
 
 /**
  * Typed off the loader's own return type so fixture types stay drift-detecting
@@ -46,7 +36,6 @@ const VALID_TRACE_ID = 'aaaabbbbccccdddd0000000000000001';
 
 beforeEach(() => {
   vi.clearAllMocks();
-  fixture.reset();
 });
 
 describe('GET /traces/:traceId', () => {

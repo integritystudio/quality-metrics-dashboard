@@ -6,29 +6,15 @@
  * and the real computeCorrelationMatrix correlates what it loads.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { createFixtureServer, evalToWire, type FixtureServer } from './support/fixture-server.js';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { installFixtureServer, evalToWire } from './support/fixture-server.js';
 
 import { correlationRoutes } from '../api/routes/correlations.js';
 import { makeEvaluation } from './support/fixtures.js';
 import type { CorrelationsResult } from '../api/aggregates/correlations.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
-let fixture: FixtureServer;
-
-beforeAll(async () => {
-  fixture = await createFixtureServer();
-  process.env.OBTOOL_API_URL = fixture.url;
-});
-
-afterAll(async () => {
-  delete process.env.OBTOOL_API_URL;
-  await fixture.close();
-});
-
-beforeEach(() => {
-  fixture.reset();
-});
+const fixture = installFixtureServer();
 
 describe('GET /correlations', () => {
   beforeEach(() => {
