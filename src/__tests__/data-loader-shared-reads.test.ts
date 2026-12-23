@@ -7,12 +7,13 @@
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { createFixtureServer, evalToWire, spanToWire, type FixtureServer } from './support/fixture-server.js';
-import { loadEvaluationsByMetric, loadEvaluationsForMetric, loadTracesBySessionId } from '../api/data-loader.js';
+import { loadEvaluationsByMetric, loadEvaluationsForMetric, loadLogsBySessionId, loadTracesBySessionId } from '../api/data-loader.js';
 import { CLOUD_READ_CACHE_TTL_ENV, resetCloudReads } from '../api/cloud-reads.js';
 import { SESSION_ATTRIBUTES } from '../lib/otel-attributes.js';
 
 const EVALUATIONS_PATH = '/v1/evaluations';
 const TRACES_PATH = '/v1/traces';
+const LOGS_PATH = '/v1/logs';
 const START = '2026-10-01T00:00:00.000Z';
 const LATER_SAME_DAY = '2026-10-01T09:30:00.000Z';
 const END = '2026-10-02T00:00:00.000Z';
@@ -107,5 +108,14 @@ describe('shared cloud reads', () => {
     expect(requestsTo(TRACES_PATH)).toBe(1);
     expect(second).toEqual(first);
     expect(first).toHaveLength(1);
+  });
+
+  it('shares log reads whose bounds differ only in the time of day', async () => {
+    await Promise.all([
+      loadLogsBySessionId(SESSION_ID, START, END),
+      loadLogsBySessionId(SESSION_ID, LATER_SAME_DAY, END),
+    ]);
+
+    expect(requestsTo(LOGS_PATH)).toBe(1);
   });
 });

@@ -6,7 +6,7 @@ import { PERIOD_MS, DEFAULT_TOP_N, MAX_TOP_N, DEFAULT_BUCKET_COUNT, MAX_BUCKET_C
 import { pageEvaluationRows } from '../../lib/evaluation-page.js';
 import { MetricEvaluationsQuery, WidePeriodQuery } from '../../lib/query-schemas.js';
 import { validQuery, createRouter, resolveMetric } from '../route-errors.js';
-import { projectEvaluationRow } from '../aggregates/evaluation-rows.js';
+import { newestFirst, projectEvaluationRow } from '../aggregates/evaluation-rows.js';
 import { computeMetricDetailView, previousWindow } from '../aggregates/metric-detail.js';
 
 const TopNSchema = z.coerce.number().int().min(1).max(MAX_TOP_N).default(DEFAULT_TOP_N);
@@ -46,7 +46,7 @@ metricsRoutes.get('/metrics/:name/evaluations', validQuery(MetricEvaluationsQuer
   const evaluations = await loadEvaluationsForMetric(name, start, end);
   // Newest first, as the KV sync stores the rows the Worker pages.
   const rows = evaluations
-    .toSorted((a, b) => (a.timestamp < b.timestamp ? 1 : a.timestamp > b.timestamp ? -1 : 0))
+    .toSorted(newestFirst)
     .map((e) => projectEvaluationRow(e));
 
   return c.json(jsonSafe(pageEvaluationRows(rows, pageQuery)));

@@ -9,12 +9,6 @@ import { computeDashboardSummary } from '../parent/quality-metrics.js';
 import { computePipelineView } from '../parent/quality-visualization.js';
 import type { EvaluationResult } from '../../types.js';
 
-export type PipelineResult = {
-  stages: unknown[];
-  dropoffs: unknown[];
-  overallConversionPercent: number;
-}
-
 /**
  * 4-stage evaluation pipeline funnel from `evaluationsByMetric`.
  * `computeDashboardSummary` is called internally and not returned; only the

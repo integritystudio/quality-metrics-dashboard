@@ -7,7 +7,6 @@
  */
 
 import { descending, minIndex, quantile } from 'd3-array';
-import { computeMultiAgentEvaluation } from '../parent/quality-multi-agent.js';
 import type { EvaluationResult, TraceSpan } from '../../types.js';
 import { PERCENT_MULTIPLIER, type Period } from '../../lib/constants.js';
 import { SESSION_ATTRIBUTES } from '../../lib/otel-attributes.js';
@@ -72,7 +71,7 @@ export type SessionEntryInput = {
  * from it. The stored activity drops `totalOutputSize`; the fold keeps it.
  */
 export function sessionEntry({ sessionId, spans, evaluations, evaluationsTruncated }: SessionEntryInput): { entry: KVEntry; activity: SessionAgentActivity } {
-  const detail = computeSessionDetail({ sessionId, spans, evaluations, evaluationsTruncated }, computeMultiAgentEvaluation);
+  const detail = computeSessionDetail({ sessionId, spans, evaluations, evaluationsTruncated });
   const entry: KVEntry = {
     key: `session:${sessionId}`,
     value: toKVValue({
@@ -172,7 +171,6 @@ export function agentEntries(agents: Map<string, AgentAccumulator>, now: Date): 
   for (const [agentName, acc] of agents) {
     // ISO 8601 sorts lexicographically — take most recent sessions first
     const sessions = acc.sessions
-      .slice()
       .toSorted((a, b) => descending(a.date ?? '', b.date ?? ''))
       .slice(0, MAX_RECENT_SESSIONS);
     const perInvocation = (total: number): number => (acc.totalInvocations > 0 ? total / acc.totalInvocations : 0);

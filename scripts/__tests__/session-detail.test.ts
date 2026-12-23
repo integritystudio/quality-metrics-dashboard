@@ -6,7 +6,6 @@
  */
 import { describe, it, expect } from 'vitest';
 import { computeSessionDetail, type SessionSpan } from '../../src/api/session-detail.js';
-import { computeMultiAgentEvaluation } from '../../../src/lib/quality/quality-multi-agent.js';
 import type { EvaluationResult } from '../../../src/backends/index.js';
 import { evaluation } from './support/evaluations.js';
 import { GENAI_AGENT_ATTRIBUTES, GENAI_TOOL_ATTRIBUTES } from '../../../src/lib/otel/genai-attributes.js';
@@ -16,10 +15,9 @@ import {
 } from '../../src/__tests__/support/integritystudio-key-rename.js';
 
 function detailOf(spans: SessionSpan[], evaluations: EvaluationResult[], evaluationsTruncated?: boolean) {
-  return computeSessionDetail(
-    { sessionId: 's1', spans, evaluations, ...(evaluationsTruncated !== undefined ? { evaluationsTruncated } : {}) },
-    computeMultiAgentEvaluation,
-  );
+  return computeSessionDetail({
+    sessionId: 's1', spans, evaluations, ...(evaluationsTruncated !== undefined ? { evaluationsTruncated } : {}),
+  });
 }
 
 describe('computeSessionDetail multi-agent attribution', () => {

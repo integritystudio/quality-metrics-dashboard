@@ -147,18 +147,11 @@ export const DateBoundParamSchema = z.union([z.iso.date(), z.iso.datetime({ offs
 export type SpanLike = { attributes?: Record<string, unknown> | undefined };
 
 export function attrStr(span: SpanLike, key: string, fallback = 'unknown'): string {
-  const v = span.attributes?.[key];
-  return typeof v === 'string' ? v : fallback;
+  return spanAttr(span, key, 'string') ?? fallback;
 }
 
 export function attrNum(span: SpanLike, key: string, fallback = 0): number {
-  const v = span.attributes?.[key];
-  if (typeof v === 'number') return v;
-  if (typeof v === 'string') {
-    const n = Number(v);
-    if (Number.isFinite(n)) return n;
-  }
-  return fallback;
+  return spanAttr(span, key, 'number') ?? fallback;
 }
 
 export type SpanAttrType = 'string' | 'number' | 'boolean';

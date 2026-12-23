@@ -1,7 +1,6 @@
 /**
  * The session detail, built once for both the API route (`sessions.ts`) and the
- * KV sync Workflow. Callers pass in only what differs (logs,
- * truncation flags, the multi-agent evaluator).
+ * KV sync Workflow. Callers pass in only what differs (logs, truncation flags).
  *
  * Adding a field: add it to `computeSessionDetail`, and both paths carry it.
  */
@@ -16,6 +15,7 @@ import {
   LATENCY_P50,
   LATENCY_P95,
   LOG_SUMMARY_MAX_ENTRIES,
+  extractFiniteScores,
   gitRepositoryLabel,
   logSummaryFieldSchema,
   renamedAttr,
@@ -25,7 +25,8 @@ import {
 } from './api-constants.js';
 import { increment } from '../lib/collections.js';
 import { OTEL_STATUS_ERROR_CODE, PERCENT_MULTIPLIER, SCORE_DISPLAY_PRECISION, TIME_MS } from '../lib/constants.js';
-import type { StepScore } from '../types.js';
+import type { MultiAgentEvaluation, StepScore } from '../types.js';
+import { computeMultiAgentEvaluation } from './parent/quality-multi-agent.js';
 import { GENAI_AGENT_ATTRIBUTES, GENAI_TOOL_ATTRIBUTES } from '../lib/otel-attributes.js';
 import { AGENT_ATTRIBUTES, ALERT_ATTRIBUTES, CONTEXT_ATTRIBUTES, GIT_ATTRIBUTES, HOOK_ATTRIBUTES, MCP_ATTRIBUTES, PROJECT_ATTRIBUTES, TASK_ATTRIBUTES, TOKEN_ATTRIBUTES, TOOL_ATTRIBUTES } from '../lib/hook-attributes.js';
 
@@ -89,13 +90,6 @@ export type SessionLog = {
   severity: string;
   traceId?: string | undefined;
 };
-
-/**
- * Scores a session's steps per agent. Injected because the parent's evaluator
- * reaches each caller by a different route: the API through its `parent/`
- * barrel, the sync script from the parent's source.
- */
-export type MultiAgentEvaluator<M> = (stepScores: StepScore[], agentMap: Map<number, string>) => M;
 
 export type SessionDetailInput<E extends SessionEvaluation> = {
   sessionId: string;
@@ -183,7 +177,6 @@ export type ErrorSummary = { byCategory: Record<string, number>; details: ErrorD
 export type AgentSpanTotals = {
   invocations: number;
   errors: number;
-  hasRateLimit: boolean;
   rateLimitEvents: number;
   totalOutputSize: number;
   durationSum: number;
@@ -207,7 +200,7 @@ export type AlertSummary = { totalFired: number; stopEvents: number };
 export type LogSummary = { bySeverity: Record<string, number>; logs: SafeLogEntry[] };
 
 /** Key order is part of the KV value — see the note in {@link computeSessionDetail}. */
-export type SessionDetail<M, E> = {
+export type SessionDetail<E> = {
   sessionId: string;
   dataSources: DataSources;
   timespan: Timespan | null;
@@ -225,7 +218,7 @@ export type SessionDetail<M, E> = {
   alertSummary: AlertSummary;
   evaluationBreakdown: EvalBreakdownEntry[];
   logSummary: LogSummary;
-  multiAgentEvaluation: M;
+  multiAgentEvaluation: MultiAgentEvaluation;
   evaluations: E[];
 };
 
@@ -239,10 +232,6 @@ const DATE_ISO_SAFE_MAX_MS = 8_640_000_000_000_000;
 function parseTimestamp(value: Parameters<typeof timestampToMs>[0]): number | null {
   const ms = timestampToMs(value);
   return Number.isFinite(ms) && Math.abs(ms) <= DATE_ISO_SAFE_MAX_MS ? ms : null;
-}
-
-function isValidScore(v: number | null | undefined): v is number {
-  return v != null && Number.isFinite(v);
 }
 
 function hookSpans(spans: SessionSpan[], hookName: string): SessionSpan[] {
@@ -360,7 +349,7 @@ function computeSpanLatency(spans: SessionSpan[]): SpanLatency {
     group => group.map(s => s.durationMs ?? 0).toSorted(ascending),
     s => s.name,
   );
-  const hookLatency: Record<string, { count: number; avg: number; p50: number; p95: number; max: number }> = {};
+  const hookLatency: Record<string, HookLatencyEntry> = {};
   for (const [name, sorted] of hookDurations) {
     hookLatency[name] = {
       count: sorted.length,
@@ -393,17 +382,14 @@ function computeErrorSummary(spans: SessionSpan[]): ErrorSummary {
 
 function summarizeAgentSpans(group: SessionSpan[]): AgentSpanTotals {
   const a = {
-    invocations: 0, errors: 0, hasRateLimit: false, rateLimitEvents: 0,
+    invocations: 0, errors: 0, rateLimitEvents: 0,
     totalOutputSize: 0, durationSum: 0, durationCount: 0,
     truncatedCount: 0, emptyCount: 0,
   };
   for (const s of group) {
     a.invocations++;
     if (spanAttr(s, AGENT_ATTRIBUTES.HAS_ERROR, 'boolean')) a.errors++;
-    if (spanAttr(s, AGENT_ATTRIBUTES.HAS_RATE_LIMIT, 'boolean')) {
-      a.hasRateLimit = true;
-      a.rateLimitEvents++;
-    }
+    if (spanAttr(s, AGENT_ATTRIBUTES.HAS_RATE_LIMIT, 'boolean')) a.rateLimitEvents++;
     a.totalOutputSize += spanAttr(s, AGENT_ATTRIBUTES.OUTPUT_SIZE, 'number') ?? 0;
     const dur = s.durationMs ?? 0;
     if (dur > 0) { a.durationSum += dur; a.durationCount++; }
@@ -423,7 +409,7 @@ function computeAgentActivity(spans: SessionSpan[]): AgentActivityEntry[] {
     agentName,
     invocations: d.invocations,
     errors: d.errors,
-    hasRateLimit: d.hasRateLimit,
+    hasRateLimit: d.rateLimitEvents > 0,
     rateLimitEvents: d.rateLimitEvents,
     totalOutputSize: d.totalOutputSize,
     avgOutputSize: d.invocations > 0 ? Math.round(d.totalOutputSize / d.invocations) : 0,
@@ -436,7 +422,7 @@ function computeAgentActivity(spans: SessionSpan[]): AgentActivityEntry[] {
 function computeEvalBreakdown(evaluations: SessionEvaluation[]): EvalBreakdownEntry[] {
   const evalByName = rollup(
     evaluations,
-    group => ({ count: group.length, scores: group.map(ev => ev.scoreValue).filter(isValidScore) }),
+    group => ({ count: group.length, scores: extractFiniteScores(group) }),
     ev => ev.evaluationName,
   );
   return Array.from(evalByName, ([name, d]) => {
@@ -509,10 +495,9 @@ export function sessionStepScores(spans: SessionSpan[]): StepScore[] {
   }));
 }
 
-export function computeSessionDetail<E extends SessionEvaluation, M>(
+export function computeSessionDetail<E extends SessionEvaluation>(
   { sessionId, spans, evaluations, logs = [], spansTruncated, evaluationsTruncated }: SessionDetailInput<E>,
-  evaluateMultiAgent: MultiAgentEvaluator<M>,
-): SessionDetail<M, E> {
+): SessionDetail<E> {
   const { tokenProgression, tokenTotals } = computeTokenMetrics(spans);
   const { toolUsage, mcpUsage } = computeUsageCounts(spans);
   const { spanBreakdown, hookLatency } = computeSpanLatency(spans);
@@ -538,7 +523,7 @@ export function computeSessionDetail<E extends SessionEvaluation, M>(
     alertSummary: computeAlertSummary(spans),
     evaluationBreakdown: computeEvalBreakdown(evaluations),
     logSummary: computeLogSummary(logs),
-    multiAgentEvaluation: evaluateMultiAgent(sessionStepScores(spans), sessionAgentMap(spans)),
+    multiAgentEvaluation: computeMultiAgentEvaluation(sessionStepScores(spans), sessionAgentMap(spans)),
     evaluations,
   };
 }

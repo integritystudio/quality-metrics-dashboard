@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { subMilliseconds, formatISO } from 'date-fns';
-import { computeMultiAgentEvaluation } from '../parent/quality-multi-agent.js';
 import { PERIOD_MS } from '../../lib/constants.js';
 import {
   toIsoWindowBound,
@@ -58,8 +57,5 @@ sessionRoutes.get('/sessions/:sessionId', requireId('sessionId', ERR_INVALID_SES
     loadEvaluationsBySessionId(sessionId, startDate, endDate),
   ]);
 
-  return c.json(jsonSafe(computeSessionDetail(
-    { sessionId, spans, evaluations, logs, spansTruncated, evaluationsTruncated },
-    computeMultiAgentEvaluation,
-  )));
+  return c.json(jsonSafe(computeSessionDetail({ sessionId, spans, evaluations, logs, spansTruncated, evaluationsTruncated })));
 });

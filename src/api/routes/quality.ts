@@ -1,10 +1,5 @@
-import {
-  computeRollingDegradationSignals,
-  type DegradationState,
-} from '../parent/qfe-backtest.js';
-import {
-  DEFAULT_BIN_COUNT,
-} from '../parent/quality-constants.js';
+import { computeRollingDegradationSignals } from '../parent/qfe-backtest.js';
+import { DEFAULT_BIN_COUNT } from '../parent/quality-constants.js';
 import {
   buildEvenBucketBoundaries,
   getEvenBucketIndex,
@@ -15,6 +10,9 @@ import { timestampToMs } from '../../lib/timestamps.js';
 import { summarizeQualityLive } from '../../lib/quality-live.js';
 import { PeriodQuery } from '../../lib/query-schemas.js';
 import { validQuery, createRouter } from '../route-errors.js';
+import { statelessDegradation } from '../aggregates/evaluation-entries.js';
+import { newestFirst } from '../aggregates/evaluation-rows.js';
+import type { ScoredBucket } from '../aggregates/trend.js';
 
 export const qualityRoutes = createRouter();
 
@@ -35,7 +33,7 @@ qualityRoutes.get('/quality/live', async (c) => {
   const sortedByMetric = [...evaluationsByMetric].map(([name, evals]) => [
     name,
     evals
-      .toSorted((a, b) => (a.timestamp < b.timestamp ? 1 : a.timestamp > b.timestamp ? -1 : 0))
+      .toSorted(newestFirst)
       .map((ev) => ({ score: ev.scoreValue, evaluatorType: ev.evaluatorType, timestamp: ev.timestamp, traceId: ev.traceId })),
   ] as const);
 
@@ -65,7 +63,7 @@ qualityRoutes.get('/degradation-signals', validQuery(PeriodQuery), async (c) => 
     startTime: new Date(b.start).toISOString(),
     endTime: new Date(b.end).toISOString(),
   }));
-  const timeBuckets: Record<string, Array<{ scores: number[]; startTime: string; endTime: string }>> = {};
+  const timeBuckets: Record<string, ScoredBucket[]> = {};
 
   for (const [name, evals] of evaluationsByMetric) {
     const buckets = bucketLabels.map(b => ({ ...b, scores: [] as number[] }));
@@ -78,9 +76,8 @@ qualityRoutes.get('/degradation-signals', validQuery(PeriodQuery), async (c) => 
     timeBuckets[name] = buckets;
   }
 
-  const noBreachState: DegradationState = { lastRun: '', breaches: {} };
   const window = { startDate, endDate };
-  const reports = computeRollingDegradationSignals(timeBuckets, metricNames, noBreachState, window);
+  const reports = computeRollingDegradationSignals(timeBuckets, metricNames, statelessDegradation(), window);
 
   return c.json({ period, reports, computedAt: new Date().toISOString() });
 });

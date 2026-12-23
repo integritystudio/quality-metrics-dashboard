@@ -1,5 +1,5 @@
 import type { UseQueryResult } from '@tanstack/react-query';
-import type { MultiAgentEvaluation, EvaluationResult } from '../types.js';
+import type { EvaluationResult } from '../types.js';
 // The shapes the API computes, imported rather than restated so the two cannot drift
 // (type-only, so none of src/api's Node-only code reaches the bundle).
 import type { SessionDetail } from '../api/session-detail.js';
@@ -35,7 +35,7 @@ export type DataSources = {
   total: number;
 }
 
-export type SessionDetailResponse = Omit<SessionDetail<MultiAgentEvaluation, EvaluationResult>, 'dataSources'> & {
+export type SessionDetailResponse = Omit<SessionDetail<EvaluationResult>, 'dataSources'> & {
   dataSources: DataSources;
 }
 

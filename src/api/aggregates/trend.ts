@@ -9,8 +9,7 @@
  */
 
 import { extent, mean } from 'd3-array';
-import { computeAggregations } from '../parent/quality-metrics.js';
-import { computeMetricDetail } from '../parent/quality-views.js';
+import { computeAggregations, computeQualityMetric } from '../parent/quality-metrics.js';
 import { computeMetricDynamics } from '../parent/qfe-dynamics.js';
 import { computePercentileDistribution } from '../parent/qfe-percentiles.js';
 import { buildEvenBucketBoundaries, getEvenBucketIndex } from '../parent/bucket-utils.js';
@@ -29,7 +28,7 @@ export function trendKey(name: string, period: Period): string {
 /** Fraction of the data span added as padding on each side when auto-narrowing the time axis. */
 const TREND_PADDING_RATIO = 0.1;
 /** Minimum padding in ms when auto-narrowing, so at least a minute of context shows. */
-const TREND_PADDING_MIN_MS = 60_000;
+const TREND_PADDING_MIN_MS = TIME_MS.MINUTE;
 
 type Percentiles = ReturnType<typeof computePercentileDistribution>;
 
@@ -124,13 +123,13 @@ export function computeTrend(
     const previousValues = prevBucket && prevBucket.scores.length > 0
       ? computeAggregations(prevBucket.scores, config.aggregations)
       : undefined;
-    const detail = scores.length > 0
-      ? computeMetricDetail(bucket.evals, config, { topN: 0, bucketCount: 0, previousValues })
+    const trend = previousValues && scores.length > 0
+      ? computeQualityMetric(bucket.evals, config, undefined, previousValues).trend
       : undefined;
     let dynamics: MetricDynamics | undefined;
-    if (detail?.trend) {
-      dynamics = computeMetricDynamics(detail.trend, bucketHours, previousTrend ? { previousTrend } : {});
-      previousTrend = detail.trend;
+    if (trend) {
+      dynamics = computeMetricDynamics(trend, bucketHours, previousTrend ? { previousTrend } : {});
+      previousTrend = trend;
     }
     const avg = mean(scores);
     return {
@@ -139,7 +138,7 @@ export function computeTrend(
       count: scores.length,
       avg: avg != null ? Math.round(avg * SCORE_ROUND_FACTOR) / SCORE_ROUND_FACTOR : null,
       percentiles: computePercentileDistribution(scores),
-      trend: detail?.trend ?? null,
+      trend: trend ?? null,
       dynamics: dynamics ?? null,
     };
   });

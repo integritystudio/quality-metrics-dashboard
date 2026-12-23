@@ -14,18 +14,20 @@ export const TRACE_EVALS_KEY_PREFIX = 'evaluations:trace:';
  * `evaluations:trace:<id>` and `trace:<id>` for one trace, each in the order its
  * read returned: spans newest start first; evaluations newest id first from the
  * Worker's D1 reader, and newest timestamp then newest id from obtool-api.
- * Spans/evaluations carry bigint timestamps, hence toKVValue.
+ * Spans/evaluations carry bigint timestamps, hence toKVValue. Both values hold the
+ * same evaluations, so their JSON is built once and spliced in as text.
  */
 export function traceEntries(traceId: string, evaluations: EvaluationResult[], spans: TraceSpan[]): KVEntry[] {
+  const evaluationsJson = toKVValue(evaluations);
   return [
     {
       key: `${TRACE_EVALS_KEY_PREFIX}${traceId}`,
-      value: toKVValue({ evaluations }),
+      value: `{"evaluations":${evaluationsJson}}`,
       expirationTtl: KV_ENTRY_TTL_SECONDS,
     },
     {
       key: `${TRACE_KEY_PREFIX}${traceId}`,
-      value: toKVValue({ traceId, spans, evaluations }),
+      value: `{"traceId":${JSON.stringify(traceId)},"spans":${toKVValue(spans)},"evaluations":${evaluationsJson}}`,
       expirationTtl: KV_ENTRY_TTL_SECONDS,
     },
   ];

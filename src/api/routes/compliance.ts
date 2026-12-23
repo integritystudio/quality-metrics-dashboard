@@ -34,10 +34,7 @@ complianceRoutes.get('/compliance/verifications', validQuery(PeriodQuery), async
 
   const { start, end } = computePeriodDates(period);
 
-  const verifications = await loadVerifications({
-    startDate: start,
-    endDate: end,
-  });
+  const verifications = await loadVerifications(start, end);
 
   return c.json({ period, count: verifications.length, verifications });
 });

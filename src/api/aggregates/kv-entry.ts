@@ -7,11 +7,10 @@
 
 import { bigintReplacer } from '../api-constants.js';
 import { SECONDS } from '../parent/units.js';
-import { PRIVACY_KV_KEY } from '../../lib/validation/privacy-schemas.js';
 import { KV_SCHEMA_VERSION } from '../../lib/worker-contract.js';
 
 /** The org's privacy status (REDACTION-CONTENT-LEVELS step 3); the Worker reads it at GET /api/org/privacy. */
-export { PRIVACY_KV_KEY };
+export { PRIVACY_KV_KEY } from '../../lib/validation/privacy-schemas.js';
 
 /** Shared with the Worker, which reads what these name; the parent's KV sync Workflow imports them from here. */
 export { DEGRADATION_KV_KEY, orgPrefixedKey } from '../../lib/worker-contract.js';

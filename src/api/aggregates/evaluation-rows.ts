@@ -2,7 +2,7 @@
  * Per-metric evaluation row projection (`GET /api/metrics/:name/evaluations`),
  * shared by the API route (`routes/metrics.ts`) and the KV sync Workflow.
  *
- * Callers sort and slice; this module only projects one evaluation record.
+ * Callers sort (`newestFirst`) and slice; this module projects one evaluation record.
  */
 
 import { resolveScoreLabelWithSource } from '../parent/qfe-label-ordinals.js';
@@ -27,6 +27,11 @@ export type EvaluationRow = {
   trajectoryLength: number | undefined;
   stepScores: unknown;
   toolVerifications: unknown;
+}
+
+/** Sort order of the stored rows, which the dev API must match. A comparator because d3's `descending` takes no bigint. */
+export function newestFirst(a: Pick<EvaluationResult, 'timestamp'>, b: Pick<EvaluationResult, 'timestamp'>): number {
+  return a.timestamp < b.timestamp ? 1 : a.timestamp > b.timestamp ? -1 : 0;
 }
 
 /** Project one `EvaluationResult` into the row shape the evaluations table reads. */

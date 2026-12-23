@@ -12,7 +12,7 @@ import { PERCENT_MULTIPLIER, DEFAULT_TOP_N, DEFAULT_BUCKET_COUNT, DEFAULT_TREND_
 import { computeCorrelations } from './correlations.js';
 import { computeCoverage, type CoverageRow } from './coverage.js';
 import type { DashboardEntries } from './dashboard-summary.js';
-import { projectEvaluationRow } from './evaluation-rows.js';
+import { newestFirst, projectEvaluationRow } from './evaluation-rows.js';
 import { DEGRADATION_KV_KEY, dashboardEntry, toKVValue, type KVEntry } from './kv-entry.js';
 import { computeMetricDetailFromBaseline, metricDetailKey, type QualityMetricConfig } from './metric-detail.js';
 import { computeTrend, trendKey } from './trend.js';
@@ -100,8 +100,7 @@ export function metricDetailEntry(
 
 /** `metric:evaluations:<name>:<period>`: the newest MAX_EVAL_ROWS rows, projected. */
 export function evaluationRowsEntry({ name, period }: MetricPartition, evaluations: EvaluationResult[]): KVEntry {
-  const sorted = evaluations.toSorted((a, b) => (b.timestamp > a.timestamp ? 1 : b.timestamp < a.timestamp ? -1 : 0));
-  const rows = sorted.slice(0, MAX_EVAL_ROWS).map(e => projectEvaluationRow(e));
+  const rows = evaluations.toSorted(newestFirst).slice(0, MAX_EVAL_ROWS).map(e => projectEvaluationRow(e));
   return { key: `metric:evaluations:${name}:${period}`, value: toKVValue({ rows }) };
 }
 

@@ -1,7 +1,7 @@
 import type { MultiAgentEvaluation } from '../../types.js';
 import type { WorkflowGraph } from '../../types/workflow-graph.js';
 import { computeMultiAgentEvaluation } from '../parent/quality-multi-agent.js';
-import { loadTracesBySessionId, loadEvaluationsByTraceIds, loadTracesByFilter } from '../data-loader.js';
+import { loadTracesBySessionId, loadEvaluationsByTraceIds, loadTracesByFilter, type LoadedSpan } from '../data-loader.js';
 import { ERR_INVALID_SESSION_ID, WidePeriodQuery } from '../../lib/query-schemas.js';
 import { HOOK_NAME, jsonSafe } from '../api-constants.js';
 import { buildWorkflowGraph } from '../../lib/workflow-graph.js';
@@ -11,6 +11,11 @@ import { agentStatsWindow, computeAgentStats } from '../aggregates/agent-stats.j
 import { HOOK_ATTRIBUTES } from '../../lib/hook-attributes.js';
 
 const LIMIT_AGENT_SPANS = 1000;
+
+/** Every span's trace id; `loadEvaluationsByTraceIds` drops the repeats. */
+function traceIdsOf(spans: LoadedSpan[]): string[] {
+  return spans.flatMap(span => (span.traceId ? [span.traceId] : []));
+}
 
 export const agentRoutes = createRouter();
 
@@ -38,32 +43,19 @@ agentRoutes.get('/agents', validQuery(WidePeriodQuery), async (c) => {
     LIMIT_AGENT_SPANS,
   );
 
-  const traceIds = [...new Set(agentSpans.flatMap(span => (span.traceId ? [span.traceId] : [])))];
+  const traceIds = traceIdsOf(agentSpans);
   const evaluations = await loadEvaluationsByTraceIds(traceIds, startDate, endDate);
 
   return c.json(computeAgentStats(agentSpans, evaluations, period, now));
 });
 
-type SessionSpans = Awaited<ReturnType<typeof loadTracesBySessionId>>;
-
-type SessionSpanIndex = { agentMap: Map<number, string>; traceIds: Set<string> };
-
 type SessionWorkflow = { evaluation: MultiAgentEvaluation; graph: WorkflowGraph };
-
-/** Maps each span index to its agent name, and collects the session's trace ids. */
-function indexSessionSpans(spans: SessionSpans): SessionSpanIndex {
-  const traceIds = new Set<string>();
-  for (const span of spans) {
-    if (span.traceId) traceIds.add(span.traceId);
-  }
-  return { agentMap: sessionAgentMap(spans), traceIds };
-}
 
 /**
  * The session's multi-agent evaluation, and the workflow graph built from it. Step scores
  * come from the session detail's rules, so this graph matches the one the KV sync precomputes.
  */
-function deriveSessionWorkflow(spans: SessionSpans, agentMap: Map<number, string>): SessionWorkflow {
+function deriveSessionWorkflow(spans: LoadedSpan[], agentMap: Map<number, string>): SessionWorkflow {
   const evaluation = computeMultiAgentEvaluation(sessionStepScores(spans), agentMap);
   return { evaluation, graph: buildWorkflowGraph(evaluation, spans) };
 }
@@ -76,9 +68,9 @@ agentRoutes.get('/agents/:sessionId', requireId('sessionId', ERR_INVALID_SESSION
   const sessionId = c.req.param('sessionId');
 
   const spans = await loadTracesBySessionId(sessionId);
-  const { agentMap, traceIds } = indexSessionSpans(spans);
+  const agentMap = sessionAgentMap(spans);
 
-  const evalPromise = loadEvaluationsByTraceIds([...traceIds]);
+  const evalPromise = loadEvaluationsByTraceIds(traceIdsOf(spans));
   const { evaluation, graph } = deriveSessionWorkflow(spans, agentMap);
   const evaluations = await evalPromise;
 
@@ -101,6 +93,6 @@ agentRoutes.get('/agents/:sessionId/graph', requireId('sessionId', ERR_INVALID_S
   const sessionId = c.req.param('sessionId');
 
   const spans = await loadTracesBySessionId(sessionId);
-  const { evaluation, graph } = deriveSessionWorkflow(spans, indexSessionSpans(spans).agentMap);
+  const { evaluation, graph } = deriveSessionWorkflow(spans, sessionAgentMap(spans));
   return c.json(jsonSafe({ sessionId, evaluation, graph }));
 });

@@ -32,6 +32,7 @@ export const LIMIT_EVALS_SESSION = 10_000;
 export const TRUNCATION_PROBE_ROWS = 1;
 const LIMIT_TRACES = 500;
 const LIMIT_LOGS = 1_000;
+const LIMIT_VERIFICATIONS = 1_000;
 const LIMIT_HEALTH_PROBE = 1;
 
 let backend: CloudBackend | undefined;
@@ -82,13 +83,8 @@ export async function loadEvaluationsForMetric(
   return readEvaluations({ start, end, evaluationName: metricName, limit: LIMIT_EVALS_METRIC });
 }
 
-export async function loadEvaluationsByTraceId(
-  traceId: string,
-  startDate?: string,
-  endDate?: string,
-): Promise<EvaluationResult[]> {
-  const { start, end } = lookbackRange(DEFAULT_LOOKBACK_90D);
-  return readEvaluations({ traceId, start: startDate ?? start, end: endDate ?? end, limit: LIMIT_EVALS_PER_TRACE });
+export async function loadEvaluationsByTraceId(traceId: string): Promise<EvaluationResult[]> {
+  return readEvaluations({ traceId, ...lookbackRange(DEFAULT_LOOKBACK_90D), limit: LIMIT_EVALS_PER_TRACE });
 }
 
 const TRACE_QUERY_CONCURRENCY = 10;
@@ -128,9 +124,10 @@ export async function loadEvaluationsByTraceIds(
  */
 export type LoadedSpan = Awaited<ReturnType<typeof queryTracesTool>>['traces'][number];
 
-function traceQueryDates(startDate?: string, endDate?: string): { start: string; end: string } {
+/** The window of a traces or logs read: the last 30 days unless the caller names a bound. */
+function isoQueryWindow(startDate?: string, endDate?: string): { start: string; end: string } {
   const { start: defStart, end: defEnd } = lookbackRange(DEFAULT_LOOKBACK_30D);
-  // queryTracesTool validates startDate/endDate as ISO 8601 datetime (not date-only).
+  // queryTraces and queryLogs validate startDate/endDate as ISO 8601 datetime (not date-only).
   // toIsoWindowBound expands 'YYYY-MM-DD' → 'YYYY-MM-DDT00:00:00.000Z'; ISO strings pass through.
   return {
     start: toIsoWindowBound(startDate ?? defStart, 'start'),
@@ -151,13 +148,13 @@ async function readTraces(query: TraceRead): Promise<LoadedSpan[]> {
   return sharedCloudRead(key, async () => (await queryTracesTool(query, { backend: getBackend() })).traces);
 }
 
-export async function loadTracesByTraceId(traceId: string, startDate?: string, endDate?: string): Promise<LoadedSpan[]> {
-  const { start, end } = traceQueryDates(startDate, endDate);
+export async function loadTracesByTraceId(traceId: string): Promise<LoadedSpan[]> {
+  const { start, end } = isoQueryWindow();
   return readTraces({ traceId, startDate: start, endDate: end, limit: LIMIT_TRACES });
 }
 
 export async function loadTracesBySessionId(sessionId: string, startDate?: string, endDate?: string): Promise<LoadedSpan[]> {
-  const { start, end } = traceQueryDates(startDate, endDate);
+  const { start, end } = isoQueryWindow(startDate, endDate);
   return readTraces({ attributeFilter: { [SESSION_ATTRIBUTES.ID]: sessionId }, startDate: start, endDate: end, limit: LIMIT_TRACES });
 }
 
@@ -175,34 +172,11 @@ export async function loadTracesByFilter(
   return readTraces({ attributeFilter, startDate, endDate, limit });
 }
 
-async function queryLogsWithDefaultRange(
-  filter: { traceId?: string; sessionId?: string },
-  startDate?: string,
-  endDate?: string,
-): Promise<Awaited<ReturnType<typeof queryLogs>>['logs']> {
-  const { start: defStart, end: defEnd } = lookbackRange(DEFAULT_LOOKBACK_30D);
-  // queryLogs validates startDate/endDate as ISO 8601 datetime (not date-only).
-  // toIsoWindowBound expands 'YYYY-MM-DD' → 'YYYY-MM-DDT00:00:00.000Z'; ISO strings pass through.
-  const start = toIsoWindowBound(startDate ?? defStart, 'start');
-  const end = toIsoWindowBound(endDate ?? defEnd, 'end');
-  const query = { ...filter, startDate: start, endDate: end, limit: LIMIT_LOGS };
-  return sharedCloudRead(cloudReadKey('logs', query), async () => (await queryLogs(query, { backend: getBackend() })).logs);
-}
-
-export async function loadVerifications(opts: {
-  startDate?: string;
-  endDate?: string;
-  sessionId?: string;
-  limit?: number;
-}): Promise<HumanVerificationEvent[]> {
-  const { start: defStart, end: defEnd } = lookbackRange(DEFAULT_LOOKBACK_90D);
-  const start = opts.startDate ?? defStart;
-  const end = opts.endDate ?? defEnd;
-  const limit = opts.limit ?? LIMIT_LOGS;
+export async function loadVerifications(start: string, end: string): Promise<HumanVerificationEvent[]> {
   // From the cloud, as human.verification.result spans: nothing writes the local
   // verifications/ JSONL the parent's file reader used to read here.
-  return sharedCloudRead(cloudReadKey('verifications', { start, end, sessionId: opts.sessionId, limit }), async () =>
-    getBackend().queryVerifications({ startDate: isoToNs(start), endDate: isoToNs(end), sessionId: opts.sessionId, limit }),
+  return sharedCloudRead(cloudReadKey('verifications', { start, end, limit: LIMIT_VERIFICATIONS }), async () =>
+    getBackend().queryVerifications({ startDate: isoToNs(start), endDate: isoToNs(end), limit: LIMIT_VERIFICATIONS }),
   );
 }
 
@@ -211,7 +185,11 @@ export async function loadLogsBySessionId(
   startDate?: string,
   endDate?: string,
 ): Promise<Awaited<ReturnType<typeof queryLogs>>['logs']> {
-  return queryLogsWithDefaultRange({ sessionId }, startDate, endDate);
+  const { start, end } = isoQueryWindow(startDate, endDate);
+  const filters = { sessionId, limit: LIMIT_LOGS };
+  return sharedCloudRead(cloudReadKey('logs', { start, end, ...filters }), async () =>
+    (await queryLogs({ startDate: start, endDate: end, ...filters }, { backend: getBackend() })).logs,
+  );
 }
 
 export type SessionEvaluations = {
@@ -240,8 +218,9 @@ export async function loadEvaluationsBySessionId(
 }
 
 export async function checkHealth(): Promise<{ status: string; hasData: boolean }> {
-  const health = await getBackend().healthCheck();
-  const { start, end } = lookbackRange(DEFAULT_LOOKBACK_7D);
-  const evals = await readEvaluations({ start, end, limit: LIMIT_HEALTH_PROBE });
+  const [health, evals] = await Promise.all([
+    getBackend().healthCheck(),
+    readEvaluations({ ...lookbackRange(DEFAULT_LOOKBACK_7D), limit: LIMIT_HEALTH_PROBE }),
+  ]);
   return { status: health.status, hasData: evals.length > 0 };
 }
