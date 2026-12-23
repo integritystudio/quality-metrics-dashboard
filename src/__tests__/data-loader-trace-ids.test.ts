@@ -12,6 +12,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { installFixtureServer, evalToWire } from './support/fixture-server.js';
+import { skipRetryBackoff } from './support/skip-retry-backoff.js';
 import { loadEvaluationsByTraceIds } from '../api/data-loader.js';
 
 const EVALUATIONS_PATH = '/v1/evaluations';
@@ -90,6 +91,7 @@ describe('loadEvaluationsByTraceIds', () => {
 
   it('returns partial results when some per-traceId queries fail', async () => {
     serveEvals(['trace-ok', 'trace-bad', 'trace-also-ok'].map((traceId) => ({ traceId, evaluationName: 'relevance' })));
+    skipRetryBackoff();
     fixture.failQuery(EVALUATIONS_PATH, TRACE_ID_PARAM, 'trace-bad');
 
     const result = await loadEvaluationsByTraceIds(['trace-ok', 'trace-bad', 'trace-also-ok']);

@@ -7,6 +7,7 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { installFixtureServer, evalToWire, spanToWire } from './support/fixture-server.js';
+import { skipRetryBackoff } from './support/skip-retry-backoff.js';
 import { loadEvaluationsByMetric, loadEvaluationsForMetric, loadLogsBySessionId, loadTracesBySessionId } from '../api/data-loader.js';
 import { CLOUD_READ_CACHE_TTL_ENV, resetCloudReads } from '../api/cloud-reads.js';
 import { SESSION_ATTRIBUTES } from '../lib/otel-attributes.js';
@@ -77,6 +78,7 @@ describe('shared cloud reads', () => {
 
   it('does not hold a failed read, in flight or cached', async () => {
     vi.stubEnv(CLOUD_READ_CACHE_TTL_ENV, CACHE_TTL_MS);
+    skipRetryBackoff();
     fixture.failPath(EVALUATIONS_PATH);
     await expect(loadEvaluationsByMetric(START, END)).rejects.toThrow();
 

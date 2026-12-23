@@ -17,6 +17,7 @@ import type {
   RoleViewResponse,
 } from './support/api-responses.js';
 import { EVAL_NANOS, makeEvaluation, recentEvalNanos } from './support/fixtures.js';
+import { skipRetryBackoff } from './support/skip-retry-backoff.js';
 import { HttpStatus } from '../lib/http-constants.js';
 import type { QualityLiveData } from '../types.js';
 
@@ -107,6 +108,7 @@ describe('GET /dashboard', () => {
   });
 
   it('returns 500 when data-loader throws', async () => {
+    skipRetryBackoff();
     fixture.failPath('/v1/evaluations');
     const res = await dashboardRoutes.request('/dashboard?period=7d');
     expect(res.status).toBe(HttpStatus.InternalServerError);
@@ -129,6 +131,7 @@ describe('GET /health', () => {
     // healthCheck() catches errors from be.healthCheck() internally (returns
     // error status instead of throwing). be.queryEvaluations() is NOT caught
     // by healthCheck(), so failing /v1/evaluations propagates to the route.
+    skipRetryBackoff();
     fixture.failPath('/v1/evaluations');
     const res = await dashboardRoutes.request('/health');
     expect(res.status).toBe(HttpStatus.InternalServerError);
@@ -190,6 +193,7 @@ describe('GET /quality/live', () => {
   });
 
   it('returns 500 when data-loader throws', async () => {
+    skipRetryBackoff();
     fixture.failPath('/v1/evaluations');
     const res = await qualityRoutes.request('/quality/live');
     expect(res.status).toBe(HttpStatus.InternalServerError);

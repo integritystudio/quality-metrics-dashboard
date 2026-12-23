@@ -15,6 +15,7 @@ import { traceRoutes } from '../api/routes/traces.js';
 import type { loadTracesByTraceId, loadEvaluationsByTraceId } from '../api/data-loader.js';
 import type { TraceDetailResponse } from './support/api-responses.js';
 import { defined } from './support/defined.js';
+import { skipRetryBackoff } from './support/skip-retry-backoff.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
 const fixture = installFixtureServer();
@@ -109,12 +110,14 @@ describe('GET /traces/:traceId', () => {
   });
 
   it('returns 500 when loadTracesByTraceId throws', async () => {
+    skipRetryBackoff();
     fixture.failPath('/v1/traces');
     const res = await traceRoutes.request(`/traces/${VALID_TRACE_ID}`);
     expect(res.status).toBe(HttpStatus.InternalServerError);
   });
 
   it('returns 500 when loadEvaluationsByTraceId throws', async () => {
+    skipRetryBackoff();
     fixture.failPath('/v1/evaluations');
     const res = await traceRoutes.request(`/traces/${VALID_TRACE_ID}`);
     expect(res.status).toBe(HttpStatus.InternalServerError);

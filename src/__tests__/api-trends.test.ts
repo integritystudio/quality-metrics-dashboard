@@ -11,6 +11,7 @@ import { installFixtureServer, evalToWire } from './support/fixture-server.js';
 import { trendRoutes } from '../api/routes/trends.js';
 import type { TrendDetailResponse } from './support/api-responses.js';
 import { recentEvalNanos } from './support/fixtures.js';
+import { skipRetryBackoff } from './support/skip-retry-backoff.js';
 import { DEFAULT_TREND_BUCKETS, MAX_TREND_BUCKETS, MIN_TREND_BUCKETS } from '../lib/constants.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
@@ -130,6 +131,7 @@ describe('GET /trends/:name', () => {
   });
 
   it('returns 500 when backend throws', async () => {
+    skipRetryBackoff();
     fixture.failPath('/v1/evaluations');
     const res = await trendRoutes.request(`/trends/${METRIC}?period=7d`);
     expect(res.status).toBe(HttpStatus.InternalServerError);

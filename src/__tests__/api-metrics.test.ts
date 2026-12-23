@@ -16,6 +16,7 @@ import { metricsRoutes } from '../api/routes/metrics.js';
 import type { ErrorResponse, MetricDetailResponse, MetricEvaluationsResponse } from './support/api-responses.js';
 import type { EvaluationResult } from '../types.js';
 import { defined } from './support/defined.js';
+import { skipRetryBackoff } from './support/skip-retry-backoff.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
 const fixture = installFixtureServer();
@@ -111,6 +112,7 @@ describe('GET /metrics/:name', () => {
   });
 
   it('returns 500 when backend throws', async () => {
+    skipRetryBackoff();
     fixture.failPath('/v1/evaluations');
     const res = await metricsRoutes.request('/metrics/relevance?period=7d');
     expect(res.status).toBe(HttpStatus.InternalServerError);

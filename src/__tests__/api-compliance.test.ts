@@ -12,6 +12,7 @@ import { installFixtureServer, spanToWire } from './support/fixture-server.js';
 
 import { complianceRoutes } from '../api/routes/compliance.js';
 import type { SlaComplianceResponse, VerificationsResponse } from './support/api-responses.js';
+import { skipRetryBackoff } from './support/skip-retry-backoff.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
 const fixture = installFixtureServer();
@@ -49,6 +50,7 @@ describe('GET /compliance/sla', () => {
   });
 
   it('returns 500 when data-loader throws', async () => {
+    skipRetryBackoff();
     fixture.failPath('/v1/evaluations');
     const res = await complianceRoutes.request('/compliance/sla?period=7d');
     expect(res.status).toBe(HttpStatus.InternalServerError);
@@ -85,6 +87,7 @@ describe('GET /compliance/verifications', () => {
   });
 
   it('returns 500 when the cloud read fails', async () => {
+    skipRetryBackoff();
     fixture.failPath('/v1/traces');
     const res = await complianceRoutes.request('/compliance/verifications?period=7d');
     expect(res.status).toBe(HttpStatus.InternalServerError);

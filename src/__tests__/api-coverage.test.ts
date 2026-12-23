@@ -10,6 +10,7 @@ import { installFixtureServer, evalToWire } from './support/fixture-server.js';
 
 import { coverageRoutes } from '../api/routes/coverage.js';
 import type { CoverageResponse, ErrorResponse } from './support/api-responses.js';
+import { skipRetryBackoff } from './support/skip-retry-backoff.js';
 import { PERCENT_MULTIPLIER } from '../lib/constants.js';
 import { HttpStatus } from '../lib/http-constants.js';
 import { COVERAGE_EXCLUDED_METRICS } from '../api/api-constants.js';
@@ -109,6 +110,7 @@ describe('GET /coverage', () => {
   });
 
   it('returns 500 when backend throws', async () => {
+    skipRetryBackoff();
     fixture.failPath('/v1/evaluations');
     const res = await coverageRoutes.request('/coverage?period=7d');
     expect(res.status).toBe(HttpStatus.InternalServerError);
