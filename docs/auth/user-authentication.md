@@ -15,7 +15,7 @@ Org-scoping design and phases: parent [`docs/roadmap/org-scoped-multi-tenancy.md
 3. Worker verifies JWT via Auth0 JWKS (`jose.jwtVerify()`, issuer + audience) and reads `sub` directly from the payload. Two issuers are accepted: the tenant's (`AUTH0_DOMAIN`) and, when set, the custom domain's (`AUTH0_CUSTOM_DOMAIN`)
 4. Worker looks up `public.users` by `auth0_id` (Auth0 subject identifier); no row → 401
 5. Worker resolves the session (see [Session Resolution](#session-resolution)) and builds `AppSession`
-6. `/api/me` returns `{ email, roles, permissions, allowedViews, activeOrg, memberships, role, isStaff }` — no internal user IDs. `roles` is always `[]`: `user_roles` grants nothing, so sign-in does not read it, and the field stays only for clients and e2e suites that require it
+6. `/api/me` returns `{ email, permissions, allowedViews, activeOrg, memberships, role, isStaff }` — no internal user IDs. `user_roles` grants nothing, so sign-in does not read it and the payload has no `roles`
 
 A 401 means the token was rejected or has no `public.users` row. A 503 means the Worker could not decide: Auth0's JWKS was unreachable, the user or membership read failed, or `AUTH0_AUDIENCE` is unset (every token is then refused, since `jose` would skip the audience check).
 
@@ -170,7 +170,7 @@ The schemas below are in `src/lib/validation/auth-schemas.ts`; judge and privacy
 | `OrgMembershipRoleSchema`, `OrgMembershipStatusSchema`, `DashboardRoleSchema` | membership role, membership status and derived dashboard role enums |
 | `OrgMembershipRowSchema`, `OrgMembershipSummarySchema` | `organization_memberships` rows and their session summary |
 | `OrgSwitchRequestSchema` | `POST /api/org/switch` payload |
-| `MeResponseSchema` | `/api/me` response (email, roles, permissions, allowedViews; the org fields are still `.optional()` in the schema, though every session now sends them) |
+| `MeResponseSchema` | `/api/me` response (email, permissions, allowedViews; the org fields are still `.optional()` in the schema, though every session now sends them) |
 | `ActivityRequestSchema` | `POST /api/activity` payload |
 | `AdminMemberRowSchema`, `AdminMemberSchema`, `UpdateMemberRoleRequestSchema` | org-scoped admin payloads |
 | `AdminRoleSchema`, `AdminUserRoleRowSchema`, `AdminUserSchema`, `AssignRoleRequestSchema` | global admin payloads |
