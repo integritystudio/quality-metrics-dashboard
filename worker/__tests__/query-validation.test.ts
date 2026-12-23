@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { HTTPException } from 'hono/http-exception';
 import app from '../index.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
+import { captureConsoleErrors } from './support/console.js';
 import type { MemoryKv } from './support/memory-kv.js';
 import { BYPASS_BINDINGS, BYPASS_HEADERS, BYPASS_ORG_ID, makeCtx, makeWorkerEnv, orgKv } from './support/worker-env.js';
 
@@ -121,11 +122,11 @@ describe('accepted queries', () => {
 
 describe('unhandled errors', () => {
   it('answer a JSON 500, not Hono\'s plain-text default', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const errors = captureConsoleErrors();
     const res = await get('/api/pipeline', makeEnv(failingKv(new Error('KV unavailable'))));
-    consoleError.mockRestore();
     expect(res.status).toBe(HttpStatus.InternalServerError);
     expect(await res.json()).toEqual({ error: 'Internal server error' });
+    expect(errors()).toContain('KV unavailable');
   });
 
   it('pass an HTTPException\'s own response through', async () => {

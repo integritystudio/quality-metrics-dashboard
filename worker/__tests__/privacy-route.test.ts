@@ -9,6 +9,7 @@ import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../src/lib/http
 import { RECEIVER_HEADER, signReceiverMessage } from '../receiver-client.js';
 import { orgPrefixedKey } from '../../src/api/aggregates/kv-entry.js';
 import { PRIVACY_API_PATH, PRIVACY_CATEGORY_API_PATH, PRIVACY_KV_KEY, type PrivacyStatus } from '../../src/lib/validation/privacy-schemas.js';
+import { captureConsoleErrors } from './support/console.js';
 import { jsonResponse } from './support/http.js';
 import type { FetchLike } from './support/jwt.js';
 import { serveSignedSession } from './support/signed-session.js';
@@ -88,11 +89,13 @@ describe(`GET ${PRIVACY_API_PATH}`, () => {
   });
 
   it('answers 500 for a stored value that is not a privacy status', async () => {
+    const errors = captureConsoleErrors();
     const kv = new MemoryKv({ [orgPrefixedKey(ORG_ID, PRIVACY_KV_KEY)]: enveloped({ orgId: ORG_ID }) });
 
     const res = await get(kv);
 
     expect(res.status).toBe(HttpStatus.InternalServerError);
+    expect(errors()).toContain('schema validation failed');
   });
 });
 
@@ -168,11 +171,12 @@ describe(`PUT ${PRIVACY_CATEGORY_API_PATH}/:category`, () => {
   });
 
   it.each([
-    [HttpStatus.Forbidden, HttpStatus.Forbidden],
-    [HttpStatus.TooManyRequests, HttpStatus.TooManyRequests],
-    [HttpStatus.ServiceUnavailable, HttpStatus.ServiceUnavailable],
-    [HttpStatus.InternalServerError, HttpStatus.BadGateway],
-  ])('maps a receiver %i to %i, never its body, and keeps the stored status', async (receiverStatus, expected) => {
+    [HttpStatus.Forbidden, HttpStatus.Forbidden, ''],
+    [HttpStatus.TooManyRequests, HttpStatus.TooManyRequests, ''],
+    [HttpStatus.ServiceUnavailable, HttpStatus.ServiceUnavailable, ''],
+    [HttpStatus.InternalServerError, HttpStatus.BadGateway, '[privacy] receiver set_redaction_category returned 500'],
+  ])('maps a receiver %i to %i, never its body, and keeps the stored status, logging "%s"', async (receiverStatus, expected, logged) => {
+    const errors = captureConsoleErrors();
     serveReceiver(receiverStatus, { error: 'receiver detail' });
     const kv = new MemoryKv({ [orgPrefixedKey(ORG_ID, PRIVACY_KV_KEY)]: enveloped(STATUS) });
 
@@ -180,16 +184,19 @@ describe(`PUT ${PRIVACY_CATEGORY_API_PATH}/:category`, () => {
 
     expect(res.status).toBe(expected);
     expect(await res.text()).not.toContain('receiver detail');
+    expect(errors()).toBe(logged);
     expect(await (await get(kv)).json()).toEqual(STATUS);
   });
 
   it("answers 502 and stores nothing when the reply is another org's status", async () => {
+    const errors = captureConsoleErrors();
     serveReceiver(HttpStatus.Ok, { ok: true, changed: true, status: { ...CHANGED, orgId: HOME_ORG_ID } });
     const kv = new MemoryKv();
 
     const res = await put(kv, 'phone', { redacted: false });
 
     expect(res.status).toBe(HttpStatus.BadGateway);
+    expect(errors()).toContain('[privacy] receiver set_redaction_category returned 200');
     expect((await get(kv)).status).toBe(HttpStatus.NotFound);
   });
 

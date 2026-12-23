@@ -14,6 +14,7 @@ import { describe, it, expect, vi } from 'vitest';
 import app from '../index.js';
 import { WORKER_ERR_NO_DATA } from '../../src/lib/worker-contract.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../src/lib/http-constants.js';
+import { captureConsoleErrors } from './support/console.js';
 import { MemoryKv } from './support/memory-kv.js';
 import { BYPASS_BINDINGS, BYPASS_HEADERS, BYPASS_ORG_ID, makeCtx, makeWorkerEnv } from './support/worker-env.js';
 
@@ -49,6 +50,7 @@ describe('getKv scoping through /api/dashboard', () => {
   });
 
   it('a bypass session cannot be made the home org to reach the bare-key fallback', async () => {
+    const errors = captureConsoleErrors();
     // Make the bypass org the home org so the fallback arm is reachable.
     const res = await app.request('/api/dashboard?period=7d', { headers: BYPASS_HEADERS }, makeEnv({
       DASHBOARD: new MemoryKv({ 'dashboard:7d': BARE_DASHBOARD_PAYLOAD }),
@@ -57,13 +59,16 @@ describe('getKv scoping through /api/dashboard', () => {
     // NOTE: HOME_ORG_ID set trips the production-marker assertion for the
     // bypass, so this must be 401 — which is itself the assertion under test.
     expect(res.status).toBe(HttpStatus.Unauthorized);
+    expect(errors()).toContain('ALLOW_TEST_BYPASS refused');
   });
 });
 
 describe('ALLOW_TEST_BYPASS production-marker assertion', () => {
   it('refuses the bypass when HOME_ORG_ID is set', async () => {
+    const errors = captureConsoleErrors();
     const res = await app.request('/api/me', { headers: BYPASS_HEADERS }, makeEnv({ HOME_ORG_ID: 'f4286657-da73-4174-9e49-937f1bb6097f' }));
     expect(res.status).toBe(HttpStatus.Unauthorized);
+    expect(errors()).toContain('ALLOW_TEST_BYPASS refused');
   });
 
   it('allows the bypass in a marker-free (dev) environment and carries org context', async () => {
