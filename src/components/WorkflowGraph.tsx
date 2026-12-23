@@ -25,13 +25,13 @@ const NODE_HEIGHT = 120;
 const CLUSTER_NODE_WIDTH = 240;
 const CLUSTER_NODE_HEIGHT = 90;
 /** Show MiniMap only when there are enough nodes to benefit from an overview. */
-const MINIMAP_THRESHOLD = 5;
+export const MINIMAP_THRESHOLD = 5;
 /**
  * Maximum nodes passed to ELK layout.
  * Graphs with 100+ agents would block the main thread during synchronous ELK layout.
  * Graphs exceeding this limit are rendered in a degraded list fallback instead.
  */
-const MAX_ELK_NODES = 50;
+export const MAX_ELK_NODES = 50;
 
 const WORKFLOW_SCORE_HIGH_MIN = 0.7;
 const WORKFLOW_SCORE_MID_MIN = 0.4;
@@ -147,7 +147,7 @@ function isClusterNodeData(value: unknown): value is ClusterNodeData {
 
 const CLUSTER_NODE_PREFIX = '__cluster__';
 
-function clusterNodeId(clusterId: string): string {
+export function clusterNodeId(clusterId: string): string {
   return `${CLUSTER_NODE_PREFIX}${clusterId}`;
 }
 
@@ -430,7 +430,7 @@ export function WorkflowGraphView({ graph, onNodeClick, height = WORKFLOW_GRAPH_
   }, []);
 
   useEffect(() => {
-    if (graph.nodes.length === 0) return;
+    if (graph.nodes.length === 0 || graph.nodes.length > MAX_ELK_NODES) return;
     let cancelled = false;
     const { nodes: visibleNodes, edges: visibleEdges } = applyClusterCollapse(
       graph.nodes,
