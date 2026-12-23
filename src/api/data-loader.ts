@@ -51,6 +51,11 @@ function getBackend(): CloudBackend {
   return backend;
 }
 
+/** Drops the memoized backend, so the next read resolves OBTOOL_API_URL again; for test files that share a worker. */
+export function resetBackend(): void {
+  backend = undefined;
+}
+
 type EvaluationRead = {
   start: string;
   end: string;

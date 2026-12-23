@@ -16,6 +16,12 @@ export default defineConfig({
     name: 'scripts',
     environment: 'node',
     setupFiles: [],
+    // Files share a worker and its module state, which saves a worker start per file. A test that
+    // changes module state must reset it, and one that stubs an env var must unstub it; spies are
+    // restored before each test. Not `unstubEnvs`: it undoes `beforeAll` stubs, such as the one that
+    // keeps judge-consolidated.test.ts off the real Anthropic API.
+    isolate: false,
+    restoreMocks: true,
     include: ['scripts/__tests__/**/*.test.ts'],
     exclude: ['node_modules/**', '.claude/**'],
   },

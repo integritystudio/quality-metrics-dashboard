@@ -2,6 +2,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, vi } from 'vitest';
 import { JUDGE_RECORD_ATTRS } from 'observability-toolkit-judge-provider/evaluation-record';
 import { CloudBackend } from '../../../../src/backends/cloud.js';
 import type { EvaluationResult } from '../../../../src/backends/index.js';
+import { resetCloudReads } from '../../../src/api/cloud-reads.js';
+import { resetBackend } from '../../../src/api/data-loader.js';
 import {
   createFixtureServer,
   evalToWire,
@@ -56,7 +58,7 @@ export type ParityFixture = {
 /**
  * Serves `rows` from a local obtool-api fixture for the whole file, windowed by
  * date as the API reads. The dev routes reach it through the data-loader (via
- * `OBTOOL_API_URL`, set before their first read) and the sync through
+ * `OBTOOL_API_URL`; the loader's state is reset because files share a worker) and the sync through
  * {@link ParityFixture.syncBackend}, so both sides read identical wire data.
  */
 export function serveParityFixture(rows: ParityRows): ParityFixture {
@@ -67,6 +69,8 @@ export function serveParityFixture(rows: ParityRows): ParityFixture {
   beforeAll(async () => {
     fixture = await createFixtureServer({ dateWindow: true });
     process.env.OBTOOL_API_URL = fixture.url;
+    resetBackend();
+    resetCloudReads();
     // The fixture serves rows in the order given. obtool-api serves the newest timestamp first, then the
     // newest id: descending ids keep fixture order as served order among rows that share a timestamp.
     fixture.setEvals(rows.evaluations.map((evaluation, index) => evaluationToWire(evaluation, rows.evaluations.length - index)));
@@ -77,6 +81,8 @@ export function serveParityFixture(rows: ParityRows): ParityFixture {
   afterAll(async () => {
     if (previousApiUrl === undefined) delete process.env.OBTOOL_API_URL;
     else process.env.OBTOOL_API_URL = previousApiUrl;
+    resetBackend();
+    resetCloudReads();
     await fixture?.close();
   });
 
