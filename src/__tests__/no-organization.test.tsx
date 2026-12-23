@@ -132,7 +132,6 @@ describe('other /api/me answers keep their old handling', () => {
   it('renders the dashboard for a user with an org, and reads its calibration', async () => {
     const fetchSpy = stubFetch(() => json({
       email: 'user@test.com',
-      roles: ['operator'],
       permissions: ['dashboard.read'],
       allowedViews: ['operator'],
     }, HttpStatus.Ok));

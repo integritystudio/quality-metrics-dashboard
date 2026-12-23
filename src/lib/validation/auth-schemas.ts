@@ -172,8 +172,6 @@ export const AssignRoleRequestSchema = z.object({
  */
 export const MeResponseSchema = z.object({
   email: z.email(),
-  /** Always `[]`, and unread by this client: older clients and the e2e suites require the field. */
-  roles: z.array(z.string()),
   permissions: z.array(DashboardPermissionSchema),
   allowedViews: z.array(RoleSchema),
   // Org-scoping fields: the worker sends all four on every response.

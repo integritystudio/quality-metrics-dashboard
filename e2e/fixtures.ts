@@ -8,7 +8,6 @@ import { INITIAL_PERIOD } from '../src/lib/periods.js';
 // Must match TEST_TOKEN in src/stubs/auth0-e2e.ts
 export const MOCK_ME_RESPONSE = {
   email: 'test@example.com',
-  roles: ['test'],
   permissions: ['dashboard.admin'],
   allowedViews: ['executive', 'operator', 'auditor'],
 };

@@ -53,7 +53,6 @@ function callsTo(fetchSpy: ReturnType<typeof vi.fn>, url: string): FetchCall[] {
 function makeMeResponse(email: string) {
   return {
     email,
-    roles: ['operator'],
     permissions: ['dashboard.read', 'dashboard.operator'],
     allowedViews: ['operator'],
   };

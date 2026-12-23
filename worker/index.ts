@@ -222,9 +222,6 @@ function parsedOrAbort<T extends z.ZodType>(c: AppContext, schema: T, raw: unkno
 function buildMePayload(session: WorkerSession): Record<string, unknown> {
   return {
     email: session.email,
-    // Always empty: global roles grant nothing and are not read. Kept because clients loaded
-    // before this change reject a payload without it.
-    roles: [],
     permissions: session.permissions,
     allowedViews: session.allowedViews,
     activeOrg: session.activeOrgId,

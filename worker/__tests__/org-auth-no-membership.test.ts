@@ -187,8 +187,9 @@ describe('org scoping: sessions that keep access', () => {
     const res = await request('/api/me');
 
     expect(res.status).toBe(HttpStatus.Ok);
-    // Clients loaded before the read was dropped reject a payload without `roles`.
-    expect(await res.json()).toMatchObject({ activeOrg: MEMBER_ORG_ID, role: 'read', roles: [] });
+    const me = await res.json();
+    expect(me).toMatchObject({ activeOrg: MEMBER_ORG_ID, role: 'read' });
+    expect(me).not.toHaveProperty('roles');
     expect(readTables).toEqual(['users', 'organization_memberships']);
   });
 

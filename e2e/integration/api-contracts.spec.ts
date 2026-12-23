@@ -41,7 +41,6 @@ test.describe('Auth flow', () => {
     expect(res.status()).toBe(HttpStatus.Ok);
     const body = await res.json();
     expect(body).toHaveProperty('email', state.email);
-    expect(body).toHaveProperty('roles');
     expect(body).toHaveProperty('permissions');
     expect(body).toHaveProperty('allowedViews');
     expect(Array.isArray(body.permissions)).toBe(true);
