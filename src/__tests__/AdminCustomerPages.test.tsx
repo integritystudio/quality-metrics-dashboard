@@ -9,7 +9,6 @@ import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-li
 import { Router } from 'wouter';
 import { memoryLocation } from 'wouter/memory-location';
 import type { ReactNode } from 'react';
-import { OrgProvider } from '../contexts/OrgContext.js';
 import { StaffGuard, StaffCustomersLink } from '../components/StaffGuard.js';
 import { PageShell } from '../components/PageShell.js';
 import { AdminCustomerHubPage } from '../pages/admin-customer/AdminCustomerHubPage.js';
@@ -20,11 +19,12 @@ import { AdminCustomerEntitlementsPage } from '../pages/admin-customer/AdminCust
 import { routes } from '../lib/routes.js';
 import { ADMIN_VIEW, CUSTOMER_VIEW } from '../lib/admin-customer-strings.js';
 import type { AppSession } from '../types/auth.js';
-import { TEST_ACCESS_TOKEN, makeQueryWrapper } from './support/query-harness.js';
+import { TEST_ACCESS_TOKEN } from './support/query-harness.js';
+import { makeOrgQueryWrapper } from './support/org-query-harness.js';
 import { startFakeGateway, type GatewayRoute } from './support/fake-gateway.js';
 import {
   BILLING_ACTIVE, ENTITLEMENTS_EMPTY, ENTITLEMENTS_GROWTH, ORG_A, ORG_B, PLAN_GROWTH,
-  QUOTA_GROWTH, QUOTA_UNINITIALIZED, USAGE_EMPTY, USAGE_SUMMARY,
+  QUOTA_GROWTH, QUOTA_UNINITIALIZED, STAFF_SESSION, USAGE_EMPTY, USAGE_SUMMARY,
 } from './support/admin-customer-fixtures.js';
 import { defined } from './support/defined.js';
 import { HttpStatus } from '../lib/http-constants.js';
@@ -41,16 +41,6 @@ vi.mock('../lib/admin-customer-constants.js', async (importOriginal) => ({
 vi.mock('../contexts/AuthContext.js', () => ({
   useAuth: () => ({ session: currentSession, isLoading: false, getAccessToken }),
 }));
-
-const STAFF_SESSION: AppSession = {
-  email: 'staff@example.com',
-  permissions: ['dashboard.read', 'dashboard.admin'],
-  allowedViews: [],
-  activeOrgId: ORG_B.id,
-  memberships: [{ orgId: ORG_B.id, slug: 'beta-labs', name: 'Beta Labs', membershipRole: 'owner', dashboardRole: 'owner' }],
-  role: 'owner',
-  isStaff: true,
-};
 
 /** An org owner: `dashboard.admin` without `isStaff`, the case the gate exists for. */
 const OWNER_SESSION: AppSession = { ...STAFF_SESSION, isStaff: false };
@@ -83,14 +73,12 @@ const ALL_FIXTURES = {
 function renderAt(path: string, ui: ReactNode, session: AppSession = STAFF_SESSION) {
   currentSession = session;
   const location = memoryLocation({ path, record: true });
-  const { wrapper: QueryWrapper } = makeQueryWrapper();
+  const { wrapper: OrgQueryWrapper } = makeOrgQueryWrapper();
   function Wrapper({ children }: { children: ReactNode }) {
     return (
-      <QueryWrapper>
-        <OrgProvider>
-          <Router hook={location.hook} searchHook={location.searchHook}>{children}</Router>
-        </OrgProvider>
-      </QueryWrapper>
+      <OrgQueryWrapper>
+        <Router hook={location.hook} searchHook={location.searchHook}>{children}</Router>
+      </OrgQueryWrapper>
     );
   }
   render(ui, { wrapper: Wrapper });

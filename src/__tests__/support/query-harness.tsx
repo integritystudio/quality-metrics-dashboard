@@ -17,8 +17,8 @@
  *
  * The wrapper mounts no `OrgProvider`, so by default `useOrgOptional` returns
  * null: the no-active-org path, with no `X-Org-Id` header and `null` leading
- * the query key. Tests that need an active org nest the real `OrgProvider`
- * inside it.
+ * the query key. Tests that need an active org use `makeOrgQueryWrapper`
+ * (org-query-harness).
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';

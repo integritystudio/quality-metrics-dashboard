@@ -3,6 +3,8 @@
  * api-gateway returns them (`handleAdminListOrgs`, `loadBillingStatus`, `loadUsageSummary`,
  * `loadQuotaStatus`, `loadEntitlements` in IntegrityLandingPage workers/api-gateway).
  */
+import type { AppSession } from '../../types/auth.js';
+
 export const ORG_A = {
   id: 'a0000000-0000-4000-8000-00000000000a',
   name: 'Acme',
@@ -17,6 +19,17 @@ export const ORG_B = {
   slug: 'beta-labs',
   billing_status: 'inactive',
   current_plan: 'starter',
+};
+
+/** A staff session with an active org, so the X-Org-Id choke point has a value it could send. */
+export const STAFF_SESSION: AppSession = {
+  email: 'staff@example.com',
+  permissions: ['dashboard.read', 'dashboard.admin'],
+  allowedViews: [],
+  activeOrgId: ORG_B.id,
+  memberships: [{ orgId: ORG_B.id, slug: ORG_B.slug, name: ORG_B.name, membershipRole: 'owner', dashboardRole: 'owner' }],
+  role: 'owner',
+  isStaff: true,
 };
 
 export const BILLING_ACTIVE = {

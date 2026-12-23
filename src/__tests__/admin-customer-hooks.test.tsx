@@ -4,10 +4,8 @@
  * `Authorization` only — no `X-Org-Id`, even under an active org — and each failure maps to
  * `DashboardService`'s message, with retries only where it retries.
  */
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
-import type { ReactNode } from 'react';
-import { OrgProvider } from '../contexts/OrgContext.js';
+import { describe, it, expect, vi, onTestFinished } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import {
   ADMIN_CUSTOMER_QUERY_SCOPE,
   useAdminBillingStatus,
@@ -31,25 +29,15 @@ import {
   withTimeout,
 } from '../lib/gateway.js';
 import { CUSTOMER_VIEW } from '../lib/admin-customer-strings.js';
-import { GATEWAY_MAX_RETRIES, USAGE_POLL_INTERVAL_MS } from '../lib/admin-customer-constants.js';
-import { ORG_ID_HEADER } from '../lib/worker-contract.js';
-import type { AppSession } from '../types/auth.js';
-import { TEST_ACCESS_TOKEN, makeQueryWrapper } from './support/query-harness.js';
+import { GATEWAY_MAX_RETRIES } from '../lib/admin-customer-constants.js';
+import { TEST_ACCESS_TOKEN } from './support/query-harness.js';
+import { makeOrgQueryWrapper } from './support/org-query-harness.js';
 import { startFakeGateway } from './support/fake-gateway.js';
-import { BILLING_ACTIVE, ORG_A, ORG_B, QUOTA_GROWTH, QUOTA_UNINITIALIZED, USAGE_SUMMARY } from './support/admin-customer-fixtures.js';
+import {
+  BILLING_ACTIVE, ENTITLEMENTS_EMPTY, ORG_A, ORG_B, QUOTA_GROWTH, QUOTA_UNINITIALIZED, STAFF_SESSION, USAGE_SUMMARY,
+} from './support/admin-customer-fixtures.js';
 import { assertDefined, defined } from './support/defined.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../lib/http-constants.js';
-
-/** A staff session with an active org, so the X-Org-Id choke point has a value it could send. */
-const STAFF_SESSION: AppSession = {
-  email: 'staff@example.com',
-  permissions: ['dashboard.read', 'dashboard.admin'],
-  allowedViews: [],
-  activeOrgId: ORG_B.id,
-  memberships: [{ orgId: ORG_B.id, slug: 'beta-labs', name: 'Beta Labs', membershipRole: 'owner', dashboardRole: 'owner' }],
-  role: 'owner',
-  isStaff: true,
-};
 
 const getAccessToken = vi.fn(() => Promise.resolve(TEST_ACCESS_TOKEN));
 
@@ -57,89 +45,84 @@ vi.mock('../contexts/AuthContext.js', () => ({
   useAuth: () => ({ session: STAFF_SESSION, isLoading: false, getAccessToken }),
 }));
 
+const SETTLE_POLL_MS = 5;
 const SHORT_TIMEOUT_MS = 1;
 const LONG_TIMEOUT_MS = 60_000;
 const EXPECTED_USAGE_POLL_INTERVAL_MS = 30_000;
 
-function makeWrapper() {
-  const { wrapper: QueryWrapper, queryClient } = makeQueryWrapper();
-  function Wrapper({ children }: { children: ReactNode }) {
-    return <QueryWrapper><OrgProvider>{children}</OrgProvider></QueryWrapper>;
-  }
-  return { wrapper: Wrapper, queryClient };
+/**
+ * Render a query hook and wait for its first `data` or `error`. `renderHook` mutates no DOM,
+ * so `waitFor` only sees the answer on its next poll: hence the short interval.
+ */
+async function renderSettled<R extends { data: unknown; error: unknown }>(useHook: () => R, outcome: 'data' | 'error' = 'data') {
+  const { wrapper, queryClient } = makeOrgQueryWrapper();
+  const { result } = renderHook(useHook, { wrapper });
+  await waitFor(() => { expect(result.current[outcome] ?? undefined).toBeDefined(); }, { interval: SETTLE_POLL_MS });
+  return { result, queryClient };
 }
-
-afterEach(() => {
-  getAccessToken.mockClear();
-});
 
 describe('what the hooks send', () => {
   it('reads the directory from api-gateway with the bearer token and no X-Org-Id', async () => {
     const gateway = startFakeGateway({ directory: () => ({ organizations: [ORG_A, ORG_B] }) });
 
-    const { result } = renderHook(() => useAdminOrgDirectory(), makeWrapper());
-    await waitFor(() => { expect(result.current.data).toBeDefined(); });
+    const { result } = await renderSettled(() => useAdminOrgDirectory());
 
     expect(result.current.data?.map((o) => o.name)).toEqual(['Acme', 'Beta Labs']);
     const [request] = gateway.gatewayRequests();
     expect(request).toMatchObject({ method: 'GET', url: `${API_GATEWAY_URL}/v1/admin/orgs` });
     assertDefined(request);
     expect(request.headers).toEqual({ Authorization: `Bearer ${TEST_ACCESS_TOKEN}` });
-    expect(request.headers).not.toHaveProperty(ORG_ID_HEADER);
   });
 
   it.each([
-    ['billing', (id: string) => useAdminBillingStatus(id), `/v1/admin/orgs/${ORG_A.id}/billing-status`],
-    ['usage', (id: string) => useAdminUsageSummary(id), `/v1/admin/orgs/${ORG_A.id}/usage/summary`],
-    ['quota', (id: string) => useAdminQuotaStatus(id), `/v1/admin/orgs/${ORG_A.id}/quota/status`],
-    ['entitlements', (id: string) => useAdminEntitlements(id), `/v1/admin/orgs/${ORG_A.id}/entitlements`],
+    ['billing', useAdminBillingStatus, 'billing-status'],
+    ['usage', useAdminUsageSummary, 'usage/summary'],
+    ['quota', useAdminQuotaStatus, 'quota/status'],
+    ['entitlements', useAdminEntitlements, 'entitlements'],
   ])('%s: puts the viewed org in the path, not in a header', async (_name, useHook, path) => {
     const gateway = startFakeGateway({
       billing: () => BILLING_ACTIVE,
       usage: () => USAGE_SUMMARY,
       quota: () => QUOTA_GROWTH,
-      entitlements: () => ({ org_id: ORG_A.id, entitlements: {} }),
+      entitlements: () => ENTITLEMENTS_EMPTY,
     });
 
-    const { result } = renderHook(() => useHook(ORG_A.id), makeWrapper());
-    await waitFor(() => { expect(result.current.data).toBeDefined(); });
+    await renderSettled(() => useHook(ORG_A.id));
 
     const [request] = gateway.gatewayRequests();
     assertDefined(request);
-    expect(request.url).toBe(`${API_GATEWAY_URL}${path}`);
+    expect(request.url).toBe(`${API_GATEWAY_URL}/v1/admin/orgs/${ORG_A.id}/${path}`);
     expect(request.headers).toEqual({ Authorization: `Bearer ${TEST_ACCESS_TOKEN}` });
   });
 
   it('keys the queries under their own scope, apart from the org-scoped ones', async () => {
     startFakeGateway({ billing: () => BILLING_ACTIVE });
-    const { wrapper, queryClient } = makeWrapper();
 
-    const { result } = renderHook(() => useAdminBillingStatus(ORG_A.id), { wrapper });
-    await waitFor(() => { expect(result.current.data).toBeDefined(); });
+    const { queryClient } = await renderSettled(() => useAdminBillingStatus(ORG_A.id));
 
     const keys = queryClient.getQueryCache().findAll().map((q) => q.queryKey);
     expect(keys).toEqual([[ADMIN_CUSTOMER_QUERY_SCOPE, ORG_A.id, 'billing']]);
   });
 
   it('polls the usage summary every 30 s', async () => {
-    startFakeGateway({ usage: () => USAGE_SUMMARY });
-    const { wrapper, queryClient } = makeWrapper();
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const gateway = startFakeGateway({ usage: () => USAGE_SUMMARY });
+    const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
 
-    const { result } = renderHook(() => useAdminUsageSummary(ORG_A.id), { wrapper });
-    await waitFor(() => { expect(result.current.data).toBeDefined(); });
+    renderHook(() => useAdminUsageSummary(ORG_A.id), makeOrgQueryWrapper());
+    await advance(EXPECTED_USAGE_POLL_INTERVAL_MS - 1);
+    expect(gateway.requestsFor('usage')).toHaveLength(1);
 
-    // The interval is an observer option, not a query option.
-    const [query] = queryClient.getQueryCache().findAll();
-    const [observer] = defined(query).observers;
-    expect(defined(observer).options.refetchInterval).toBe(USAGE_POLL_INTERVAL_MS);
-    expect(USAGE_POLL_INTERVAL_MS).toBe(EXPECTED_USAGE_POLL_INTERVAL_MS);
+    await advance(1);
+    expect(gateway.requestsFor('usage')).toHaveLength(2);
   });
 });
 
 describe('useChangeAdminPlan', () => {
   it('posts JSON with the bearer token and no X-Org-Id', async () => {
     const gateway = startFakeGateway({ changePlan: () => ({}), billing: () => ({ ...BILLING_ACTIVE, current_plan: 'starter' }) });
-    const { result } = renderHook(() => ({ change: useChangeAdminPlan(ORG_A.id), billing: useAdminBillingStatus(ORG_A.id) }), makeWrapper());
+    const { result } = renderHook(() => ({ change: useChangeAdminPlan(ORG_A.id), billing: useAdminBillingStatus(ORG_A.id) }), makeOrgQueryWrapper());
 
     await expect(result.current.change.mutateAsync('starter')).resolves.toEqual({ plan: 'starter', applied: true });
 
@@ -154,8 +137,7 @@ describe('what the client refuses to send', () => {
     const gateway = startFakeGateway({});
     expect(isSafeOrgId(orgId)).toBe(false);
 
-    const { result } = renderHook(() => useAdminBillingStatus(orgId), makeWrapper());
-    await waitFor(() => { expect(result.current.error).not.toBeNull(); });
+    const { result } = await renderSettled(() => useAdminBillingStatus(orgId), 'error');
 
     expect(result.current.error?.message).toBe(CUSTOMER_VIEW.errors.unexpected);
     expect(gateway.gatewayRequests()).toEqual([]);
@@ -175,27 +157,26 @@ describe('resolveGatewayUrl', () => {
 
 describe('error wording (DashboardService)', () => {
   it.each([
-    [HttpStatus.Unauthorized, CUSTOMER_VIEW.errors.auth],
-    [HttpStatus.Forbidden, CUSTOMER_VIEW.errors.forbidden],
-    [HttpStatus.NotFound, CUSTOMER_VIEW.errors.unexpected],
-  ])('a %i is reported once, without a retry', async (status, message) => {
+    [HttpStatus.Unauthorized, CUSTOMER_VIEW.errors.auth, 1],
+    [HttpStatus.Forbidden, CUSTOMER_VIEW.errors.forbidden, 1],
+    [HttpStatus.NotFound, CUSTOMER_VIEW.errors.unexpected, 1],
+    [HttpStatus.InternalServerError, CUSTOMER_VIEW.errors.server, GATEWAY_MAX_RETRIES + 1],
+  ])('a %i is reported as "%s" after %i request(s)', async (status, message, requests) => {
     const gateway = startFakeGateway({});
     gateway.control.refuse = { status };
 
-    const { result } = renderHook(() => useAdminBillingStatus(ORG_A.id), makeWrapper());
-    await waitFor(() => { expect(result.current.error).not.toBeNull(); });
+    const { result } = await renderSettled(() => useAdminBillingStatus(ORG_A.id), 'error');
 
     expect(result.current.error).toBeInstanceOf(GatewayError);
     expect(result.current.error?.message).toBe(message);
-    expect(gateway.gatewayRequests()).toHaveLength(1);
+    expect(gateway.gatewayRequests()).toHaveLength(requests);
   });
 
   it('a network failure is reported as one', async () => {
     const gateway = startFakeGateway({});
     gateway.control.refuse = 'network-error';
 
-    const { result } = renderHook(() => useAdminBillingStatus(ORG_A.id), makeWrapper());
-    await waitFor(() => { expect(result.current.error).not.toBeNull(); });
+    const { result } = await renderSettled(() => useAdminBillingStatus(ORG_A.id), 'error');
 
     expect(result.current.error?.message).toBe(CUSTOMER_VIEW.errors.network);
   });
@@ -204,22 +185,10 @@ describe('error wording (DashboardService)', () => {
     const gateway = startFakeGateway({});
     getAccessToken.mockRejectedValueOnce(new Error('login_required'));
 
-    const { result } = renderHook(() => useAdminBillingStatus(ORG_A.id), makeWrapper());
-    await waitFor(() => { expect(result.current.error).not.toBeNull(); });
+    const { result } = await renderSettled(() => useAdminBillingStatus(ORG_A.id), 'error');
 
     expect(result.current.error?.message).toBe(CUSTOMER_VIEW.errors.auth);
     expect(gateway.gatewayRequests()).toEqual([]);
-  });
-
-  it('a 500 is retried twice, then reported as a server error', async () => {
-    const gateway = startFakeGateway({});
-    gateway.control.refuse = { status: HttpStatus.InternalServerError };
-
-    const { result } = renderHook(() => useAdminBillingStatus(ORG_A.id), makeWrapper());
-    await waitFor(() => { expect(result.current.error).not.toBeNull(); });
-
-    expect(result.current.error?.message).toBe(CUSTOMER_VIEW.errors.server);
-    expect(gateway.gatewayRequests()).toHaveLength(GATEWAY_MAX_RETRIES + 1);
   });
 
   it('classifies 500 and 504 as retried server errors and 401/403/404 as final', () => {
@@ -234,10 +203,9 @@ describe('error wording (DashboardService)', () => {
   });
 
   it('reads a 200 that is not JSON as the Dart defaults', async () => {
-    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('<html>', { status: 200 }))));
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('<html>'))));
 
-    const { result } = renderHook(() => useAdminBillingStatus(ORG_A.id), makeWrapper());
-    await waitFor(() => { expect(result.current.data).toBeDefined(); });
+    const { result } = await renderSettled(() => useAdminBillingStatus(ORG_A.id));
 
     expect(result.current.data).toMatchObject({ planKey: '', billingStatus: 'inactive', hasBillingAccount: false });
   });
@@ -247,9 +215,8 @@ describe('the Usage page quota reader', () => {
   it('refuses an uninitialized quota, keeping the last accepted one', async () => {
     let answer: unknown = QUOTA_GROWTH;
     startFakeGateway({ quota: () => answer });
-    const { wrapper } = makeWrapper();
 
-    const { result } = renderHook(() => useAdminUsageQuota(ORG_A.id), { wrapper });
+    const { result } = renderHook(() => useAdminUsageQuota(ORG_A.id), makeOrgQueryWrapper());
     await waitFor(() => { expect(result.current.data?.planKey).toBe('growth'); });
 
     answer = QUOTA_UNINITIALIZED;
@@ -266,33 +233,26 @@ describe('the Usage page quota reader', () => {
   it('while the Quota page reader takes the uninitialized answer as data', async () => {
     startFakeGateway({ quota: () => QUOTA_UNINITIALIZED });
 
-    const { result } = renderHook(() => useAdminQuotaStatus(ORG_A.id), makeWrapper());
-    await waitFor(() => { expect(result.current.data).toBeDefined(); });
+    const { result } = await renderSettled(() => useAdminQuotaStatus(ORG_A.id));
 
     expect(result.current.data?.uninitialized).toBe(true);
   });
 });
 
 describe('the request deadline', () => {
-  async function aborted(signal: AbortSignal): Promise<void> {
-    if (signal.aborted) return;
-    await new Promise((resolve) => { signal.addEventListener('abort', resolve, { once: true }); });
-  }
-
   it('maps an elapsed deadline to a timeout, which is retried', async () => {
     const signal = withTimeout(undefined, SHORT_TIMEOUT_MS);
-    await aborted(signal);
+    await waitFor(() => { expect(signal.aborted).toBe(true); }, { interval: SETTLE_POLL_MS });
 
     const error = gatewayErrorForException(new Error('aborted'), signal);
     expect(error.kind).toBe('timeout');
     expect(isRetryableGatewayError(error)).toBe(true);
   });
 
-  it('maps a cancelled query to unexpected, not a timeout', async () => {
+  it('maps a cancelled query to unexpected, not a timeout', () => {
     const query = new AbortController();
     const signal = withTimeout(query.signal, LONG_TIMEOUT_MS);
     query.abort();
-    await aborted(signal);
 
     expect(gatewayErrorForException(new Error('aborted'), signal).kind).toBe('unexpected');
   });

@@ -23,7 +23,8 @@ import { getStoredOrgId } from '../lib/api-client.js';
 import { ORG_ID_HEADER } from '../lib/worker-contract.js';
 import { APP_SESSION_QUERY_KEY } from '../lib/query-keys.js';
 import type { AppSession, OrgMembershipSummary } from '../types/auth.js';
-import { TEST_ACCESS_TOKEN, headersOf, makeQueryWrapper, stubFetch } from './support/query-harness.js';
+import { TEST_ACCESS_TOKEN, headersOf, stubFetch } from './support/query-harness.js';
+import { makeOrgQueryWrapper } from './support/org-query-harness.js';
 import { defined } from './support/defined.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../lib/http-constants.js';
 
@@ -59,15 +60,7 @@ beforeEach(() => {
 });
 
 function renderSwitcher() {
-  const { wrapper: QueryWrapper } = makeQueryWrapper();
-  function Wrapper({ children }: { children: ReactNode }) {
-    return (
-      <QueryWrapper>
-        <OrgProvider>{children}</OrgProvider>
-      </QueryWrapper>
-    );
-  }
-  render(<OrgSwitcher />, { wrapper: Wrapper });
+  render(<OrgSwitcher />, { wrapper: makeOrgQueryWrapper().wrapper });
   return screen.getByRole('combobox', { name: 'Switch organization' });
 }
 
