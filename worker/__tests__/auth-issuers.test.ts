@@ -9,9 +9,9 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import app from '../index.js';
 import { acceptedIssuers } from '../auth.js';
-import { jsonResponse } from './support/http.js';
 import { TEST_AUTH0_DOMAIN, createTestIssuer, issuerFor, type TestIssuer } from './support/jwt.js';
-import { makeCtx, makeWorkerEnv } from './support/worker-env.js';
+import { withSupabaseAuth } from './support/supabase-auth.js';
+import { makeCtx, makeWorkerEnv, membershipRows } from './support/worker-env.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
 
 const TENANT_DOMAIN = TEST_AUTH0_DOMAIN;
@@ -23,20 +23,10 @@ const FOREIGN_ISSUER = issuerFor(FOREIGN_DOMAIN);
 const MOCK_AUTH0_ID = 'auth0|issuer-user';
 const APP_USER_ID = 'a0000000-0000-4000-8000-000000000041';
 const HOME_ORG_ID = 'a0000000-0000-4000-8000-0000000000aa';
-const HOME_MEMBERSHIP = {
-  role: 'member',
-  organization_id: HOME_ORG_ID,
-  organizations: { id: HOME_ORG_ID, slug: 'home-org', name: 'Home Org' },
-};
+const MEMBER = { userId: APP_USER_ID, memberships: membershipRows('member', HOME_ORG_ID) };
 
 function makeEnv(overrides?: Partial<Record<string, unknown>>) {
   return makeWorkerEnv({ HOME_ORG_ID, ...overrides });
-}
-
-function supabase(url: string): Promise<Response> {
-  if (url.includes('/rest/v1/users?')) return Promise.resolve(jsonResponse([{ id: APP_USER_ID, email: 'viewer@test.com', default_organization_id: null }]));
-  if (url.includes('/rest/v1/organization_memberships?')) return Promise.resolve(jsonResponse([HOME_MEMBERSHIP]));
-  return Promise.resolve(new Response(null, { status: HttpStatus.Ok }));
 }
 
 let tenant: TestIssuer;
@@ -52,7 +42,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  vi.stubGlobal('fetch', tenant.serveJwks(supabase));
+  vi.stubGlobal('fetch', tenant.serveJwks(withSupabaseAuth(MEMBER)));
 });
 
 afterEach(() => {

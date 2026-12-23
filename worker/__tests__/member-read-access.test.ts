@@ -6,23 +6,17 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import app from '../index.js';
 import { DATA_ROUTES } from './support/api-routes.js';
-import { jsonResponse } from './support/http.js';
 import { serveSignedSession } from './support/signed-session.js';
+import { withSupabaseAuth } from './support/supabase-auth.js';
 import { ORG_BINDINGS, makeCtx, makeWorkerEnv, membershipRows } from './support/worker-env.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
 
-const MEMBER_USER = { id: 'a0000000-0000-4000-8000-000000000041', email: 'member@test.com' };
+const MEMBER_ID = 'a0000000-0000-4000-8000-000000000041';
 
 const { fetchMock, authHeaders } = serveSignedSession('auth0|plain-member');
 
-function answer(url: string): Response {
-  if (url.includes('/rest/v1/users?')) return jsonResponse([MEMBER_USER]);
-  if (url.includes('/rest/v1/organization_memberships?')) return jsonResponse(membershipRows('member'));
-  return new Response(null, { status: HttpStatus.Ok });
-}
-
 beforeEach(() => {
-  fetchMock.mockImplementation((url) => Promise.resolve(answer(url)));
+  fetchMock.mockImplementation(withSupabaseAuth({ userId: MEMBER_ID, memberships: membershipRows('member') }));
 });
 
 function get(path: string) {

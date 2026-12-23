@@ -9,6 +9,7 @@ import { describe, it, expect } from 'vitest';
 import app from '../index.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../src/lib/http-constants.js';
 import { serveSignedSession, type FetchMock } from './support/signed-session.js';
+import { emptyOk, withSupabaseAuth } from './support/supabase-auth.js';
 import { ORG_BINDINGS, TEST_MEMBER_ORG_ID, makeCtx, makeWorkerEnv, membershipRows, orgKv } from './support/worker-env.js';
 import { defined } from '../../src/__tests__/support/defined.js';
 
@@ -23,29 +24,13 @@ function makeEnv(kvEntries: Record<string, unknown> = {}) {
   return makeWorkerEnv({ ...ORG_BINDINGS, DASHBOARD: orgKv(TEST_MEMBER_ORG_ID, kvEntries) });
 }
 
+const SIGNED_IN = { userId: MOCK_APP_USER_ID, memberships: membershipRows('viewer') };
+
 function mockAuthSequence(fetchMock: FetchMock, options?: { rejectActivity?: boolean }) {
-  const callCount = new Map<string, number>();
-
-  fetchMock.mockImplementation((url: string) => {
-    const count = (callCount.get(url) ?? 0) + 1;
-    callCount.set(url, count);
-
-    // Get app user by auth0_id — has auth0_id= and limit=1
-    if (url.includes('/rest/v1/users') && url.includes('auth0_id=') && url.includes('limit=1')) {
-      return Promise.resolve(
-        new Response(JSON.stringify([{ id: MOCK_APP_USER_ID, email: 'user@test.com' }]), { status: HttpStatus.Ok })
-      );
-    }
-    if (url.includes('/rest/v1/organization_memberships')) {
-      return Promise.resolve(new Response(JSON.stringify(membershipRows('viewer')), { status: HttpStatus.Ok }));
-    }
-    // Activity logging calls: optionally reject for failure testing
-    if (url.includes('/rest/v1/user_activity') && options?.rejectActivity) {
-      return Promise.reject(new Error('Supabase unreachable'));
-    }
-    // Activity logging and other calls: return success
-    return Promise.resolve(new Response(null, { status: HttpStatus.Created }));
-  });
+  fetchMock.mockImplementation(withSupabaseAuth(SIGNED_IN, (url, init) => {
+    if (options?.rejectActivity && url.includes('/rest/v1/user_activity')) return Promise.reject(new Error('Supabase unreachable'));
+    return emptyOk(url, init);
+  }));
 }
 
 const { fetchMock, authHeaders } = serveSignedSession(MOCK_AUTH0_ID);

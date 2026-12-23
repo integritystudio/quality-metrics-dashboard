@@ -10,6 +10,7 @@ import { describe, it, expect } from 'vitest';
 import app from '../index.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../src/lib/http-constants.js';
 import { serveSignedSession } from './support/signed-session.js';
+import { withSupabaseAuth } from './support/supabase-auth.js';
 import { ORG_BINDINGS, makeCtx, makeWorkerEnv, staffMembershipRows } from './support/worker-env.js';
 import { defined } from '../../src/__tests__/support/defined.js';
 
@@ -19,22 +20,8 @@ const VALID_USER_UUID = 'b1111111-1111-4111-8111-111111111111';
 const VALID_ROLE_UUID = 'c2222222-2222-4222-8222-222222222222';
 const ASYNC_LOG_FLUSH_MS = 10;
 
-function withAdminAuth(
-  routeHandler: (url: string, init?: RequestInit) => Promise<Response>,
-): (url: string, init?: RequestInit) => Promise<Response> {
-  return (url: string, init?: RequestInit) => {
-    if (url.includes('/rest/v1/users') && url.includes('auth0_id=') && url.includes('limit=1')) {
-      return Promise.resolve(
-        new Response(JSON.stringify([{ id: MOCK_APP_USER_ID, email: 'admin@test.com' }]), { status: HttpStatus.Ok }),
-      );
-    }
-    // Owner of the home org: a staff session.
-    if (url.includes('/rest/v1/organization_memberships')) {
-      return Promise.resolve(new Response(JSON.stringify(staffMembershipRows()), { status: HttpStatus.Ok }));
-    }
-    return routeHandler(url, init);
-  };
-}
+/** Owner of the home org: a staff session. */
+const STAFF = { userId: MOCK_APP_USER_ID, memberships: staffMembershipRows() };
 
 const { fetchMock, authHeaders } = serveSignedSession(MOCK_AUTH0_ID);
 
@@ -78,7 +65,7 @@ function requestMutation({ path, init }: RoleMutation) {
 
 describe.each(ROLE_MUTATIONS)('audit log: $action', (mutation) => {
   it('POSTs to audit_log after the mutation succeeds', async () => {
-    fetchMock.mockImplementation(withAdminAuth((url) => {
+    fetchMock.mockImplementation(withSupabaseAuth(STAFF, (url) => {
       if (url.includes('/rest/v1/user_roles')) {
         return Promise.resolve(new Response(null, { status: mutation.upstreamOkStatus }));
       }
@@ -109,7 +96,7 @@ describe.each(ROLE_MUTATIONS)('audit log: $action', (mutation) => {
   });
 
   it('does not POST to audit_log when the mutation fails', async () => {
-    fetchMock.mockImplementation(withAdminAuth((url) => {
+    fetchMock.mockImplementation(withSupabaseAuth(STAFF, (url) => {
       if (url.includes('/rest/v1/user_roles')) {
         return Promise.resolve(new Response(null, { status: HttpStatus.InternalServerError }));
       }
@@ -128,7 +115,7 @@ describe.each(ROLE_MUTATIONS)('audit log: $action', (mutation) => {
 
 describe('audit log: failure resilience', () => {
   it('returns 204 even when audit_log POST rejects', async () => {
-    fetchMock.mockImplementation(withAdminAuth((url) => {
+    fetchMock.mockImplementation(withSupabaseAuth(STAFF, (url) => {
       if (url.includes('/rest/v1/user_roles')) {
         return Promise.resolve(new Response(null, { status: HttpStatus.NoContent }));
       }

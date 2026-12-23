@@ -2,16 +2,15 @@
  * Admin API key routes — GET /api/admin/keys, POST /api/admin/keys/:keyId/rotate
  *
  * Tests permission enforcement, org scoping, and basic request validation.
- * Uses the same auth-mock helpers as admin-routes.test.ts:
- *   - withOrgAdminAuth: org-scoped session with dashboard.admin
- *   - mockAuditorAuthSequence: no dashboard.admin
+ * Sessions: ORG_ADMIN holds dashboard.admin in the org; NO_ORG_USER belongs to none.
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import app from '../index.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
-import { serveSignedSession, type FetchMock } from './support/signed-session.js';
-import { TEST_SERVICE_ROLE_KEY, makeCtx, makeWorkerEnv } from './support/worker-env.js';
+import { serveSignedSession } from './support/signed-session.js';
+import { withSupabaseAuth } from './support/supabase-auth.js';
+import { TEST_SERVICE_ROLE_KEY, makeCtx, makeWorkerEnv, membershipRows } from './support/worker-env.js';
 
 const MOCK_AUTH0_ID = 'auth0|test-admin-key-user';
 const MOCK_APP_USER_ID = 'a0000000-0000-4000-8000-000000000099';
@@ -22,63 +21,20 @@ function makeEnv() {
   return makeWorkerEnv({ HOME_ORG_ID: MOCK_ORG_ID });
 }
 
-/**
- * Wraps a route-level fetch handler with org-admin auth middleware responses.
- * Auth middleware makes 2 sequential Supabase calls under org scoping:
- *   1. GET /rest/v1/users?auth0_id=eq.{sub}&limit=1
- *   2. GET /rest/v1/organization_memberships?...
- */
-function withOrgAdminAuth(
-  routeHandler: (url: string, init?: RequestInit) => Promise<Response>,
-): (url: string, init?: RequestInit) => Promise<Response> {
-  return (url: string, init?: RequestInit) => {
-    if (url.includes('/rest/v1/users') && url.includes('auth0_id=') && url.includes('limit=1')) {
-      return Promise.resolve(new Response(
-        JSON.stringify([{ id: MOCK_APP_USER_ID, email: 'admin@test.com', default_organization_id: MOCK_ORG_ID }]),
-        { status: HttpStatus.Ok },
-      ));
-    }
-    if (url.includes('/rest/v1/organization_memberships')) {
-      return Promise.resolve(new Response(
-        JSON.stringify([{
-          role: 'admin',
-          organization_id: MOCK_ORG_ID,
-          organizations: { id: MOCK_ORG_ID, slug: 'test-org', name: 'Test Org' },
-        }]),
-        { status: HttpStatus.Ok },
-      ));
-    }
-    return routeHandler(url, init);
-  };
-}
-
-function mockAuditorAuthSequence(fetchMock: FetchMock) {
-  fetchMock.mockImplementation((url: string) => {
-    if (url.includes('/rest/v1/users') && url.includes('auth0_id=')) {
-      return Promise.resolve(new Response(
-        JSON.stringify([{ id: MOCK_APP_USER_ID, email: 'auditor@test.com', default_organization_id: null }]),
-        { status: HttpStatus.Ok },
-      ));
-    }
-    if (url.includes('/rest/v1/organization_memberships')) {
-      return Promise.resolve(new Response(JSON.stringify([]), { status: HttpStatus.Ok }));
-    }
-    return Promise.resolve(new Response(null, { status: HttpStatus.Ok }));
-  });
-}
-
+const ORG_ADMIN = { userId: MOCK_APP_USER_ID, defaultOrgId: MOCK_ORG_ID, memberships: membershipRows('admin', MOCK_ORG_ID) };
+const NO_ORG_USER = { userId: MOCK_APP_USER_ID, memberships: [] };
 
 const { fetchMock, authHeaders, bearerToken } = serveSignedSession(MOCK_AUTH0_ID);
 
 beforeEach(() => {
-  fetchMock.mockImplementation(withOrgAdminAuth(() => Promise.resolve(new Response(null, { status: HttpStatus.Ok }))));
+  fetchMock.mockImplementation(withSupabaseAuth(ORG_ADMIN));
 });
 
 // ─── GET /api/admin/keys ──────────────────────────────────────────────────────
 
 describe('GET /api/admin/keys', () => {
-  it('returns 403 for non-admin (auditor) session', async () => {
-    mockAuditorAuthSequence(fetchMock);
+  it('returns 403 for session with no org', async () => {
+    fetchMock.mockImplementation(withSupabaseAuth(NO_ORG_USER));
     const res = await app.request('/api/admin/keys', { headers: authHeaders() }, makeEnv(), makeCtx());
     expect(res.status).toBe(HttpStatus.Forbidden);
   });
@@ -97,7 +53,7 @@ describe('GET /api/admin/keys', () => {
       },
     ];
 
-    fetchMock.mockImplementation(withOrgAdminAuth((url) => {
+    fetchMock.mockImplementation(withSupabaseAuth(ORG_ADMIN, (url) => {
       if (url.includes('/rest/v1/api_keys')) {
         return Promise.resolve(new Response(JSON.stringify(mockKeys), { status: HttpStatus.Ok }));
       }
@@ -113,7 +69,7 @@ describe('GET /api/admin/keys', () => {
 
   it('queries only active keys for the active org and caller', async () => {
     let capturedUrl = '';
-    fetchMock.mockImplementation(withOrgAdminAuth((url) => {
+    fetchMock.mockImplementation(withSupabaseAuth(ORG_ADMIN, (url) => {
       if (url.includes('/rest/v1/api_keys')) {
         capturedUrl = url;
         return Promise.resolve(new Response(JSON.stringify([]), { status: HttpStatus.Ok }));
@@ -129,7 +85,7 @@ describe('GET /api/admin/keys', () => {
   });
 
   it('returns 500 when Supabase query fails', async () => {
-    fetchMock.mockImplementation(withOrgAdminAuth((url) => {
+    fetchMock.mockImplementation(withSupabaseAuth(ORG_ADMIN, (url) => {
       if (url.includes('/rest/v1/api_keys')) {
         return Promise.resolve(new Response('error', { status: HttpStatus.InternalServerError }));
       }
@@ -153,8 +109,8 @@ describe('POST /api/admin/keys/:keyId/rotate', () => {
     );
   }
 
-  it('returns 403 for non-admin (auditor) session', async () => {
-    mockAuditorAuthSequence(fetchMock);
+  it('returns 403 for session with no org', async () => {
+    fetchMock.mockImplementation(withSupabaseAuth(NO_ORG_USER));
     const res = await rotateRequest(VALID_KEY_UUID);
     expect(res.status).toBe(HttpStatus.Forbidden);
   });
@@ -165,7 +121,7 @@ describe('POST /api/admin/keys/:keyId/rotate', () => {
   });
 
   it('returns 403 when the key does not belong to the active org', async () => {
-    fetchMock.mockImplementation(withOrgAdminAuth((url) => {
+    fetchMock.mockImplementation(withSupabaseAuth(ORG_ADMIN, (url) => {
       if (url.includes('/rest/v1/api_keys')) {
         // Empty result: key not found in org
         return Promise.resolve(new Response(JSON.stringify([]), { status: HttpStatus.Ok }));
@@ -186,7 +142,7 @@ describe('POST /api/admin/keys/:keyId/rotate', () => {
       tier: 'standard',
     };
 
-    fetchMock.mockImplementation(withOrgAdminAuth((url) => {
+    fetchMock.mockImplementation(withSupabaseAuth(ORG_ADMIN, (url) => {
       if (url.includes('/rest/v1/api_keys') && url.includes('id=eq.')) {
         // Ownership check — key found
         return Promise.resolve(new Response(JSON.stringify([{ id: VALID_KEY_UUID }]), { status: HttpStatus.Ok }));
@@ -207,7 +163,7 @@ describe('POST /api/admin/keys/:keyId/rotate', () => {
     // The function accepts only a service-level key (verify_jwt = false), and Supabase
     // cannot verify an Auth0 token, so forwarding the caller's token would fail every rotation.
     let capturedFnInit: RequestInit | undefined;
-    fetchMock.mockImplementation(withOrgAdminAuth((url, init) => {
+    fetchMock.mockImplementation(withSupabaseAuth(ORG_ADMIN, (url, init) => {
       if (url.includes('/rest/v1/api_keys') && url.includes('id=eq.')) {
         return Promise.resolve(new Response(JSON.stringify([{ id: VALID_KEY_UUID }]), { status: HttpStatus.Ok }));
       }
@@ -229,7 +185,7 @@ describe('POST /api/admin/keys/:keyId/rotate', () => {
 
   it('audits the rotation with the key id under metadata.key_id, not role_id', async () => {
     let auditBody: Record<string, unknown> | undefined;
-    fetchMock.mockImplementation(withOrgAdminAuth((url, init) => {
+    fetchMock.mockImplementation(withSupabaseAuth(ORG_ADMIN, (url, init) => {
       if (url.includes('/rest/v1/api_keys') && url.includes('id=eq.')) {
         return Promise.resolve(new Response(JSON.stringify([{ id: VALID_KEY_UUID }]), { status: HttpStatus.Ok }));
       }
@@ -253,7 +209,7 @@ describe('POST /api/admin/keys/:keyId/rotate', () => {
   });
 
   it('returns 500 when the Supabase function fails', async () => {
-    fetchMock.mockImplementation(withOrgAdminAuth((url) => {
+    fetchMock.mockImplementation(withSupabaseAuth(ORG_ADMIN, (url) => {
       if (url.includes('/rest/v1/api_keys') && url.includes('id=eq.')) {
         return Promise.resolve(new Response(JSON.stringify([{ id: VALID_KEY_UUID }]), { status: HttpStatus.Ok }));
       }
@@ -268,7 +224,7 @@ describe('POST /api/admin/keys/:keyId/rotate', () => {
   });
 
   it('returns 500 when the Supabase function call throws a network error', async () => {
-    fetchMock.mockImplementation(withOrgAdminAuth((url) => {
+    fetchMock.mockImplementation(withSupabaseAuth(ORG_ADMIN, (url) => {
       if (url.includes('/rest/v1/api_keys') && url.includes('id=eq.')) {
         return Promise.resolve(new Response(JSON.stringify([{ id: VALID_KEY_UUID }]), { status: HttpStatus.Ok }));
       }

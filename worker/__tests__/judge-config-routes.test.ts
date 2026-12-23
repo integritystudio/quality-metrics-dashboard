@@ -8,8 +8,11 @@ import app from '../index.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../src/lib/http-constants.js';
 import { JUDGE_CONFIG_API_PATH, JUDGE_KEY_API_PATH } from '../../src/lib/validation/judge-config-schemas.js';
 import { CLIENT_IP_HEADER, RECEIVER_HEADER, signReceiverMessage } from '../receiver-client.js';
+import { jsonResponse } from './support/http.js';
 import { serveSignedSession } from './support/signed-session.js';
-import { makeCtx, makeWorkerEnv } from './support/worker-env.js';
+import { withSupabaseAuth } from './support/supabase-auth.js';
+import { makeCtx, makeWorkerEnv, membershipRows } from './support/worker-env.js';
+import type { OrgMembershipRole } from '../../src/types/auth.js';
 
 const AUTH0_ID = 'auth0|judge-config-admin';
 const APP_USER_ID = 'a0000000-0000-4000-8000-0000000000c1';
@@ -25,14 +28,12 @@ type ReceiverCall = { url: string; headers: Headers; body: Record<string, unknow
 
 const { fetchMock, authHeaders, bearerToken } = serveSignedSession(AUTH0_ID);
 
-const json = (body: unknown, status: number = HttpStatus.Ok): Response => new Response(JSON.stringify(body), { status });
-
 /**
  * Supabase as the auth middleware and the read routes see it, and the receiver answering
  * `receiverStatus`. `configRows` is `org_judge_configs`; `keyRows` is `org_judge_keys`.
  */
 type ServeOptions = {
-  membershipRole?: string;
+  membershipRole?: OrgMembershipRole;
   configRows?: unknown[];
   keyRows?: unknown[];
   receiverStatus?: number;
@@ -43,26 +44,22 @@ function serve({ membershipRole = 'admin', configRows = [], keyRows = [], receiv
   const receiverCalls: ReceiverCall[] = [];
   const configReads: string[] = [];
   const keyReads: string[] = [];
-  fetchMock.mockImplementation((input: string | URL | Request, init?: RequestInit) => Promise.resolve(answer(input, init)));
-  function answer(input: string | URL | Request, init?: RequestInit): Response {
-    const url = input instanceof Request ? input.url : String(input);
+  const caller = { userId: APP_USER_ID, defaultOrgId: ORG_ID, memberships: membershipRows(membershipRole, ORG_ID) };
+  fetchMock.mockImplementation(withSupabaseAuth(caller, (url, init) => Promise.resolve(answer(url, init))));
+  function answer(url: string, init?: RequestInit): Response {
     if (url.startsWith(RECEIVER_URL)) {
       receiverCalls.push({ url, headers: new Headers(init?.headers), body: JSON.parse(typeof init?.body === 'string' ? init.body : 'null') as Record<string, unknown> });
-      return json(receiverBody, receiverStatus);
-    }
-    if (url.includes('/rest/v1/users')) return json([{ id: APP_USER_ID, email: 'admin@acme.com', default_organization_id: ORG_ID }]);
-    if (url.includes('/rest/v1/organization_memberships')) {
-      return json([{ role: membershipRole, organization_id: ORG_ID, organizations: { id: ORG_ID, slug: 'acme', name: 'Acme' } }]);
+      return jsonResponse(receiverBody, receiverStatus);
     }
     if (url.includes('/rest/v1/org_judge_configs')) {
       configReads.push(decodeURIComponent(url));
-      return json(configRows);
+      return jsonResponse(configRows);
     }
     if (url.includes('/rest/v1/org_judge_keys')) {
       keyReads.push(decodeURIComponent(url));
-      return json(keyRows);
+      return jsonResponse(keyRows);
     }
-    return json(null);
+    return jsonResponse(null);
   }
   return { receiverCalls, configReads, keyReads };
 }
@@ -226,7 +223,7 @@ describe(`PUT ${JUDGE_CONFIG_API_PATH}`, () => {
     const bound: ReceiverCall[] = [];
     const binding = { fetch: vi.fn((input: string, init?: RequestInit) => {
       bound.push({ url: input, headers: new Headers(init?.headers), body: JSON.parse(typeof init?.body === 'string' ? init.body : 'null') as Record<string, unknown> });
-      return Promise.resolve(json({ ok: true }));
+      return Promise.resolve(jsonResponse({ ok: true }));
     }) };
 
     const res = await request('PUT', JUDGE_CONFIG_API_PATH, SAVE, env({ PROVISIONING_RECEIVER: binding }));

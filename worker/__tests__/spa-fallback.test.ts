@@ -9,9 +9,9 @@
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import app from '../index.js';
-import { jsonResponse } from './support/http.js';
 import { MemoryKv } from './support/memory-kv.js';
 import { TEST_AUTH0_DOMAIN, createTestIssuer, type TestIssuer } from './support/jwt.js';
+import { withSupabaseAuth } from './support/supabase-auth.js';
 import { ORG_BINDINGS, makeWorkerEnv, membershipRows } from './support/worker-env.js';
 import { defined } from '../../src/__tests__/support/defined.js';
 import { CONTENT_TYPE_HEADER, HttpStatus } from '../../src/lib/http-constants.js';
@@ -19,6 +19,8 @@ import { CONTENT_TYPE_HEADER, HttpStatus } from '../../src/lib/http-constants.js
 const LAST_SYNC = '2026-03-16T00:00:00Z';
 
 const SPA_HTML = '<!DOCTYPE html><html><body>SPA</body></html>';
+
+const SIGNED_IN = { userId: 'a0000000-0000-4000-8000-000000000002', memberships: membershipRows('owner') };
 
 const mockAssets = {
   fetch: vi.fn(),
@@ -33,15 +35,7 @@ let authHeaders: { Authorization: string };
 
 // Minimal auth stub for API route tests: the JWKS plus the middleware's Supabase reads.
 function stubAuthFetch(): void {
-  vi.stubGlobal('fetch', tenant.serveJwks((url: string) => {
-    if (url.includes('/rest/v1/users') && url.includes('auth0_id=')) {
-      return Promise.resolve(jsonResponse([{ id: 'a0000000-0000-4000-8000-000000000002', email: 'test@example.com' }]));
-    }
-    if (url.includes('/rest/v1/organization_memberships')) {
-      return Promise.resolve(jsonResponse(membershipRows('owner')));
-    }
-    return Promise.resolve(new Response(null, { status: HttpStatus.Ok }));
-  }));
+  vi.stubGlobal('fetch', tenant.serveJwks(withSupabaseAuth(SIGNED_IN)));
 }
 
 beforeAll(async () => {

@@ -13,9 +13,9 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import app from '../index.js';
 import { AUTHENTICATED_ROUTES } from './support/api-routes.js';
-import { jsonResponse } from './support/http.js';
 import { MemoryKv } from './support/memory-kv.js';
-import { TEST_AUTH0_DOMAIN, createTestIssuer, type TestIssuer } from './support/jwt.js';
+import { TEST_AUTH0_DOMAIN, createTestIssuer, type FetchLike, type TestIssuer } from './support/jwt.js';
+import { emptyOk, withSupabaseAuth, type SupabaseUser } from './support/supabase-auth.js';
 import { makeCtx, makeWorkerEnv, membershipRows } from './support/worker-env.js';
 import type { OrgMembershipRole } from '../../src/types/auth.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
@@ -26,6 +26,7 @@ const APP_USER_ID = 'a0000000-0000-4000-8000-000000000031';
 const HOME_ORG_ID = 'a0000000-0000-4000-8000-0000000000aa';
 const MEMBER_ORG_ID = 'a0000000-0000-4000-8000-0000000000bb';
 const SUSPENDED_ORG_ID = 'a0000000-0000-4000-8000-0000000000cc';
+const SUSPENDED_DEFAULT = { defaultOrgId: SUSPENDED_ORG_ID };
 const ERR_NO_ORG = 'No organization membership';
 const DASHBOARD_PATH = '/api/dashboard?period=7d';
 const BARE_DASHBOARD_KEY = 'dashboard:7d';
@@ -47,31 +48,12 @@ function makeEnv(overrides?: Partial<Record<string, unknown>>) {
   return makeWorkerEnv({ DASHBOARD: syncedKv(), HOME_ORG_ID, ...overrides });
 }
 
-function json(body: unknown): Promise<Response> {
-  return Promise.resolve(jsonResponse(body));
-}
-
 let tenant: TestIssuer;
 let token: string;
 
-function stubSupabase(memberships: unknown[]) {
-  vi.stubGlobal('fetch', tenant.serveJwks((url: string) => {
-    if (url.includes('/rest/v1/users?')) return json([{ id: APP_USER_ID, email: 'viewer@test.com', default_organization_id: null }]);
-    if (url.includes('/rest/v1/organization_memberships?')) return json(memberships);
-    return Promise.resolve(new Response(null, { status: HttpStatus.Ok }));
-  }));
-}
-
-/** Serves `rows` as PostgREST does: a `status=eq.<value>` filter on the request drops the others. */
-function stubMembershipsByStatus(rows: Array<{ status: string }>) {
-  vi.stubGlobal('fetch', tenant.serveJwks((url: string) => {
-    if (url.includes('/rest/v1/users?')) return json([{ id: APP_USER_ID, email: 'viewer@test.com', default_organization_id: SUSPENDED_ORG_ID }]);
-    if (url.includes('/rest/v1/organization_memberships?')) {
-      const filter = new URL(url).searchParams.get('status');
-      return json(rows.filter(({ status }) => filter === null || filter === `eq.${status}`));
-    }
-    return Promise.resolve(new Response(null, { status: HttpStatus.Ok }));
-  }));
+/** Signs the user in with `memberships`; `others` answers what is not the auth middleware's. */
+function stubSupabase(memberships: SupabaseUser['memberships'], { defaultOrgId, others = emptyOk }: { defaultOrgId?: string; others?: FetchLike } = {}) {
+  vi.stubGlobal('fetch', tenant.serveJwks(withSupabaseAuth({ userId: APP_USER_ID, defaultOrgId, memberships }, others)));
 }
 
 function membership(status: string, orgId: string, role: OrgMembershipRole = 'owner') {
@@ -104,7 +86,7 @@ describe('org scoping: a user with no membership', () => {
 
 describe('org scoping: a membership that is not active', () => {
   it.each(['suspended', 'invited'])('%s, and the user\'s only one: refused as no membership', async (status) => {
-    stubMembershipsByStatus(membership(status, SUSPENDED_ORG_ID));
+    stubSupabase(membership(status, SUSPENDED_ORG_ID), SUSPENDED_DEFAULT);
 
     const res = await request(DASHBOARD_PATH);
 
@@ -113,7 +95,7 @@ describe('org scoping: a membership that is not active', () => {
   });
 
   it('is not resolved as the default org, nor listed, beside an active one', async () => {
-    stubMembershipsByStatus([...membership('suspended', SUSPENDED_ORG_ID), ...membership('active', MEMBER_ORG_ID)]);
+    stubSupabase([...membership('suspended', SUSPENDED_ORG_ID), ...membership('active', MEMBER_ORG_ID)], SUSPENDED_DEFAULT);
 
     const res = await request('/api/me');
 
@@ -122,7 +104,7 @@ describe('org scoping: a membership that is not active', () => {
   });
 
   it('cannot be entered by naming its org in X-Org-Id', async () => {
-    stubMembershipsByStatus([...membership('suspended', SUSPENDED_ORG_ID), ...membership('active', MEMBER_ORG_ID)]);
+    stubSupabase([...membership('suspended', SUSPENDED_ORG_ID), ...membership('active', MEMBER_ORG_ID)], SUSPENDED_DEFAULT);
 
     const res = await request(DASHBOARD_PATH, makeEnv(), 'GET', { [ORG_ID_HEADER]: SUSPENDED_ORG_ID });
 
@@ -132,14 +114,13 @@ describe('org scoping: a membership that is not active', () => {
 
 describe('org scoping: sessions that keep access', () => {
   it('signs a member in while user_roles is unreadable, without asking for it', async () => {
-    const readTables: string[] = [];
-    vi.stubGlobal('fetch', tenant.serveJwks((url: string) => {
-      const table = new URL(url).pathname.split('/').at(-1) ?? '';
-      readTables.push(table);
-      if (table === 'users') return json([{ id: APP_USER_ID, email: 'viewer@test.com', default_organization_id: null }]);
-      if (table === 'organization_memberships') return json(membership('active', MEMBER_ORG_ID, 'member'));
-      return Promise.resolve(new Response(null, { status: HttpStatus.InternalServerError }));
-    }));
+    const otherReads: string[] = [];
+    stubSupabase(membership('active', MEMBER_ORG_ID, 'member'), {
+      others: (url) => {
+        otherReads.push(url);
+        return Promise.resolve(new Response(null, { status: HttpStatus.InternalServerError }));
+      },
+    });
 
     const res = await request('/api/me');
 
@@ -147,15 +128,11 @@ describe('org scoping: sessions that keep access', () => {
     const me = await res.json();
     expect(me).toMatchObject({ activeOrg: MEMBER_ORG_ID, role: 'read' });
     expect(me).not.toHaveProperty('roles');
-    expect(readTables).toEqual(['users', 'organization_memberships']);
+    expect(otherReads).toEqual([]);
   });
 
   it('a member reads the org-prefixed key for their org', async () => {
-    stubSupabase([{
-      role: 'member',
-      organization_id: MEMBER_ORG_ID,
-      organizations: { id: MEMBER_ORG_ID, slug: 'member-org', name: 'Member Org' },
-    }]);
+    stubSupabase(membershipRows('member', MEMBER_ORG_ID));
 
     const res = await request(DASHBOARD_PATH);
 
@@ -168,7 +145,7 @@ describe('staff: active owners of the home org', () => {
   const VIEWED_ORG = { [ORG_ID_HEADER]: MEMBER_ORG_ID };
 
   it('an active owner is staff, and acts as owner in an org they do not belong to', async () => {
-    stubMembershipsByStatus(membership('active', HOME_ORG_ID));
+    stubSupabase(membership('active', HOME_ORG_ID), SUSPENDED_DEFAULT);
 
     const res = await request('/api/me', makeEnv(), 'GET', VIEWED_ORG);
 
@@ -177,7 +154,7 @@ describe('staff: active owners of the home org', () => {
   });
 
   it.each(['admin', 'member', 'viewer'] as const)('an active home org %s is not staff', async (role) => {
-    stubMembershipsByStatus(membership('active', HOME_ORG_ID, role));
+    stubSupabase(membership('active', HOME_ORG_ID, role), SUSPENDED_DEFAULT);
 
     const me = await request('/api/me');
     const otherOrg = await request('/api/me', makeEnv(), 'GET', VIEWED_ORG);
@@ -187,13 +164,13 @@ describe('staff: active owners of the home org', () => {
   });
 
   it('a suspended home org owner is not staff', async () => {
-    stubMembershipsByStatus([...membership('suspended', HOME_ORG_ID), ...membership('active', MEMBER_ORG_ID)]);
+    stubSupabase([...membership('suspended', HOME_ORG_ID), ...membership('active', MEMBER_ORG_ID)], SUSPENDED_DEFAULT);
 
     expect(await (await request('/api/me')).json()).toMatchObject({ activeOrg: MEMBER_ORG_ID, isStaff: false });
   });
 
   it('the owner of another org is not staff', async () => {
-    stubMembershipsByStatus(membership('active', MEMBER_ORG_ID));
+    stubSupabase(membership('active', MEMBER_ORG_ID), SUSPENDED_DEFAULT);
 
     expect(await (await request('/api/me')).json()).toMatchObject({ role: 'owner', isStaff: false });
   });

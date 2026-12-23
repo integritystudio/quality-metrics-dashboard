@@ -2,17 +2,17 @@
  * Admin API route tests — GET/POST/DELETE /api/admin/*
  *
  * Tests permission enforcement and basic request validation for the staff-only global routes.
- * Staff tests use withAdminAuth() to compose fetch mocks: auth middleware calls
- * are handled by the helper layer; route-specific calls are handled by the test.
- * Non-staff tests use mockOrgOwnerAuthSequence: an org owner holds dashboard.admin in their
- * own org and must still be refused.
+ * Sessions: STAFF owns the home org. ORG_OWNER holds dashboard.admin in their own org and must
+ * still be refused.
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import app from '../index.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../src/lib/http-constants.js';
-import { serveSignedSession, type FetchMock } from './support/signed-session.js';
+import { jsonResponse } from './support/http.js';
+import { serveSignedSession } from './support/signed-session.js';
 import { ORG_ID_HEADER } from '../../src/lib/worker-contract.js';
+import { emptyOk, withSupabaseAuth, type SupabaseUser } from './support/supabase-auth.js';
 import { ORG_BINDINGS, TEST_MEMBER_ORG_ID, makeCtx, makeWorkerEnv, membershipRows, staffMembershipRows } from './support/worker-env.js';
 
 const MOCK_AUTH0_ID = 'auth0|test-admin-user';
@@ -25,50 +25,14 @@ const VALID_USER_UUID = 'b1111111-1111-4111-8111-111111111111';
 const VALID_ROLE_UUID = 'c2222222-2222-4222-8222-222222222222';
 const VALID_KEY_UUID = 'd3333333-3333-4333-8333-333333333333';
 
-/**
- * Wraps a route-level fetch handler with auth middleware responses.
- * The auth middleware makes 2 Supabase calls (the token is verified against the served JWKS first):
- *   1. GET /rest/v1/users?auth0_id=eq.{auth0Id}&limit=1 — resolve appUserId
- *   2. GET /rest/v1/organization_memberships?... — owner of the home org, which makes the caller staff
- * This helper intercepts those by URL pattern and delegates everything else
- * to the provided routeHandler.
- */
-function withAdminAuth(
-  routeHandler: (url: string, init?: RequestInit) => Promise<Response>,
-): (url: string, init?: RequestInit) => Promise<Response> {
-  return (url: string, init?: RequestInit) => {
-    // Auth user lookup: has auth0_id= and limit=1
-    if (url.includes('/rest/v1/users') && url.includes('auth0_id=') && url.includes('limit=1')) {
-      return Promise.resolve(new Response(JSON.stringify([{ id: MOCK_APP_USER_ID, email: 'admin@test.com' }]), { status: HttpStatus.Ok }));
-    }
-    if (url.includes('/rest/v1/organization_memberships')) {
-      return Promise.resolve(new Response(JSON.stringify(staffMembershipRows()), { status: HttpStatus.Ok }));
-    }
-    return routeHandler(url, init);
-  };
-}
-
-/** Mock a non-staff auth sequence: the owner of their own org. */
-function mockOrgOwnerAuthSequence(fetchMock: FetchMock) {
-  fetchMock.mockImplementation((url: string) => {
-    if (url.includes('/rest/v1/users') && url.includes('auth0_id=')) {
-      return Promise.resolve(
-        new Response(JSON.stringify([{ id: MOCK_APP_USER_ID, email: 'owner@test.com' }]), { status: HttpStatus.Ok }),
-      );
-    }
-    if (url.includes('/rest/v1/organization_memberships')) {
-      return Promise.resolve(new Response(JSON.stringify(membershipRows('owner')), { status: HttpStatus.Ok }));
-    }
-    return Promise.resolve(new Response(null, { status: HttpStatus.Ok }));
-  });
-}
-
+const STAFF = { userId: MOCK_APP_USER_ID, memberships: staffMembershipRows() };
+const ORG_OWNER = { userId: MOCK_APP_USER_ID, memberships: membershipRows('owner') };
 
 const { fetchMock, authHeaders } = serveSignedSession(MOCK_AUTH0_ID);
 
 beforeEach(() => {
   // Default: staff auth succeeds; route handler returns 200 for unmatched calls.
-  fetchMock.mockImplementation(withAdminAuth(() => Promise.resolve(new Response(null, { status: HttpStatus.Ok }))));
+  fetchMock.mockImplementation(withSupabaseAuth(STAFF));
 });
 
 // ─── Authentication (every /api/admin/* route) ─────────────────────────────────
@@ -108,14 +72,12 @@ describe('GET /api/admin/members', () => {
       const id = `f0000000-0000-4000-8000-00000000000${i}`;
       return { user_id: id, role: 'member', status, users: { id, email: `${status}@test.com` } };
     });
-    const authenticated = withAdminAuth(() => Promise.resolve(new Response(null, { status: HttpStatus.Ok })));
-    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
-      const select = url.includes('/rest/v1/organization_memberships') ? new URL(url).searchParams.get('select') : null;
+    fetchMock.mockImplementation(withSupabaseAuth(STAFF, (url) => {
       // Rows carry only the columns asked for, as PostgREST answers.
-      if (!select?.includes('users(id,email)')) return authenticated(url, init);
-      const answered = select.split(',').includes('status') ? rows : rows.map(({ status: _status, ...row }) => row);
-      return Promise.resolve(new Response(JSON.stringify(answered), { status: HttpStatus.Ok }));
-    });
+      const columns = new URL(url).searchParams.get('select')?.split(',') ?? [];
+      const answered = columns.includes('status') ? rows : rows.map(({ status: _status, ...row }) => row);
+      return Promise.resolve(jsonResponse(answered));
+    }));
 
     const res = await app.request('/api/admin/members', { headers: authHeaders() }, staffEnv());
 
@@ -132,14 +94,14 @@ describe('changing an org owner', () => {
   const MEMBER_PATH = `/api/admin/members/${VALID_USER_UUID}`;
 
   /** The caller's own memberships are `callerRows`; the target is an owner of the org being acted on. */
-  function targetIsOwner(callerRows: unknown[]) {
-    const authenticated = withAdminAuth(() => Promise.resolve(new Response(null, { status: HttpStatus.Ok })));
-    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
-      if (!url.includes('/rest/v1/organization_memberships')) return authenticated(url, init);
+  function targetIsOwner(callerRows: SupabaseUser['memberships']) {
+    fetchMock.mockImplementation(withSupabaseAuth({ userId: MOCK_APP_USER_ID, memberships: callerRows }, (url, init) => {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname !== '/rest/v1/organization_memberships') return emptyOk(url, init);
       if (init?.method === 'PATCH' || init?.method === 'DELETE') return Promise.resolve(new Response(null, { status: HttpStatus.NoContent }));
-      const isTarget = new URL(url).searchParams.get('user_id') === `eq.${VALID_USER_UUID}`;
-      return Promise.resolve(new Response(JSON.stringify(isTarget ? [{ role: 'owner' }] : callerRows), { status: HttpStatus.Ok }));
-    });
+      const isTarget = searchParams.get('user_id') === `eq.${VALID_USER_UUID}`;
+      return Promise.resolve(jsonResponse(isTarget ? [{ role: 'owner' }] : []));
+    }));
   }
 
   const demote = () => app.request(`${MEMBER_PATH}/role`, {
@@ -168,7 +130,7 @@ describe('changing an org owner', () => {
 
 describe('GET /api/admin/users', () => {
   it('returns 403 for a non-staff org owner', async () => {
-    mockOrgOwnerAuthSequence(fetchMock);
+    fetchMock.mockImplementation(withSupabaseAuth(ORG_OWNER));
 
     const res = await app.request(
       '/api/admin/users',
@@ -186,7 +148,7 @@ describe('GET /api/admin/users', () => {
       { user_id: VALID_USER_UUID, role_id: VALID_ROLE_UUID, roles: { id: VALID_ROLE_UUID, name: 'auditor' } },
     ];
 
-    fetchMock.mockImplementation(withAdminAuth((url) => {
+    fetchMock.mockImplementation(withSupabaseAuth(STAFF, (url) => {
       // Admin route fetches all users (order=created_at.desc) and role assignments (user_id,role_id)
       if (url.includes('/rest/v1/users')) {
         return Promise.resolve(new Response(JSON.stringify(mockUsers), { status: HttpStatus.Ok }));
@@ -214,7 +176,7 @@ describe('GET /api/admin/users', () => {
 
 describe('GET /api/admin/roles', () => {
   it('returns 403 for a non-staff org owner', async () => {
-    mockOrgOwnerAuthSequence(fetchMock);
+    fetchMock.mockImplementation(withSupabaseAuth(ORG_OWNER));
 
     const res = await app.request(
       '/api/admin/roles',
@@ -229,7 +191,7 @@ describe('GET /api/admin/roles', () => {
       { id: VALID_ROLE_UUID, name: 'auditor', permissions: ['dashboard.read', 'dashboard.auditor'] },
     ];
 
-    fetchMock.mockImplementation(withAdminAuth((url) => {
+    fetchMock.mockImplementation(withSupabaseAuth(STAFF, (url) => {
       if (url.includes('/rest/v1/roles')) {
         return Promise.resolve(new Response(JSON.stringify(mockRoles), { status: HttpStatus.Ok }));
       }
@@ -248,7 +210,7 @@ describe('GET /api/admin/roles', () => {
   });
 
   it('returns its own 500 when Supabase is unreachable', async () => {
-    fetchMock.mockImplementation(withAdminAuth(() => Promise.reject(new TypeError('Network connection lost.'))));
+    fetchMock.mockImplementation(withSupabaseAuth(STAFF, () => Promise.reject(new TypeError('Network connection lost.'))));
 
     const res = await app.request('/api/admin/roles', { headers: authHeaders() }, staffEnv());
     expect(res.status).toBe(HttpStatus.InternalServerError);
@@ -286,7 +248,7 @@ describe('POST /api/admin/users/:userId/roles', () => {
   });
 
   it('returns 204 on successful role assignment', async () => {
-    fetchMock.mockImplementation(withAdminAuth((url, init) => {
+    fetchMock.mockImplementation(withSupabaseAuth(STAFF, (url, init) => {
       // Route handler POSTs to user_roles with no query params
       if (url.includes('/rest/v1/user_roles') && init?.method === 'POST') {
         return Promise.resolve(new Response(null, { status: HttpStatus.Created }));
@@ -308,7 +270,7 @@ describe('POST /api/admin/users/:userId/roles', () => {
   });
 
   it('returns 403 for a non-staff org owner', async () => {
-    mockOrgOwnerAuthSequence(fetchMock);
+    fetchMock.mockImplementation(withSupabaseAuth(ORG_OWNER));
 
     const res = await app.request(
       `/api/admin/users/${VALID_USER_UUID}/roles`,
@@ -345,7 +307,7 @@ describe('DELETE /api/admin/users/:userId/roles/:roleId', () => {
   });
 
   it('returns 204 on successful role revocation', async () => {
-    fetchMock.mockImplementation(withAdminAuth((url, init) => {
+    fetchMock.mockImplementation(withSupabaseAuth(STAFF, (url, init) => {
       // Route handler DELETEs from user_roles with user_id/role_id params
       if (url.includes('/rest/v1/user_roles') && init?.method === 'DELETE') {
         return Promise.resolve(new Response(null, { status: HttpStatus.Ok }));
@@ -363,7 +325,7 @@ describe('DELETE /api/admin/users/:userId/roles/:roleId', () => {
   });
 
   it('returns 403 for a non-staff org owner', async () => {
-    mockOrgOwnerAuthSequence(fetchMock);
+    fetchMock.mockImplementation(withSupabaseAuth(ORG_OWNER));
 
     const res = await app.request(
       `/api/admin/users/${VALID_USER_UUID}/roles/${VALID_ROLE_UUID}`,

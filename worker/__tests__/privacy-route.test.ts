@@ -9,8 +9,12 @@ import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../src/lib/http
 import { RECEIVER_HEADER, signReceiverMessage } from '../receiver-client.js';
 import { orgPrefixedKey } from '../../src/api/aggregates/kv-entry.js';
 import { PRIVACY_API_PATH, PRIVACY_CATEGORY_API_PATH, PRIVACY_KV_KEY, type PrivacyStatus } from '../../src/lib/validation/privacy-schemas.js';
+import { jsonResponse } from './support/http.js';
+import type { FetchLike } from './support/jwt.js';
 import { serveSignedSession } from './support/signed-session.js';
-import { makeCtx, makeWorkerEnv } from './support/worker-env.js';
+import { emptyOk, withSupabaseAuth } from './support/supabase-auth.js';
+import { makeCtx, makeWorkerEnv, membershipRows } from './support/worker-env.js';
+import type { OrgMembershipRole } from '../../src/types/auth.js';
 import { MemoryKv } from './support/memory-kv.js';
 
 const AUTH0_ID = 'auth0|privacy-admin';
@@ -35,17 +39,9 @@ const STATUS: PrivacyStatus = {
 
 const { fetchMock, authHeaders, bearerToken } = serveSignedSession(AUTH0_ID);
 
-const json = (body: unknown, status: number = HttpStatus.Ok): Response => new Response(JSON.stringify(body), { status });
-
-function serve(membershipRole: string): void {
-  fetchMock.mockImplementation((input: string | URL | Request) => {
-    const url = input instanceof Request ? input.url : String(input);
-    if (url.includes('/rest/v1/users')) return Promise.resolve(json([{ id: APP_USER_ID, email: 'admin@acme.com', default_organization_id: ORG_ID }]));
-    if (url.includes('/rest/v1/organization_memberships')) {
-      return Promise.resolve(json([{ role: membershipRole, organization_id: ORG_ID, organizations: { id: ORG_ID, slug: 'acme', name: 'Acme' } }]));
-    }
-    return Promise.resolve(json(null));
-  });
+/** The caller holding `role` in the active org; `others` answers what is not the auth middleware's. */
+function serve(role: OrgMembershipRole, others?: FetchLike): void {
+  fetchMock.mockImplementation(withSupabaseAuth({ userId: APP_USER_ID, defaultOrgId: ORG_ID, memberships: membershipRows(role, ORG_ID) }, others));
 }
 
 async function get(kv: MemoryKv): Promise<Response> {
@@ -108,15 +104,12 @@ describe(`PUT ${PRIVACY_CATEGORY_API_PATH}/:category`, () => {
   type ReceiverCall = { headers: Headers; text: string };
 
   /** `serve(role)` plus the receiver answering `reply`; returns the calls it received. */
-  function serveReceiver(status: number, reply: unknown, role = 'admin'): ReceiverCall[] {
-    serve(role);
+  function serveReceiver(status: number, reply: unknown, role: OrgMembershipRole = 'admin'): ReceiverCall[] {
     const calls: ReceiverCall[] = [];
-    const others = fetchMock.getMockImplementation();
-    fetchMock.mockImplementation((input: string | URL | Request, init?: RequestInit) => {
-      const url = input instanceof Request ? input.url : String(input);
-      if (!url.startsWith(RECEIVER_URL)) return others?.(url, init) ?? Promise.resolve(json(null));
+    serve(role, (url, init) => {
+      if (!url.startsWith(RECEIVER_URL)) return emptyOk(url, init);
       calls.push({ headers: new Headers(init?.headers), text: init?.body as string });
-      return Promise.resolve(json(reply, status));
+      return Promise.resolve(jsonResponse(reply, status));
     });
     return calls;
   }

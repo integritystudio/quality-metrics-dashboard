@@ -13,29 +13,19 @@
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import app from '../index.js';
-import { jsonResponse } from './support/http.js';
 import { TEST_AUTH0_DOMAIN, createTestIssuer, type TestIssuer } from './support/jwt.js';
+import { withSupabaseAuth } from './support/supabase-auth.js';
 import { ORG_BINDINGS, TEST_MEMBER_ORG_ID, makeCtx, makeWorkerEnv, membershipRows, orgKv } from './support/worker-env.js';
-import type { OrgMembershipRole } from '../../src/types/auth.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
 
 const MOCK_AUTH0_ID = 'auth0|test-agents-user';
 const MOCK_APP_USER_ID = 'a0000000-0000-4000-8000-000000000003';
-/** A plain member holds dashboard.read alone, which is all these routes need. */
-const MEMBERSHIP_ROLE: OrgMembershipRole = 'member';
 const AGENT_ID = 'code-reviewer';
 const SESSION_ID = 'session-abc123';
 const AGENT_PAYLOAD = { agentName: AGENT_ID, invocations: 4 };
 
-function withAgentsAuth(url: string): Promise<Response> {
-  if (url.includes('/rest/v1/users') && url.includes('auth0_id=') && url.includes('limit=1')) {
-    return Promise.resolve(jsonResponse([{ id: MOCK_APP_USER_ID, email: 'viewer@test.com' }]));
-  }
-  if (url.includes('/rest/v1/organization_memberships')) {
-    return Promise.resolve(jsonResponse(membershipRows(MEMBERSHIP_ROLE)));
-  }
-  return Promise.resolve(new Response(null, { status: HttpStatus.Ok }));
-}
+/** A plain member holds dashboard.read alone, which is all these routes need. */
+const MEMBER = { userId: MOCK_APP_USER_ID, memberships: membershipRows('member') };
 
 let tenant: TestIssuer;
 let token: string;
@@ -46,7 +36,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  vi.stubGlobal('fetch', tenant.serveJwks(withAgentsAuth));
+  vi.stubGlobal('fetch', tenant.serveJwks(withSupabaseAuth(MEMBER)));
 });
 
 afterEach(() => {
