@@ -9,11 +9,12 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { installFixtureServer, evalToWire } from './support/fixture-server.js';
 import { trendRoutes } from '../api/routes/trends.js';
-import type { TrendDetailResponse } from './support/api-responses.js';
+import type { ErrorResponse, TrendDetailResponse } from './support/api-responses.js';
 import { recentEvalNanos } from './support/fixtures.js';
 import { skipRetryBackoff } from './support/skip-retry-backoff.js';
-import { DEFAULT_TREND_BUCKETS, MAX_TREND_BUCKETS, MIN_TREND_BUCKETS } from '../lib/constants.js';
+import { DEFAULT_TREND_BUCKETS, ErrorMessage, MAX_TREND_BUCKETS, MIN_TREND_BUCKETS } from '../lib/constants.js';
 import { HttpStatus } from '../lib/http-constants.js';
+import { INVALID_PERIOD_MESSAGE } from '../lib/periods.js';
 
 const fixture = installFixtureServer();
 
@@ -55,21 +56,32 @@ describe('GET /trends/:name', () => {
   it('returns 404 for unknown metric', async () => {
     const res = await trendRoutes.request('/trends/nonexistent?period=7d');
     expect(res.status).toBe(HttpStatus.NotFound);
+    expect((await res.json<ErrorResponse>()).error).toContain('nonexistent');
   });
 
   it('returns 400 for invalid period', async () => {
     const res = await trendRoutes.request(`/trends/${METRIC}?period=99d`);
     expect(res.status).toBe(HttpStatus.BadRequest);
+    expect((await res.json<ErrorResponse>()).error).toBe(INVALID_PERIOD_MESSAGE);
   });
 
-  it('returns 400 for invalid buckets', async () => {
-    const res = await trendRoutes.request(`/trends/${METRIC}?period=7d&buckets=2`);
+  it.each(['abc', MIN_TREND_BUCKETS - 1, MAX_TREND_BUCKETS + 1])('returns 400 for buckets=%s', async (buckets) => {
+    const res = await trendRoutes.request(`/trends/${METRIC}?period=7d&buckets=${buckets}`);
     expect(res.status).toBe(HttpStatus.BadRequest);
+    expect((await res.json<ErrorResponse>()).error).toBe(ErrorMessage.InvalidBuckets);
   });
 
-  it('returns 400 for buckets > 30', async () => {
-    const res = await trendRoutes.request(`/trends/${METRIC}?period=7d&buckets=31`);
-    expect(res.status).toBe(HttpStatus.BadRequest);
+  it('defaults period and buckets when neither is given', async () => {
+    const res = await trendRoutes.request(`/trends/${METRIC}`);
+    expect(res.status).toBe(HttpStatus.Ok);
+    expect(await res.json<TrendDetailResponse>()).toMatchObject({
+      metric: METRIC, period: '7d', bucketCount: DEFAULT_TREND_BUCKETS,
+    });
+  });
+
+  it('accepts a 24h period', async () => {
+    const res = await trendRoutes.request(`/trends/${METRIC}?period=24h&buckets=5`);
+    expect(res.status).toBe(HttpStatus.Ok);
   });
 
   it('returns 200 with expected response shape', async () => {

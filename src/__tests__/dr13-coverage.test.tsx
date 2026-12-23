@@ -1,6 +1,5 @@
 /**
- * DR13: Test coverage for TrendChart, TrendSeries, Sparkline, role views, API route validation.
- * Resolves backlog item DR13.
+ * Component tests for Sparkline, TrendChart, TrendSeries and the role views.
  */
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
@@ -10,15 +9,17 @@ import { TrendSeries } from '../components/TrendSeries.js';
 import { AuditorView } from '../components/views/AuditorView.js';
 import { ExecutiveView } from '../components/views/ExecutiveView.js';
 import { OperatorView } from '../components/views/OperatorView.js';
-import type { MetricTrend, MetricDynamics, ExecutiveView as ExecutiveViewType } from '../types.js';
+import type {
+  AuditorView as AuditorViewType,
+  ExecutiveView as ExecutiveViewType,
+  MetricDynamics,
+  MetricTrend,
+  OperatorView as OperatorViewType,
+  TriggeredAlert,
+} from '../types.js';
 import type { TrendBucket } from '../api/aggregates/trend.js';
-import type { ErrorResponse, TrendDetailResponse } from './support/api-responses.js';
-import { installFixtureServer } from './support/fixture-server.js';
 import { defined } from './support/defined.js';
-import { TIME_MS } from '../lib/constants.js';
-import { HttpStatus } from '../lib/http-constants.js';
-
-// Note: ResizeObserver stub is installed globally in setup.ts
+import { makeMetricResult } from './support/fixtures.js';
 
 function makeTrend(overrides: Partial<MetricTrend> = {}): MetricTrend {
   return {
@@ -57,7 +58,6 @@ function makeTrendBucket(overrides: Partial<TrendBucket> = {}): TrendBucket {
   };
 }
 
-
 const RISING_SCORES = [0.5, 0.7, 0.9];
 const SCORES_WITH_GAP = [0.5, null, 0.9];
 const SCORE_PAIR = [0.5, 0.7];
@@ -68,6 +68,10 @@ const SPARKLINE_EMPTY_CASES: Array<{ label: string; data: Array<number | null> }
   { label: 'only 1 of multiple finite', data: [NaN, Infinity, 0.5] },
 ];
 
+function polylinePoints(container: HTMLElement): string[] {
+  return defined(defined(container.querySelector('svg polyline')).getAttribute('points')).split(' ');
+}
+
 describe('Sparkline', () => {
   it.each(SPARKLINE_EMPTY_CASES)('renders null for $label', ({ data }) => {
     const { container } = render(<Sparkline data={data} />);
@@ -76,21 +80,13 @@ describe('Sparkline', () => {
 
   it('renders SVG with polyline when 2+ valid values', () => {
     const { container } = render(<Sparkline data={RISING_SCORES} />);
-    const svg = container.querySelector('svg');
-    expect(svg).not.toBeNull();
-    const polyline = container.querySelector('polyline');
-    expect(polyline).not.toBeNull();
-    const points = defined(polyline).getAttribute('points');
-    expect(points).toBeTruthy();
-    expect(defined(points).split(' ')).toHaveLength(RISING_SCORES.length);
+    expect(polylinePoints(container)).toHaveLength(RISING_SCORES.length);
   });
 
   it('handles null gaps — excludes them from polyline points', () => {
     const { container } = render(<Sparkline data={SCORES_WITH_GAP} />);
-    const polyline = container.querySelector('polyline');
-    expect(polyline).not.toBeNull();
     // Only 2 valid values, so polyline has 2 points
-    expect(defined(defined(polyline).getAttribute('points')).split(' ')).toHaveLength(2);
+    expect(polylinePoints(container)).toHaveLength(2);
   });
 
   it('uses custom label as aria-label', () => {
@@ -117,12 +113,7 @@ describe('Sparkline', () => {
   });
 });
 
-
-// Pinned epoch for all time-relative assertions in this describe block
 const PINNED_NOW = new Date('2026-02-22T12:00:00.000Z');
-const HOURS_UNTIL_BREACH = 25;
-const MINUTES_UNTIL_BREACH = 30;
-const DAYS_UNTIL_BREACH = 3;
 
 describe('TrendChart', () => {
   beforeEach(() => {
@@ -143,11 +134,8 @@ describe('TrendChart', () => {
     expect(screen.getByLabelText('Trend chart for relevance')).toBeInTheDocument();
   });
 
-  it('shows projection data when dynamics.velocity is non-zero', () => {
-    const trend = makeTrend();
-    const dynamics = makeDynamics({ velocity: 0.05 });
-    render(<TrendChart trend={trend} dynamics={dynamics} metricName="relevance" />);
-    // velocity is shown in the dynamics section
+  it('shows velocity and acceleration when dynamics provided', () => {
+    render(<TrendChart trend={makeTrend()} dynamics={makeDynamics()} metricName="relevance" />);
     expect(screen.getByText('Velocity:')).toBeInTheDocument();
     expect(screen.getByText('Acceleration:')).toBeInTheDocument();
   });
@@ -165,52 +153,15 @@ describe('TrendChart', () => {
     expect(screen.queryByText('Breach in:')).toBeNull();
   });
 
-  it('shows breach time when projectedBreachTime is provided', () => {
-    // Project breach 25h from pinned now — renders as "25.0h"
-    const futureIso = new Date(PINNED_NOW.getTime() + HOURS_UNTIL_BREACH * TIME_MS.HOUR).toISOString();
-    const dynamics = makeDynamics({
-      velocity: 0.05,
-      projectedBreachTime: futureIso,
-      projectedStatus: 'warning',
-    });
-    render(<TrendChart trend={makeTrend()} dynamics={dynamics} metricName="relevance" />);
+  it.each([
+    { label: 'hours when under 2 days away', projectedBreachTime: '2026-02-23T13:00:00Z', expected: '25.0h' },
+    { label: '"threshold exceeded" when past', projectedBreachTime: '2026-02-22T11:00:00Z', expected: 'threshold exceeded' },
+    { label: 'minutes when under 1 hour away', projectedBreachTime: '2026-02-22T12:30:00Z', expected: '30m' },
+    { label: 'days when 2 or more days away', projectedBreachTime: '2026-02-25T12:00:00Z', expected: '3.0d' },
+  ])('shows breach time as $label', ({ projectedBreachTime, expected }) => {
+    render(<TrendChart trend={makeTrend()} dynamics={makeDynamics({ projectedBreachTime })} metricName="relevance" />);
     expect(screen.getByText('Breach in:')).toBeInTheDocument();
-    expect(screen.getByText(`${HOURS_UNTIL_BREACH}.0h`)).toBeInTheDocument();
-  });
-
-  it('shows "threshold exceeded" for breach in the past', () => {
-    const pastIso = new Date(PINNED_NOW.getTime() - TIME_MS.HOUR).toISOString();
-    const dynamics = makeDynamics({
-      velocity: 0.05,
-      projectedBreachTime: pastIso,
-      projectedStatus: 'critical',
-    });
-    render(<TrendChart trend={makeTrend()} dynamics={dynamics} metricName="relevance" />);
-    expect(screen.getByText('threshold exceeded')).toBeInTheDocument();
-  });
-
-  it('shows breach in minutes for sub-1h breach', () => {
-    // 30 minutes from pinned now → "30m"
-    const futureIso = new Date(PINNED_NOW.getTime() + MINUTES_UNTIL_BREACH * TIME_MS.MINUTE).toISOString();
-    const dynamics = makeDynamics({
-      velocity: 0.05,
-      projectedBreachTime: futureIso,
-      projectedStatus: 'warning',
-    });
-    render(<TrendChart trend={makeTrend()} dynamics={dynamics} metricName="relevance" />);
-    expect(screen.getByText(`${MINUTES_UNTIL_BREACH}m`)).toBeInTheDocument();
-  });
-
-  it('shows breach in days for 2d+ breach', () => {
-    // 3 days from pinned now → "3.0d"
-    const futureIso = new Date(PINNED_NOW.getTime() + DAYS_UNTIL_BREACH * TIME_MS.DAY).toISOString();
-    const dynamics = makeDynamics({
-      velocity: 0.05,
-      projectedBreachTime: futureIso,
-      projectedStatus: 'warning',
-    });
-    render(<TrendChart trend={makeTrend()} dynamics={dynamics} metricName="relevance" />);
-    expect(screen.getByText(`${DAYS_UNTIL_BREACH}.0d`)).toBeInTheDocument();
+    expect(screen.getByText(expected)).toBeInTheDocument();
   });
 
   it('shows confidence percentage', () => {
@@ -219,31 +170,25 @@ describe('TrendChart', () => {
     expect(screen.getByText('75%')).toBeInTheDocument();
   });
 
-  // Y-domain: when previousValue === currentValue, yPad falls back to 0.05 (TrendChart.tsx:86)
-  // This must render the chart container, not the "Insufficient data" fallback
+  // Zero extent, so the y-domain padding falls back to CHART_Y_PAD_MIN
   it('renders chart (not empty state) when previous and current values are equal (flat trend)', () => {
     const flatTrend = makeTrend({ previousValue: 0.8, currentValue: 0.8, delta: 0 });
     render(<TrendChart trend={flatTrend} metricName="relevance" />);
     expect(screen.getByLabelText('Trend chart for relevance')).toBeInTheDocument();
-    expect(screen.queryByText('No trend data available')).toBeNull();
-    expect(screen.queryByText('Insufficient data')).toBeNull();
   });
 
-  // Y-domain: chart handles threshold values in domain calculation
-  it('renders without error when warningThreshold and criticalThreshold provided', () => {
-    expect(() =>
-      render(
-        <TrendChart
-          trend={makeTrend()}
-          warningThreshold={0.7}
-          criticalThreshold={0.5}
-          metricName="relevance"
-        />,
-      ),
-    ).not.toThrow();
+  it('renders chart when warningThreshold and criticalThreshold provided', () => {
+    render(
+      <TrendChart
+        trend={makeTrend()}
+        warningThreshold={0.7}
+        criticalThreshold={0.5}
+        metricName="relevance"
+      />,
+    );
+    expect(screen.getByLabelText('Trend chart for relevance')).toBeInTheDocument();
   });
 });
-
 
 describe('TrendSeries', () => {
   it('renders empty state when data is empty array', () => {
@@ -252,7 +197,7 @@ describe('TrendSeries', () => {
   });
 
   it('renders "no scored evaluations" when all avg values are null', () => {
-    const buckets: TrendBucket[] = [
+    const buckets = [
       makeTrendBucket({ avg: null, percentiles: undefined }),
       makeTrendBucket({ avg: null, percentiles: undefined }),
     ];
@@ -261,7 +206,7 @@ describe('TrendSeries', () => {
   });
 
   it('renders chart container when data has valid avg values', () => {
-    const buckets: TrendBucket[] = [
+    const buckets = [
       makeTrendBucket({ startTime: '2026-02-20T00:00:00Z', endTime: '2026-02-21T00:00:00Z', avg: 0.82 }),
       makeTrendBucket({ startTime: '2026-02-21T00:00:00Z', endTime: '2026-02-22T00:00:00Z', avg: 0.85 }),
     ];
@@ -270,7 +215,7 @@ describe('TrendSeries', () => {
   });
 
   it('renders legend row with avg, p50, p10-p90 labels', () => {
-    const buckets: TrendBucket[] = [
+    const buckets = [
       makeTrendBucket({ avg: 0.82 }),
       makeTrendBucket({ avg: 0.85 }),
     ];
@@ -280,66 +225,49 @@ describe('TrendSeries', () => {
     expect(container.textContent).toContain('p10-p90');
   });
 
-  it('handles single-day span without error', () => {
-    const now = new Date('2026-02-22T12:00:00Z');
-    const halfDayMs = TIME_MS.DAY / 2;
-    const buckets: TrendBucket[] = [
-      makeTrendBucket({
-        startTime: new Date(now.getTime() - halfDayMs).toISOString(),
-        endTime: now.toISOString(),
-        avg: 0.82,
-      }),
-      makeTrendBucket({
-        startTime: now.toISOString(),
-        endTime: new Date(now.getTime() + halfDayMs).toISOString(),
-        avg: 0.84,
-      }),
+  it('renders chart for a single-day span', () => {
+    const buckets = [
+      makeTrendBucket({ startTime: '2026-02-22T00:00:00Z', endTime: '2026-02-22T12:00:00Z' }),
+      makeTrendBucket({ startTime: '2026-02-22T12:00:00Z', endTime: '2026-02-23T00:00:00Z', avg: 0.84 }),
     ];
-    expect(() => render(<TrendSeries data={buckets} metricName="relevance" />)).not.toThrow();
+    render(<TrendSeries data={buckets} metricName="relevance" />);
+    expect(screen.getByLabelText('Time series trend for relevance')).toBeInTheDocument();
   });
 });
 
-
-function makeMetricResult(name: string, displayName: string, status: 'healthy' | 'warning' | 'critical' | 'no_data' = 'healthy') {
+function makeAlert(overrides: Partial<TriggeredAlert & { metricName: string }> = {}): TriggeredAlert & { metricName: string } {
   return {
-    name,
-    displayName,
-    status,
-    sampleCount: 10,
-    values: { avg: 0.88, min: 0.70, max: 0.95, count: 10, p50: 0.88, p95: 0.93, p99: 0.95 },
-    alerts: [] as Array<{ severity: 'warning' | 'critical'; message: string; aggregation: 'avg'; threshold: number; actualValue: number; direction: 'below' | 'above' }>,
+    severity: 'warning',
+    message: 'Relevance below threshold',
+    aggregation: 'avg',
+    threshold: 0.8,
+    actualValue: 0.75,
+    direction: 'below',
+    metricName: 'relevance',
+    ...overrides,
   };
 }
 
 describe('AuditorView', () => {
-  function makeAuditorData() {
+  function makeAuditorData(): AuditorViewType {
     return {
-      role: 'auditor' as const,
+      role: 'auditor',
       totalEvaluationCount: 150,
-      metrics: [makeMetricResult('relevance', 'Relevance')],
-      alerts: [
-        { severity: 'warning' as const, message: 'Relevance degrading', aggregation: 'avg' as const,
-          threshold: 0.8, actualValue: 0.79, direction: 'below' as const, metricName: 'relevance' },
-      ],
+      metrics: [makeMetricResult()],
+      alerts: [makeAlert()],
       timestamp: '2026-02-22T12:00:00Z',
       slaCompliance: [],
     };
   }
 
   it('renders total evaluation count', () => {
-    const { container } = render(<AuditorView data={makeAuditorData()} />);
-    // The 150 count appears in the first stats card
-    const countCards = container.querySelectorAll('.card');
-    const texts = Array.from(countCards).map(el => el.textContent);
-    expect(texts.some(t => t.includes('150'))).toBe(true);
+    render(<AuditorView data={makeAuditorData()} />);
+    expect(screen.getByText('Total Evaluations').parentElement).toHaveTextContent(/^150\s*Total Evaluations$/);
   });
 
   it('renders metrics count as 1', () => {
-    const { container } = render(<AuditorView data={makeAuditorData()} />);
-    // stats cards: 150 (total), 1 (metrics), 1 (alerts)
-    const cardTexts = Array.from(container.querySelectorAll('.card')).map(el => el.textContent);
-    // At least one card shows "1" and "Metrics"
-    expect(cardTexts.some(t => t.includes('Metrics') && t.includes('1'))).toBe(true);
+    render(<AuditorView data={makeAuditorData()} />);
+    expect(screen.getByText('Metrics').parentElement).toHaveTextContent(/^1\s*Metrics$/);
   });
 
   it('shows All Metrics section', () => {
@@ -389,8 +317,8 @@ describe('ExecutiveView', () => {
   it('renders top issues when present', () => {
     render(<ExecutiveView data={makeExecutiveData()} />);
     expect(screen.getByText('Top Issues')).toBeInTheDocument();
-    // "Hallucination Rate" appears in both top issues and metric statuses
-    expect(screen.getAllByText('Hallucination Rate').length).toBeGreaterThanOrEqual(1);
+    // Once in top issues, once in metric statuses
+    expect(screen.getAllByText('Hallucination Rate')).toHaveLength(2);
   });
 
   it('renders metric statuses', () => {
@@ -422,27 +350,21 @@ describe('ExecutiveView', () => {
       topIssues: [{ name: 'relevance', displayName: 'Relevance', status: 'warning', alertCount: 1 }],
     };
     render(<ExecutiveView data={data} />);
-    // "1 alert" (no 's')
-    const listItems = screen.getAllByRole('listitem');
-    expect(listItems.some(li => li.textContent.includes('1 alert') && !li.textContent.includes('alerts'))).toBe(true);
+    expect(screen.getByText(/\b1 alert$/)).toBeInTheDocument();
   });
 });
 
 describe('OperatorView', () => {
-  function makeTrendForOperator(): MetricTrend {
-    return { direction: 'degrading', delta: -0.05, previousValue: 0.85, currentValue: 0.80, percentChange: -5.88, aggregation: 'avg' };
-  }
-
-  function makeOperatorData() {
+  function makeOperatorData(): OperatorViewType {
     return {
-      role: 'operator' as const,
-      overallStatus: 'warning' as const,
-      prioritizedAlerts: [
-        { severity: 'warning' as const, message: 'Relevance below threshold', aggregation: 'avg' as const,
-          threshold: 0.8, actualValue: 0.75, direction: 'below' as const, metricName: 'relevance' },
-      ],
+      role: 'operator',
+      overallStatus: 'warning',
+      prioritizedAlerts: [makeAlert()],
       degradingTrends: [
-        { metricName: 'relevance', trend: makeTrendForOperator() },
+        {
+          metricName: 'relevance',
+          trend: makeTrend({ direction: 'degrading', delta: -0.05, previousValue: 0.85, currentValue: 0.80, percentChange: -5.88 }),
+        },
       ],
       alertingMetrics: [],
     };
@@ -476,8 +398,8 @@ describe('OperatorView', () => {
     const data = {
       ...makeOperatorData(),
       prioritizedAlerts: [
-        { severity: 'warning' as const, message: 'Alert 1', aggregation: 'avg' as const, threshold: 0.8, actualValue: 0.75, direction: 'below' as const, metricName: 'relevance' },
-        { severity: 'critical' as const, message: 'Alert 2', aggregation: 'avg' as const, threshold: 0.5, actualValue: 0.3, direction: 'below' as const, metricName: 'faithfulness' },
+        makeAlert({ message: 'Alert 1' }),
+        makeAlert({ message: 'Alert 2', severity: 'critical', metricName: 'faithfulness' }),
       ],
     };
     render(<OperatorView data={data} />);
@@ -489,59 +411,4 @@ describe('OperatorView', () => {
     render(<OperatorView data={data} />);
     expect(screen.queryByText('All Clear')).toBeNull();
   });
-});
-
-
-describe('trends API route validation', () => {
-  // The real route, data-loader and parent computations, against a fixture
-  // server that serves no evaluations.
-  installFixtureServer();
-
-  async function loadTrendRoutes() {
-    const { trendRoutes } = await import('../api/routes/trends.js');
-    return trendRoutes;
-  }
-
-  it('returns 404 for unknown metric', async () => {
-    const app = await loadTrendRoutes();
-    const res = await app.request('/trends/nonexistent-metric');
-    expect(res.status).toBe(HttpStatus.NotFound);
-    const body = await res.json<ErrorResponse>();
-    expect(body.error).toContain('nonexistent-metric');
-  });
-
-  it('returns 400 for invalid period param', async () => {
-    const app = await loadTrendRoutes();
-    const res = await app.request('/trends/relevance?period=invalid');
-    expect(res.status).toBe(HttpStatus.BadRequest);
-    const body = await res.json<ErrorResponse>();
-    expect(body.error).toContain('Invalid period');
-  });
-
-  it.each([
-    { label: 'non-integer', buckets: 'abc' },
-    { label: 'below minimum (< 3)', buckets: '2' },
-    { label: 'above maximum (> 30)', buckets: '31' },
-  ])('returns 400 for buckets $label', async ({ buckets }) => {
-    const app = await loadTrendRoutes();
-    const res = await app.request(`/trends/relevance?period=7d&buckets=${buckets}`);
-    expect(res.status).toBe(HttpStatus.BadRequest);
-    const body = await res.json<ErrorResponse>();
-    expect(body.error).toContain('Invalid buckets');
-  });
-
-  it('returns 200 for valid known metric and default params', async () => {
-    const app = await loadTrendRoutes();
-    const res = await app.request('/trends/relevance');
-    expect(res.status).toBe(HttpStatus.Ok);
-    const body = await res.json<TrendDetailResponse>();
-    expect(body.metric).toBe('relevance');
-  });
-
-  it('returns 200 for valid period and buckets', async () => {
-    const app = await loadTrendRoutes();
-    const res = await app.request('/trends/relevance?period=24h&buckets=5');
-    expect(res.status).toBe(HttpStatus.Ok);
-  });
-
 });
