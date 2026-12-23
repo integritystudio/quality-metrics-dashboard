@@ -11,6 +11,12 @@ Open items from code reviews and deferred work.
 | DASH-SYNC-90D-PERIOD | Write the `90d` KV entries and lift the header's 90d data gate | P3 | `'90d'` is a full period in code, but the parent's `kv-sync` Workflow caps `maxDays` at 30, so no `:90d` entry exists and `DATA_GATED_PERIOD` hides the button. Split out of DASH-LINT-PARENT-PARITY on 2026-10-21. Source: session 2026-10-18 |
 | DASH-ROUTING-TELEMETRY-WRITER | Build the writer behind the Routing telemetry page | P3 | The page, hook, route and schema exist, but nothing writes their KV key, so the page is always empty. Source: session 2026-12-22 |
 | DASH-AGENT-DETAIL-UI | Design and build the UI for `/api/agents/detail/:agentId` | P3 | The KV sync writes the data and the Worker serves it, but no page reads it. Source: session 2026-12-22 |
+| DEVAPI-DEGRADATION-DRIFT | Make the dev `/api/degradation-signals` match what the KV sync writes | P3 | The dev route has its own bucketing: other row dates, no axis narrowing, more metrics. Source: /simplify src/api 2026-12-22 |
+| DEVAPI-AGENTS-PERIOD-CUT | Cut the dev `/api/agents` spans at the period's start | P3 | The read starts at midnight UTC and only the KV writer trims it to the exact instant. Source: /simplify src/api 2026-12-22 |
+| DEVAPI-SESSION-SPANS-TWO-LOADERS | Read a session's spans through one loader that reports truncation | P3 | The dev `/api/agents/:sessionId` routes stop at 500 spans with no signal. Source: /simplify src/api 2026-12-22 |
+| DEVAPI-SESSION-WINDOW-LOCAL-DATE | Stop using the local date as a UTC date in the dev `/api/sessions/:sessionId` | P3 | On evenings west of UTC the default window misses the newest spans. Source: /simplify src/api 2026-12-22 |
+| DEVAPI-AGENTS-EVAL-FANOUT | Investigate one evaluations read for the dev `/api/agents` | P3 | It sends one request per trace, up to 1,000 a page load, against the org's API quota. Source: /simplify src/api 2026-12-22 |
+| COMPLIANCE-SLA-ALWAYS-EMPTY | Configure SLAs or drop the SLA results | P3 | No SLA is passed to the dashboard summary, so `results` is always empty; the dev route still reads every evaluation. Source: /simplify src/api 2026-12-22 |
 
 **DASH-SYNC-90D-PERIOD.** `DEFAULT_LOOKBACK_90D` is `PERIOD_MS['90d']`: `'90d'` is a full period
 (`PERIOD_KEYS`, `VALID_PERIODS`, `PERIOD_MS`, the header selector, shortcut `4`, and the Workflow's
@@ -99,6 +105,69 @@ Acceptance: an agreed design; a page reached from the Agents page, with links to
 Zod schema for the payload shared by the writer, Worker and hook; the same route in the dev API; and unit
 and e2e tests that include the 404 state.
 
+**DEVAPI-DEGRADATION-DRIFT.** `routes/quality.ts` says it mirrors the KV-backed Worker route, but buckets the
+rows itself. The KV sync takes its buckets from `computeTrend` (`trendEntry`, then `degradationEntries`, in
+`src/api/aggregates/evaluation-entries.ts`).
+
+- **Row date:** the dev route uses the row's `timestamp`; the sync uses `evaluationTurnMs`. A judge row is dated
+  when the judge finished, which can be days after its turn.
+- **Axis:** the sync narrows it when the data is concentrated; the dev route never does.
+- **Metrics:** the sync covers `QUALITY_METRICS` only; the dev route covers every evaluation name in the window.
+- Both use 10 buckets today, but from two constants (`DEFAULT_BIN_COUNT`, `DEFAULT_TREND_BUCKETS`).
+- **Option:** feed `prepareDegradationInput(name, computeTrend(...).buckets)` to `finishDegradationSignals`, for
+  configured metrics only. Production also carries breach counts between runs; the dev route has no history.
+
+Acceptance: one fixture through the dev route and the sync's builders gives the same signals from an empty
+breach history, and the KV values do not change.
+
+**DEVAPI-AGENTS-PERIOD-CUT.** The cloud read rounds its start down to midnight UTC (`setDateWindow` in the
+parent's `src/backends/cloud.ts`). `agentStatsEntry` then drops spans that start before `windowStart`; the dev
+route calls `computeAgentStats` without that cut, so earlier spans count in its invocations, errors and sessions.
+
+- **Option:** move the filter into `computeAgentStats`, which already computes the window. The KV bytes stay the
+  same, since the same filter runs one call deeper.
+
+Acceptance: a span between midnight and `windowStart` is left out on both paths, with a test, and
+`agent-stats-parity.test.ts` passes.
+
+**DEVAPI-SESSION-SPANS-TWO-LOADERS.** `loadTracesBySessionId` (`data-loader.ts`) stops at `LIMIT_TRACES` (500)
+and says nothing, so the dev `/api/agents/:sessionId` and `/graph` can show a partial workflow graph.
+`loadSessionSpans` (`routes/sessions.ts`) reads up to the parent's query cap and returns `truncated`.
+
+- **Option:** one loader in `data-loader.ts` returning `{ spans, truncated }`, sharing its read-one-past-the-limit
+  step with `loadEvaluationsBySessionId`. Decide whether the agent routes should show the flag.
+
+Acceptance: both session views read the same spans, and a test covers a session of more than 500.
+
+**DEVAPI-SESSION-WINDOW-LOCAL-DATE.** Without date params, `loadSessionSpans` names today with
+`formatISO(now, { representation: 'date' })`, the machine's local date, and `toIsoWindowBound` reads it as a UTC
+day. West of UTC in the evening that day has already ended in UTC. Logs and evaluations in the same response use
+`lookbackRange`, so they do include the newest rows.
+
+- **Option:** use the loaders' `isoQueryWindow` defaults. Best done with DEVAPI-SESSION-SPANS-TWO-LOADERS.
+
+Acceptance: a test with a clock past midnight UTC and a timezone west of it returns that day's spans.
+
+**DEVAPI-AGENTS-EVAL-FANOUT.** The dev `/api/agents` reads up to 1,000 agent spans, then calls
+`loadEvaluationsByTraceIds`, which sends one `/v1/evaluations` request per distinct trace, 10 at a time.
+`obtool-api` reads count towards the org's quota.
+
+- **Option:** one read of the whole window; `computeAgentStats` accepts evaluations on other traces.
+- **Check first:** measure both on real data. A window read pages 1,000 rows at a time, so it can be slower when
+  few traces have agents. Row order would change, which can reorder `evalSummary`; and a failed read would
+  return a 500, where a failed trace is silently skipped today.
+
+Acceptance: the request count and load time of both approaches are recorded for 7d and 30d, and the better one kept.
+
+**COMPLIANCE-SLA-ALWAYS-EMPTY.** `computeDashboardSummary` fills `slaCompliance` only when given `slas`, and
+neither the dev route nor the KV sync passes any. So `/api/compliance/sla` always answers no results with
+`noSLAsConfigured: true`, in production too. The dev route reads up to 100,000 evaluations to find that out.
+
+- **Decide first** whether SLAs are planned. If so, settle where an org's SLAs are stored and pass them in both
+  paths. If not, remove the route, the SLA table and its hook.
+
+Acceptance: the page shows results for an org with a configured SLA, or the SLA code is gone.
+
 ### API client
 
 No open items.
@@ -121,7 +190,31 @@ No open items.
 
 ### Consolidation
 
-No open items.
+| ID | Title | Priority | Notes |
+|----|-------|----------|-------|
+| KV-KEY-BUILDERS-SHARED | Name every KV key once, for its writer and the Worker | P3 | `worker-contract.ts` holds only some of the key families. Source: /simplify src/api 2026-12-22 |
+| CORRELATION-RANKS-PER-PAIR | Rank each metric's scores once in the correlation matrix | P3 | The fix is in the parent's `qfe-correlation.ts`. Source: /simplify src/api 2026-12-22 |
+
+**KV-KEY-BUILDERS-SHARED.** `src/lib/worker-contract.ts` holds the `metric:`, `trend:`, `meta:agents:` and
+degradation keys. The rest are typed out in both the writer (`src/api/aggregates/`) and `worker/index.ts`:
+`dashboard:`, `correlations:`, `coverage:`, `pipeline:`, `metric:evaluations:`, `session:`, `agent:`, `trace:`,
+`evaluations:trace:` and `meta:calibration`. Renaming one side still typechecks, and the Worker then answers with
+empty data or a 404.
+
+- **Option:** key-building functions in `worker-contract.ts`, called from both sides. Keep re-exports where the
+  parent's Workflows import a name today.
+- This changes the production Worker, not only the dev server.
+
+Acceptance: no KV key literal is left in `worker/index.ts` or `src/api/aggregates/`, and every key string is unchanged.
+
+**CORRELATION-RANKS-PER-PAIR.** `computeSpearmanR` sorts and ranks both series for every pair of metrics, so 14
+metrics mean 91 pairs and 182 sorts per period. `computeCorrelations` runs it hourly in the KV sync.
+
+- **Measure first:** the cost is counted from the code, not timed. If it is small in a real run, close this.
+- **Option:** sort each series once, and rank each pair's shared length from that order. Only lag 0 is needed here;
+  keep the current path for shifted series.
+
+Acceptance: a measured saving, and the `correlations:` KV values unchanged byte for byte.
 
 Completed items are migrated to [docs/changelog/](changelog/) — most recently
 [v3.0.14](changelog/3.0.14/CHANGELOG.md) (2026-11-22).
