@@ -14,13 +14,12 @@ import type { CoverageResponse } from '../hooks/useCoverage.js';
 import { CoveragePage } from '../pages/CoveragePage.js';
 import { CoverageGrid } from '../components/CoverageGrid.js';
 import { RoleSelector } from '../components/RoleSelector.js';
-import { TEST_ACCESS_TOKEN, expectBearerToken, stubFetch } from './support/query-harness.js';
+import { TEST_ACCESS_TOKEN, expectBearerToken, jsonResponse, stubFetch } from './support/query-harness.js';
 import {
   PAGE_SHELL_ERROR_HEADING, PAGE_SHELL_SKELETON_SELECTOR, SERVER_ERROR_BODY, SERVER_ERROR_STATUS, apiErrorMessage,
   renderPage, stubPendingFetch,
 } from './support/page-harness.js';
 import { defined } from './support/defined.js';
-import { CONTENT_TYPE_HEADER, ContentType } from '../lib/http-constants.js';
 
 // jsdom + React cold-start can exceed the default 5000ms on the first render test.
 const TEST_TIMEOUT_MS = 30_000;
@@ -62,7 +61,7 @@ function makeResponse(matrix: CoverageMatrix = makeMatrix()): CoverageResponse {
 /** Answer each coverage URL with its own matrix, so a requery shows which one the page rendered. */
 function stubCoverageByUrl(bodies: Record<string, CoverageResponse>) {
   const fetchSpy = vi.fn((url: string, _init?: RequestInit) =>
-    Promise.resolve(new Response(JSON.stringify(bodies[url]), { headers: { [CONTENT_TYPE_HEADER]: ContentType.Json } })),
+    Promise.resolve(jsonResponse(bodies[url])),
   );
   vi.stubGlobal('fetch', fetchSpy);
   return fetchSpy;

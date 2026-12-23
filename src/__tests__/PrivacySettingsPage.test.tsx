@@ -2,12 +2,12 @@
  * PrivacySettingsPage against the real useApiQuery + react-query + apiFetch stack, with `fetch`
  * answering `/api/org/privacy` as the Worker would: the synced status, or 404 before a sync.
  */
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { PrivacySettingsPage } from '../pages/PrivacySettingsPage.js';
 import { PRIVACY_API_PATH, PRIVACY_CATEGORY_API_PATH, type PrivacyStatus } from '../lib/validation/privacy-schemas.js';
-import { TEST_ACCESS_TOKEN, makeQueryWrapper } from './support/query-harness.js';
-import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../lib/http-constants.js';
+import { TEST_ACCESS_TOKEN, jsonResponse, makeQueryWrapper } from './support/query-harness.js';
+import { HttpStatus } from '../lib/http-constants.js';
 import { WORKER_ERR_NO_PRIVACY_DATA } from '../lib/worker-contract.js';
 
 const getAccessToken = () => Promise.resolve(TEST_ACCESS_TOKEN);
@@ -33,7 +33,7 @@ const STATUS: PrivacyStatus = {
 
 function answer(status: number, body: unknown) {
   vi.stubGlobal('fetch', (url: string) => Promise.resolve(url === PRIVACY_API_PATH
-    ? new Response(JSON.stringify(body), { status, headers: { [CONTENT_TYPE_HEADER]: ContentType.Json } })
+    ? jsonResponse(body, status)
     : new Response(null, { status: HttpStatus.NotFound })));
 }
 
@@ -41,10 +41,6 @@ function renderPage() {
   const { wrapper } = makeQueryWrapper();
   return render(<PrivacySettingsPage />, { wrapper });
 }
-
-afterEach(() => {
-  vi.restoreAllMocks();
-});
 
 describe('PrivacySettingsPage', () => {
   it('shows the level, the categories turned off and who changed them', async () => {
@@ -86,9 +82,7 @@ describe('turning a category off or on', () => {
     vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
       const isPut = init?.method === 'PUT';
       if (isPut) puts.push({ url, body: JSON.parse(init.body as string) as unknown });
-      return Promise.resolve(new Response(JSON.stringify(isPut ? reply : STATUS), {
-        status: isPut ? status : HttpStatus.Ok, headers: { [CONTENT_TYPE_HEADER]: ContentType.Json },
-      }));
+      return Promise.resolve(jsonResponse(isPut ? reply : STATUS, isPut ? status : HttpStatus.Ok));
     });
     return puts;
   }

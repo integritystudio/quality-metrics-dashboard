@@ -17,6 +17,7 @@ import { CalibrationProvider } from '../contexts/CalibrationContext.js';
 import { RequireAuth } from '../components/RequireAuth.js';
 import { WORKER_ERR_NO_ORG } from '../lib/worker-contract.js';
 import { LANDING_SIGN_IN_URL } from '../lib/constants.js';
+import { jsonResponse } from './support/query-harness.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
 const mockLogout = vi.fn();
@@ -38,14 +39,10 @@ const DASHBOARD_TEXT = 'dashboard content';
 
 type FetchCall = [string, RequestInit | undefined];
 
-function json(body: unknown, status: number): Promise<Response> {
-  return Promise.resolve(new Response(JSON.stringify(body), { status }));
-}
-
 /** Answers /api/me with `me`, and every other route with an empty 404. */
-function stubFetch(me: () => Promise<Response>): ReturnType<typeof vi.fn> {
+function stubFetch(me: () => Response): ReturnType<typeof vi.fn> {
   const fetchSpy = vi.fn().mockImplementation((url: string) =>
-    url === ME_URL ? me() : json({ error: 'No calibration data available' }, HttpStatus.NotFound));
+    Promise.resolve(url === ME_URL ? me() : jsonResponse({ error: 'No calibration data available' }, HttpStatus.NotFound)));
   vi.stubGlobal('fetch', fetchSpy);
   return fetchSpy;
 }
@@ -80,7 +77,7 @@ beforeEach(() => {
 
 describe('a signed-in user with no organization', () => {
   it('sees the no-organization page, with the way to get one, and is not sent to /login', async () => {
-    stubFetch(() => json({ error: WORKER_ERR_NO_ORG }, HttpStatus.Forbidden));
+    stubFetch(() => jsonResponse({ error: WORKER_ERR_NO_ORG }, HttpStatus.Forbidden));
     const { scope, location } = renderApp();
 
     await waitFor(() => {
@@ -92,7 +89,7 @@ describe('a signed-in user with no organization', () => {
   });
 
   it('requests nothing but /api/me: no calibration read, no login event', async () => {
-    const fetchSpy = stubFetch(() => json({ error: WORKER_ERR_NO_ORG }, HttpStatus.Forbidden));
+    const fetchSpy = stubFetch(() => jsonResponse({ error: WORKER_ERR_NO_ORG }, HttpStatus.Forbidden));
     const { scope } = renderApp();
 
     await waitFor(() => {
@@ -102,7 +99,7 @@ describe('a signed-in user with no organization', () => {
   });
 
   it('signs out from the page', async () => {
-    stubFetch(() => json({ error: WORKER_ERR_NO_ORG }, HttpStatus.Forbidden));
+    stubFetch(() => jsonResponse({ error: WORKER_ERR_NO_ORG }, HttpStatus.Forbidden));
     const { scope } = renderApp();
 
     fireEvent.click(await scope.findByRole('button', { name: 'Sign out' }));
@@ -115,7 +112,7 @@ describe('a signed-in user with no organization', () => {
 
 describe('other /api/me answers keep their old handling', () => {
   it('sends a user refused with a different 403 to /login, without the page', async () => {
-    stubFetch(() => json({ error: 'Forbidden' }, HttpStatus.Forbidden));
+    stubFetch(() => jsonResponse({ error: 'Forbidden' }, HttpStatus.Forbidden));
     const { scope, location } = renderApp();
 
     await waitFor(() => {
@@ -125,7 +122,7 @@ describe('other /api/me answers keep their old handling', () => {
   });
 
   it('renders the dashboard for a user with an org, and reads its calibration', async () => {
-    const fetchSpy = stubFetch(() => json({
+    const fetchSpy = stubFetch(() => jsonResponse({
       email: 'user@test.com',
       permissions: ['dashboard.read'],
       allowedViews: ['operator'],

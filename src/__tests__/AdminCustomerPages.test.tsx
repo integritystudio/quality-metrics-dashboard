@@ -113,7 +113,6 @@ function refuseForbidden(gateway: ReturnType<typeof startFakeGateway>, route: Ga
 }
 
 afterEach(() => {
-  vi.restoreAllMocks();
   currentSession = null;
   try {
     window.localStorage.clear();

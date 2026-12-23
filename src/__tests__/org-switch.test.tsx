@@ -23,10 +23,10 @@ import { getStoredOrgId } from '../lib/api-client.js';
 import { ORG_ID_HEADER } from '../lib/worker-contract.js';
 import { APP_SESSION_QUERY_KEY } from '../lib/query-keys.js';
 import type { AppSession, OrgMembershipSummary } from '../types/auth.js';
-import { TEST_ACCESS_TOKEN, headersOf, stubFetch } from './support/query-harness.js';
+import { TEST_ACCESS_TOKEN, headersOf, jsonResponse, stubFetch } from './support/query-harness.js';
 import { makeOrgQueryWrapper } from './support/org-query-harness.js';
 import { defined } from './support/defined.js';
-import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../lib/http-constants.js';
+import { HttpStatus } from '../lib/http-constants.js';
 
 const ORG_A = 'a0000000-0000-4000-8000-00000000000a';
 const ORG_B = 'b0000000-0000-4000-8000-00000000000b';
@@ -132,10 +132,7 @@ type OrgEcho = {
 function stubOrgEchoFetch() {
   const fetchSpy = vi.fn((url: string, init?: RequestInit) => {
     const body = url === SWITCH_URL ? {} : { org: headersOf(init)[ORG_ID_HEADER] };
-    return Promise.resolve(new Response(JSON.stringify(body), {
-      status: HttpStatus.Ok,
-      headers: { [CONTENT_TYPE_HEADER]: ContentType.Json },
-    }));
+    return Promise.resolve(jsonResponse(body));
   });
   vi.stubGlobal('fetch', fetchSpy);
   return fetchSpy;

@@ -6,13 +6,14 @@
  * a login activity event exactly once per browser tab session.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, act, waitFor, within } from '@testing-library/react';
 import { AuthProvider, SESSION_LOGIN_KEY, useAuth } from '../contexts/AuthContext.js';
 import { ORG_ID_HEADER } from '../lib/worker-contract.js';
 import { useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { defined } from './support/defined.js';
+import { jsonResponse } from './support/query-harness.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
@@ -79,7 +80,7 @@ async function expectRejectedMeClearsSession() {
   mockIsAuthenticated = true;
   const fetchSpy = vi.fn().mockImplementation((url: string) => {
     if (url === ME_URL) {
-      return Promise.resolve(new Response(JSON.stringify({ error: 'Unauthorized' }), { status: HttpStatus.Unauthorized }));
+      return Promise.resolve(jsonResponse({ error: 'Unauthorized' }, HttpStatus.Unauthorized));
     }
     return Promise.resolve(new Response(null, { status: HttpStatus.Ok }));
   });
@@ -105,17 +106,13 @@ beforeEach(() => {
   mockLogout.mockImplementation(() => undefined);
 });
 
-afterEach(() => {
-  vi.restoreAllMocks();
-});
-
 describe('AuthContext: authenticated state', () => {
   it('fetches /api/me with the access token when authenticated', async () => {
     mockIsAuthenticated = true;
 
     const fetchSpy = vi.fn().mockImplementation((url: string) => {
       if (url === ME_URL) {
-        return Promise.resolve(new Response(JSON.stringify(makeMeResponse('user@test.com')), { status: HttpStatus.Ok }));
+        return Promise.resolve(jsonResponse(makeMeResponse('user@test.com')));
       }
       return Promise.resolve(new Response(null, { status: HttpStatus.Ok }));
     });
@@ -168,7 +165,7 @@ describe('AuthContext: login activity', () => {
     Promise.resolve(new Response(null, { status: HttpStatus.Created }))) {
     return vi.fn().mockImplementation((url: string) => {
       if (url === ME_URL) {
-        return Promise.resolve(new Response(JSON.stringify(makeMeResponse('user@test.com')), { status: HttpStatus.Ok }));
+        return Promise.resolve(jsonResponse(makeMeResponse('user@test.com')));
       }
       if (url === ACTIVITY_URL) return activityResponse();
       return Promise.resolve(new Response(null, { status: HttpStatus.Ok }));
@@ -248,7 +245,7 @@ describe('AuthContext: signOut', () => {
 
     vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => {
       if (url === ME_URL) {
-        return Promise.resolve(new Response(JSON.stringify(makeMeResponse('user@test.com')), { status: HttpStatus.Ok }));
+        return Promise.resolve(jsonResponse(makeMeResponse('user@test.com')));
       }
       return Promise.resolve(new Response(null, { status: HttpStatus.Ok }));
     }));

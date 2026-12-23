@@ -8,8 +8,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { JudgeSettingsPage } from '../pages/JudgeSettingsPage.js';
 import { JUDGE_CONFIG_API_PATH, JUDGE_KEY_API_PATH, type JudgeConfigView } from '../lib/validation/judge-config-schemas.js';
-import { TEST_ACCESS_TOKEN, makeQueryWrapper } from './support/query-harness.js';
-import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../lib/http-constants.js';
+import { TEST_ACCESS_TOKEN, jsonResponse, makeQueryWrapper } from './support/query-harness.js';
+import { HttpStatus } from '../lib/http-constants.js';
 import { MODEL_PRICING, MODEL_PRICING_METADATA } from 'observability-toolkit-model-catalog';
 import { formatJudgeBatchPrice, formatJudgePriceDate, formatJudgeRequestEstimate, listJudgeModelGroups } from '../lib/judge-model-options.js';
 
@@ -44,12 +44,11 @@ const UNCONFIGURED: JudgeConfigView = { active: null, keys: [] };
 function startFakeWorker({ initial = UNCONFIGURED, refuseWith }: { initial?: JudgeConfigView; refuseWith?: number } = {}) {
   let view: JudgeConfigView = initial;
   const sent: Sent[] = [];
-  const json = (body: unknown, status: number = HttpStatus.Ok) => new Response(JSON.stringify(body), { status, headers: { [CONTENT_TYPE_HEADER]: ContentType.Json } });
 
   const keyRoute = (url: string, method: string, body: unknown): Response => {
     const vendor = url.slice(JUDGE_KEY_API_PATH.length + 1) as 'anthropic' | 'openai' | 'x_ai';
     sent.push({ method, url, body });
-    if (refuseWith) return json({ error: FORBIDDEN_MESSAGE }, refuseWith);
+    if (refuseWith) return jsonResponse({ error: FORBIDDEN_MESSAGE }, refuseWith);
     if (method === 'PUT') {
       // Replace key for this vendor
       view = {
@@ -58,18 +57,18 @@ function startFakeWorker({ initial = UNCONFIGURED, refuseWith }: { initial?: Jud
           ? view.keys.map((k) => k.vendor === vendor ? { ...k, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT } : k)
           : [...view.keys, { vendor, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT, lastRejectedAt: null }],
       };
-      return json(view);
+      return jsonResponse(view);
     }
     if (method === 'DELETE') {
       view = { active: view.active?.vendor === vendor ? null : view.active, keys: view.keys.filter((k) => k.vendor !== vendor) };
       return new Response(null, { status: HttpStatus.NoContent });
     }
-    return json({ error: 'not found' }, HttpStatus.NotFound);
+    return jsonResponse({ error: 'not found' }, HttpStatus.NotFound);
   };
 
   const configRoute = (url: string, method: string, body: unknown): Response => {
     sent.push({ method, url, body });
-    if (refuseWith) return json({ error: FORBIDDEN_MESSAGE }, refuseWith);
+    if (refuseWith) return jsonResponse({ error: FORBIDDEN_MESSAGE }, refuseWith);
     if (method === 'PUT') {
       const { provider, model } = body as { provider: 'anthropic' | 'openai' | 'grok'; model: string };
       const vendor = provider === 'grok' ? 'x_ai' : provider;
@@ -79,22 +78,22 @@ function startFakeWorker({ initial = UNCONFIGURED, refuseWith }: { initial?: Jud
           ? view.keys
           : [...view.keys, { vendor, keyPreview: KEY_PREVIEW, updatedAt: UPDATED_AT, lastRejectedAt: null }],
       };
-      return json(view);
+      return jsonResponse(view);
     }
     if (method === 'DELETE') {
       view = { active: null, keys: view.keys };
       return new Response(null, { status: HttpStatus.NoContent });
     }
-    return json({ error: 'not found' }, HttpStatus.NotFound);
+    return jsonResponse({ error: 'not found' }, HttpStatus.NotFound);
   };
 
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
-    if (method === 'GET' && url === JUDGE_CONFIG_API_PATH) return Promise.resolve(json(view));
+    if (method === 'GET' && url === JUDGE_CONFIG_API_PATH) return Promise.resolve(jsonResponse(view));
     if (url.startsWith(`${JUDGE_KEY_API_PATH}/`)) return Promise.resolve(keyRoute(url, method, body));
     if (url === JUDGE_CONFIG_API_PATH) return Promise.resolve(configRoute(url, method, body));
-    return Promise.resolve(json({ error: 'not found' }, HttpStatus.NotFound));
+    return Promise.resolve(jsonResponse({ error: 'not found' }, HttpStatus.NotFound));
   });
   return { sent };
 }
@@ -135,10 +134,6 @@ function enterOtherAndSubmit(provider: string, model: string, key: string) {
   fireEvent.change(screen.getByLabelText('Model id'), { target: { value: model } });
   submitWithKey(key);
 }
-
-afterEach(() => {
-  vi.restoreAllMocks();
-});
 
 describe('JudgeSettingsPage', () => {
   it('saves the provider, model and key, then shows only the masked preview', async () => {

@@ -52,16 +52,18 @@ export function makeQueryWrapper() {
   return { wrapper: QueryWrapper, queryClient };
 }
 
+/** A `Response` carrying `body` as JSON, for tests that stub `fetch` themselves. */
+export function jsonResponse(body: unknown, status: number = HttpStatus.Ok): Response {
+  return new Response(JSON.stringify(body), { status, headers: { [CONTENT_TYPE_HEADER]: ContentType.Json } });
+}
+
 /**
  * Replace `globalThis.fetch` with a stub returning one JSON response, and return
  * the spy so tests can assert on the URL and headers the hook actually sent.
  */
 export function stubFetch(body: unknown, { status = HttpStatus.Ok }: { status?: number } = {}) {
   const fetchSpy = vi.fn((_url: string, _init?: RequestInit) =>
-    Promise.resolve(new Response(JSON.stringify(body), {
-      status,
-      headers: { [CONTENT_TYPE_HEADER]: ContentType.Json },
-    })),
+    Promise.resolve(jsonResponse(body, status)),
   );
   vi.stubGlobal('fetch', fetchSpy);
   return fetchSpy;

@@ -11,10 +11,10 @@ import { render, screen, waitFor } from '@testing-library/react';
 import { QualityLiveIndicator } from '../components/QualityLiveIndicator.js';
 import { ConfidencePanel } from '../components/ConfidencePanel.js';
 import { CalibrationProvider } from '../contexts/CalibrationContext.js';
-import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../lib/http-constants.js';
+import { HttpStatus } from '../lib/http-constants.js';
 import type { CalibrationResponse } from '../lib/validation/dashboard-schemas.js';
 import type { QualityLiveData } from '../types.js';
-import { TEST_ACCESS_TOKEN, makeQueryWrapper, stubFetch } from './support/query-harness.js';
+import { TEST_ACCESS_TOKEN, jsonResponse, makeQueryWrapper, stubFetch } from './support/query-harness.js';
 
 vi.mock('../contexts/AuthContext.js', () => ({
   useAuth: () => ({ getAccessToken: () => Promise.resolve(TEST_ACCESS_TOKEN) }),
@@ -46,10 +46,6 @@ function calibration(): CalibrationResponse {
     sampleCounts: Object.fromEntries(CALIBRATED_METRICS.map((name) => [name, CALIBRATED_SAMPLE_SIZE])),
     lastCalibrated: TIMESTAMP,
   };
-}
-
-function jsonResponse(body: unknown, status: number = HttpStatus.Ok): Response {
-  return new Response(JSON.stringify(body), { status, headers: { [CONTENT_TYPE_HEADER]: ContentType.Json } });
 }
 
 let unroutedPaths: string[] = [];
