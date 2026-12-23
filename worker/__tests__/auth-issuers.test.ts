@@ -11,7 +11,7 @@ import app from '../index.js';
 import { acceptedIssuers } from '../auth.js';
 import { TEST_AUTH0_DOMAIN, createTestIssuer, issuerFor, type TestIssuer } from './support/jwt.js';
 import { withSupabaseAuth } from './support/supabase-auth.js';
-import { makeCtx, makeWorkerEnv, membershipRows } from './support/worker-env.js';
+import { ORG_BINDINGS, TEST_HOME_ORG_ID, makeCtx, makeWorkerEnv, membershipRows } from './support/worker-env.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
 
 const TENANT_DOMAIN = TEST_AUTH0_DOMAIN;
@@ -22,11 +22,10 @@ const CUSTOM_ISSUER = issuerFor(CUSTOM_DOMAIN);
 const FOREIGN_ISSUER = issuerFor(FOREIGN_DOMAIN);
 const MOCK_AUTH0_ID = 'auth0|issuer-user';
 const APP_USER_ID = 'a0000000-0000-4000-8000-000000000041';
-const HOME_ORG_ID = 'a0000000-0000-4000-8000-0000000000aa';
-const MEMBER = { userId: APP_USER_ID, memberships: membershipRows('member', HOME_ORG_ID) };
+const MEMBER = { userId: APP_USER_ID, memberships: membershipRows('member', TEST_HOME_ORG_ID) };
 
 function makeEnv(overrides?: Partial<Record<string, unknown>>) {
-  return makeWorkerEnv({ HOME_ORG_ID, ...overrides });
+  return makeWorkerEnv({ ...ORG_BINDINGS, ...overrides });
 }
 
 let tenant: TestIssuer;

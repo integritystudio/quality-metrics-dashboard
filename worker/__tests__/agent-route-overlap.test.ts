@@ -11,9 +11,9 @@
  * and asserts on which payload the route serves.
  */
 
-import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import app from '../index.js';
-import { TEST_AUTH0_DOMAIN, createTestIssuer, type TestIssuer } from './support/jwt.js';
+import { serveSignedSession } from './support/signed-session.js';
 import { withSupabaseAuth } from './support/supabase-auth.js';
 import { ORG_BINDINGS, TEST_MEMBER_ORG_ID, makeCtx, makeWorkerEnv, membershipRows, orgKv } from './support/worker-env.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
@@ -27,26 +27,16 @@ const AGENT_PAYLOAD = { agentName: AGENT_ID, invocations: 4 };
 /** A plain member holds dashboard.read alone, which is all these routes need. */
 const MEMBER = { userId: MOCK_APP_USER_ID, memberships: membershipRows('member') };
 
-let tenant: TestIssuer;
-let token: string;
-
-beforeAll(async () => {
-  tenant = await createTestIssuer(TEST_AUTH0_DOMAIN);
-  token = await tenant.sign({ sub: MOCK_AUTH0_ID });
-});
+const { fetchMock, authHeaders } = serveSignedSession(MOCK_AUTH0_ID);
 
 beforeEach(() => {
-  vi.stubGlobal('fetch', tenant.serveJwks(withSupabaseAuth(MEMBER)));
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
+  fetchMock.mockImplementation(withSupabaseAuth(MEMBER));
 });
 
 function get(path: string, kvEntries: Record<string, unknown> = {}) {
   return app.request(
     path,
-    { headers: { Authorization: `Bearer ${token}` } },
+    { headers: authHeaders() },
     makeWorkerEnv({ ...ORG_BINDINGS, DASHBOARD: orgKv(TEST_MEMBER_ORG_ID, kvEntries) }),
     makeCtx(),
   );

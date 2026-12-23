@@ -7,10 +7,10 @@
  * until the catch-all route is implemented.
  */
 
-import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import app from '../index.js';
 import { MemoryKv } from './support/memory-kv.js';
-import { TEST_AUTH0_DOMAIN, createTestIssuer, type TestIssuer } from './support/jwt.js';
+import { serveSignedSession } from './support/signed-session.js';
 import { withSupabaseAuth } from './support/supabase-auth.js';
 import { ORG_BINDINGS, makeWorkerEnv, membershipRows } from './support/worker-env.js';
 import { defined } from '../../src/__tests__/support/defined.js';
@@ -30,31 +30,16 @@ function makeEnv(kv = new MemoryKv()) {
   return makeWorkerEnv({ ...ORG_BINDINGS, DASHBOARD: kv, ASSETS: mockAssets });
 }
 
-let tenant: TestIssuer;
-let authHeaders: { Authorization: string };
-
-// Minimal auth stub for API route tests: the JWKS plus the middleware's Supabase reads.
-function stubAuthFetch(): void {
-  vi.stubGlobal('fetch', tenant.serveJwks(withSupabaseAuth(SIGNED_IN)));
-}
-
-beforeAll(async () => {
-  tenant = await createTestIssuer(TEST_AUTH0_DOMAIN);
-  authHeaders = { Authorization: `Bearer ${await tenant.sign({ sub: 'auth0|test-user' })}` };
-});
+const { fetchMock, authHeaders } = serveSignedSession('auth0|test-user');
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  fetchMock.mockImplementation(withSupabaseAuth(SIGNED_IN));
   mockAssets.fetch.mockResolvedValue(
     new Response(SPA_HTML, {
       status: HttpStatus.Ok,
       headers: { [CONTENT_TYPE_HEADER]: 'text/html' },
     })
   );
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
 });
 
 // SPA fallback — non-API routes
@@ -97,14 +82,12 @@ describe('API routes: unaffected by SPA fallback', () => {
   });
 
   it('GET /api/nonexistent returns 404 for authenticated requests', async () => {
-    stubAuthFetch();
-    const res = await app.request('/api/nonexistent', { headers: authHeaders }, makeEnv());
+    const res = await app.request('/api/nonexistent', { headers: authHeaders() }, makeEnv());
     expect(res.status).toBe(HttpStatus.NotFound);
   });
 
   it('GET /api (no trailing slash) returns 404, not SPA HTML', async () => {
-    stubAuthFetch();
-    const res = await app.request('/api', { headers: authHeaders }, makeEnv());
+    const res = await app.request('/api', { headers: authHeaders() }, makeEnv());
     expect(res.status).toBe(HttpStatus.NotFound);
     expect(mockAssets.fetch).not.toHaveBeenCalled();
   });
