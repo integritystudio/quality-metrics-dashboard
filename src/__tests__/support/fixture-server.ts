@@ -6,16 +6,7 @@
  * the production API.
  *
  * Typical usage:
- *   let fixture: FixtureServer;
- *   beforeAll(async () => {
- *     fixture = await createFixtureServer();
- *     process.env.OBTOOL_API_URL = fixture.url;
- *   });
- *   afterAll(async () => {
- *     delete process.env.OBTOOL_API_URL;
- *     await fixture.close();
- *   });
- *   beforeEach(() => fixture.reset());
+ *   const fixture = installFixtureServer(); // starts, resets per test, closes
  *   // Per-test:
  *   fixture.setEvals([evalToWire(makeEvaluation())]);
  *   fixture.setTraces([spanToWire(makeSpan())]);
@@ -23,10 +14,11 @@
  */
 
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
+import { afterAll, beforeAll, beforeEach } from 'vitest';
 import type { EvaluationRow, LogRow, TraceSpan } from '@obtool-api/types';
 import { SESSION_ATTRIBUTES } from '../../lib/otel-attributes.js';
 import { TIME_MS } from '../../lib/constants.js';
-import { listenLoopback } from './listen-loopback.js';
+import { listenLoopback, type LoopbackServer } from './listen-loopback.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../lib/http-constants.js';
 
 // ── Wire-format row types ─────────────────────────────────────────────────────
@@ -52,11 +44,8 @@ export type LogWireRow = LogRow;
 
 // ── Fixture server ────────────────────────────────────────────────────────────
 
-export type FixtureServer = {
-  /** Listening port. */
-  readonly port: number;
-  /** Base URL — set `process.env.OBTOOL_API_URL` to this value. */
-  readonly url: string;
+/** What a test serves and inspects; usable before the server is listening. */
+export type FixtureControls = {
   /** Set evaluation rows returned by GET /v1/evaluations, narrowed by its `evaluationName` and `traceId` params (and its window, under `dateWindow`). */
   setEvals: (rows: EvalWireRow[]) => void;
   /** Set trace span rows returned by GET /v1/traces, narrowed by its `sessionId` param (and its window, under `dateWindow`). */
@@ -80,11 +69,12 @@ export type FixtureServer = {
   requestedPaths: () => string[];
   /** Requests since the last reset, with their query strings. */
   requests: () => FixtureRequest[];
-  /** Clear rows, fail-paths and requested paths. Call in beforeEach. */
+  /** Clear rows, fail-paths and requested paths. */
   reset: () => void;
-  /** Shut down the server. Call in afterAll. */
-  close: () => Promise<void>;
 }
+
+/** A listening fixture: `url` is the value for `process.env.OBTOOL_API_URL`. */
+export type FixtureServer = FixtureControls & LoopbackServer;
 
 /** GET /v1/evaluations query params the fixture applies, as obtool-api does. */
 const EVALUATION_NAME_PARAM = 'evaluationName';
@@ -194,7 +184,7 @@ function pagedBody<T>(rows: T[], query?: URLSearchParams): unknown {
   };
 }
 
-export async function createFixtureServer(options: FixtureServerOptions = {}): Promise<FixtureServer> {
+function buildFixture(options: FixtureServerOptions): { server: Server; controls: FixtureControls } {
   const windowed = <T>(rows: T[], query: URLSearchParams, timestampNs: (row: T) => string): T[] =>
     options.dateWindow ? rows.filter((row) => inDateWindow(timestampNs(row), query)) : rows;
 
@@ -242,11 +232,7 @@ export async function createFixtureServer(options: FixtureServerOptions = {}): P
     }
   });
 
-  const { port, url: baseUrl, close } = await listenLoopback(server);
-
-  return {
-    get port() { return port; },
-    get url() { return baseUrl; },
+  const controls: FixtureControls = {
     setEvals(rows) { evalRows = rows; },
     setTraces(rows) { traceRows = rows; },
     setLogs(rows) { logRows = rows; },
@@ -262,8 +248,41 @@ export async function createFixtureServer(options: FixtureServerOptions = {}): P
       failQueries = [];
       requested = [];
     },
-    close,
   };
+  return { server, controls };
+}
+
+/**
+ * Start a fixture server whose lifecycle the caller manages. Suites that serve
+ * rows per test want `installFixtureServer` instead.
+ */
+export async function createFixtureServer(options: FixtureServerOptions = {}): Promise<FixtureServer> {
+  const { server, controls } = buildFixture(options);
+  return { ...controls, ...await listenLoopback(server) };
+}
+
+/**
+ * Run a fixture server for the calling file or `describe`: `OBTOOL_API_URL`
+ * points at it while its tests run, and it is reset before each one. Call it
+ * before registering any `beforeEach` that serves rows, or the reset clears them.
+ */
+export function installFixtureServer(options: FixtureServerOptions = {}): FixtureControls {
+  const { server, controls } = buildFixture(options);
+  let listening: LoopbackServer | undefined;
+
+  beforeAll(async () => {
+    listening = await listenLoopback(server);
+    process.env.OBTOOL_API_URL = listening.url;
+  });
+
+  beforeEach(() => { controls.reset(); });
+
+  afterAll(async () => {
+    delete process.env.OBTOOL_API_URL;
+    await listening?.close();
+  });
+
+  return controls;
 }
 
 // ── Conversion helpers ────────────────────────────────────────────────────────
