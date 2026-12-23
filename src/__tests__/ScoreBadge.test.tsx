@@ -1,12 +1,10 @@
 /**
- * ScoreBadge calibration prop tests.
- *
- * Tests that ScoreBadge accepts an optional `calibration` prop and uses
- * adaptiveScoreColorBand() to determine the color band when provided.
+ * ScoreBadge: labels, tooltip, and the colour band, which
+ * adaptiveScoreColorBand() picks when a `calibration` prop is given.
  */
 
 import { describe, it, expect } from 'vitest';
-import { render, within, cleanup } from '@testing-library/react';
+import { render, screen, within, cleanup } from '@testing-library/react';
 import { ScoreBadge } from '../components/ScoreBadge.js';
 import type { PercentileDistribution } from '../lib/quality-utils.js';
 import { defined } from './support/defined.js';
@@ -26,13 +24,60 @@ function getBadgeLabel(container: HTMLElement): string {
   return container.querySelector('[aria-label]')?.getAttribute('aria-label') ?? '';
 }
 
-
-describe('ScoreBadge without calibration prop', () => {
-  it('renders excellent band for score 0.95 without calibration', () => {
-    const { container } = render(<ScoreBadge score={0.95} metricName="relevance" />);
-    expect(getBadgeLabel(container)).toMatch(/excellent/i);
+describe('ScoreBadge', () => {
+  it('renders null score as N/A with aria-label', () => {
+    render(<ScoreBadge score={null} metricName="relevance" />);
+    const badge = screen.getByLabelText('relevance: no data');
+    expect(badge).toHaveTextContent('N/A');
   });
 
+  it('renders high score with excellent band', () => {
+    render(<ScoreBadge score={0.95} metricName="relevance" />);
+    const badge = screen.getByLabelText(/Score: 0.95, excellent/);
+    expect(badge).toHaveTextContent('0.95');
+  });
+
+  it('renders minimize direction hint', () => {
+    render(<ScoreBadge score={0.05} metricName="hallucination" direction="minimize" />);
+    expect(screen.getByLabelText(/lower is better/)).toBeInTheDocument();
+  });
+
+  it('uses custom label when provided', () => {
+    render(<ScoreBadge score={0.85} metricName="coherence" label="0.8500" />);
+    const badge = screen.getByLabelText(/Score: 0.85/);
+    expect(badge).toHaveTextContent('0.8500');
+  });
+
+  it('renders tooltip content when tooltip props provided', () => {
+    render(
+      <ScoreBadge
+        score={0.85}
+        metricName="relevance"
+        evaluator="gpt-4o"
+        evaluatorType="llm"
+        explanation="This response is highly relevant to the query."
+      />
+    );
+    const tooltip = screen.getByRole('tooltip');
+    expect(tooltip).toHaveTextContent('gpt-4o');
+    expect(tooltip).toHaveTextContent('llm');
+    expect(tooltip).toHaveTextContent('This response is highly relevant');
+  });
+
+  it('does not render tooltip without tooltip props', () => {
+    render(<ScoreBadge score={0.85} metricName="relevance" />);
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('renders "View full explanation" link with traceId', () => {
+    render(<ScoreBadge score={0.85} metricName="relevance" traceId="trace-abc-123" />);
+    expect(screen.getByRole('link', { name: /View full explanation/ }))
+      .toHaveAttribute('href', '/evaluations/trace/trace-abc-123');
+  });
+});
+
+describe('ScoreBadge without calibration prop', () => {
   it('renders failing band for score 0.3 without calibration', () => {
     const { container } = render(<ScoreBadge score={0.3} metricName="relevance" />);
     expect(getBadgeLabel(container)).toMatch(/failing/i);
@@ -44,7 +89,6 @@ describe('ScoreBadge without calibration prop', () => {
     expect(getBadgeLabel(container)).toMatch(/adequate/i);
   });
 });
-
 
 describe('ScoreBadge with calibration prop', () => {
   it('accepts calibration prop as part of the component interface', () => {
