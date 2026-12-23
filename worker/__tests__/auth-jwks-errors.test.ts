@@ -11,16 +11,15 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { SignJWT } from 'jose';
 import app from '../index.js';
+import { captureConsoleErrors } from './support/console.js';
 import { jsonResponse } from './support/http.js';
 import { TEST_AUTH0_DOMAIN, createTestIssuer, jwksUrlFor, type FetchLike, type TestIssuer } from './support/jwt.js';
-import { makeCtx, makeWorkerEnv } from './support/worker-env.js';
+import { withSupabaseAuth } from './support/supabase-auth.js';
+import { ORG_BINDINGS, makeCtx, makeWorkerEnv } from './support/worker-env.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
 
-const SECONDS_PER_MINUTE = 60;
-const MS_PER_SECOND = 1000;
 const HMAC_SECRET_BYTES = 32;
 
-const TENANT_DOMAIN = TEST_AUTH0_DOMAIN;
 /** A second tenant whose JWKS endpoint each upstream case breaks; a failed fetch is never cached. */
 const UNREACHABLE_DOMAIN = 'unreachable.us.auth0.com';
 const AUTH0_ID = 'auth0|u';
@@ -32,44 +31,35 @@ function noUpstream(): Promise<Response> {
 let tenant: TestIssuer;
 let unreachable: TestIssuer;
 
-async function meStatus(token: string, env = makeWorkerEnv()): Promise<number> {
-  const res = await app.request('/api/me', { headers: { Authorization: `Bearer ${token}` } }, env, makeCtx());
-  return res.status;
+async function getMe(token: string, env = makeWorkerEnv()): Promise<Response> {
+  return app.request('/api/me', { headers: { Authorization: `Bearer ${token}` } }, env, makeCtx());
 }
 
 beforeAll(async () => {
-  tenant = await createTestIssuer(TENANT_DOMAIN);
-  unreachable = await createTestIssuer(UNREACHABLE_DOMAIN);
+  [tenant, unreachable] = await Promise.all([createTestIssuer(TEST_AUTH0_DOMAIN), createTestIssuer(UNREACHABLE_DOMAIN)]);
 });
 
 beforeEach(() => {
-  vi.spyOn(console, 'error').mockImplementation(() => undefined);
   vi.stubGlobal('fetch', tenant.serveJwks(noUpstream));
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.restoreAllMocks();
 });
 
 describe('token rejections are 401', () => {
-  const minuteAgo = () => Math.floor(Date.now() / MS_PER_SECOND) - SECONDS_PER_MINUTE;
-
   it.each<[string, () => Promise<string>]>([
-    ['expired', () => tenant.sign({ sub: AUTH0_ID, expiresAt: minuteAgo() })],
+    ['expired', () => tenant.sign({ sub: AUTH0_ID, expiresAt: '1m ago' })],
     ['wrong issuer', () => tenant.sign({ sub: AUTH0_ID, issuer: 'https://evil.example/' })],
     ['wrong audience', () => tenant.sign({ sub: AUTH0_ID, audience: 'https://other.api.dev' })],
-    ['bad signature', async () => (await createTestIssuer(TENANT_DOMAIN, { kid: tenant.kid })).sign({ sub: AUTH0_ID })],
-    ['unknown kid', async () => (await createTestIssuer(TENANT_DOMAIN)).sign({ sub: AUTH0_ID })],
+    ['bad signature', async () => (await createTestIssuer(TEST_AUTH0_DOMAIN, { kid: tenant.kid })).sign({ sub: AUTH0_ID })],
+    ['unknown kid', async () => (await createTestIssuer(TEST_AUTH0_DOMAIN)).sign({ sub: AUTH0_ID })],
     ['malformed JWS', () => Promise.resolve('not.a.jwt')],
     ['payload that is not a claims set', () => tenant.signPayload('[]')],
     ['symmetric alg', () => new SignJWT({ sub: AUTH0_ID }).setProtectedHeader({ alg: 'HS256', kid: tenant.kid }).sign(new Uint8Array(HMAC_SECRET_BYTES))],
+    ['a verified token without a subject', () => tenant.sign()],
   ])('%s', async (_label, mint) => {
-    expect(await meStatus(await mint())).toBe(HttpStatus.Unauthorized);
-  });
-
-  it('a verified token without a subject', async () => {
-    expect(await meStatus(await tenant.sign())).toBe(HttpStatus.Unauthorized);
+    expect((await getMe(await mint())).status).toBe(HttpStatus.Unauthorized);
   });
 });
 
@@ -84,9 +74,12 @@ describe('upstream failures are 503', () => {
     ['network failure', () => Promise.reject(new TypeError('Network connection lost.'))],
   ])('%s', async (_label, answerJwks) => {
     vi.stubGlobal('fetch', (url: string) => (url === jwksUrl ? answerJwks() : noUpstream()));
-    const token = await unreachable.sign({ sub: AUTH0_ID });
+    const errors = captureConsoleErrors();
 
-    expect(await meStatus(token, makeWorkerEnv({ AUTH0_DOMAIN: UNREACHABLE_DOMAIN }))).toBe(HttpStatus.ServiceUnavailable);
+    const res = await getMe(await unreachable.sign({ sub: AUTH0_ID }), makeWorkerEnv({ AUTH0_DOMAIN: UNREACHABLE_DOMAIN }));
+
+    expect(res.status).toBe(HttpStatus.ServiceUnavailable);
+    expect(errors()).toContain('JWKS fetch failed');
   });
 });
 
@@ -97,32 +90,35 @@ describe('an unset AUTH0_AUDIENCE refuses every token', () => {
     ['a token for this API', () => tenant.sign({ sub: AUTH0_ID })],
     ['a token the tenant issued for another API', () => tenant.sign({ sub: AUTH0_ID, audience: 'https://other.api.dev' })],
   ])('answers 503 to %s, and fetches no key set', async (_label, mint) => {
-    const token = await mint();
-    const fetched: string[] = [];
-    vi.stubGlobal('fetch', (url: string) => { fetched.push(url); return noUpstream(); });
+    const fetchMock = vi.fn(noUpstream);
+    vi.stubGlobal('fetch', fetchMock);
+    const errors = captureConsoleErrors();
 
-    const res = await app.request('/api/me', { headers: { Authorization: `Bearer ${token}` } }, makeWorkerEnv({ AUTH0_AUDIENCE: '' }), makeCtx());
+    const res = await getMe(await mint(), makeWorkerEnv({ AUTH0_AUDIENCE: '' }));
 
     expect(res.status).toBe(HttpStatus.ServiceUnavailable);
     expect(await res.json()).toEqual({ error: 'Authentication is not configured' });
-    expect(fetched).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(errors()).toContain('AUTH0_AUDIENCE is not set');
   });
 });
 
 describe('Supabase reads during auth', () => {
   const APP_USER_ID = 'a0000000-0000-4000-8000-000000000051';
-  const orgEnv = () => makeWorkerEnv({ HOME_ORG_ID: 'a0000000-0000-4000-8000-0000000000aa' });
 
   async function status(fetchImpl: FetchLike): Promise<number> {
     vi.stubGlobal('fetch', tenant.serveJwks(fetchImpl));
-    return meStatus(await tenant.sign({ sub: AUTH0_ID }), orgEnv());
+    return (await getMe(await tenant.sign({ sub: AUTH0_ID }), makeWorkerEnv(ORG_BINDINGS))).status;
   }
 
-  const userRow = [{ id: APP_USER_ID, email: 'u@test.com', default_organization_id: null }];
+  it.each<[string, FetchLike]>([
+    ['cannot connect', () => Promise.reject(new TypeError('Network connection lost.'))],
+    ['answers 500', () => Promise.resolve(jsonResponse({ message: 'upstream' }, HttpStatus.InternalServerError))],
+  ])('503 when the user lookup %s', async (_label, lookUpUser) => {
+    const errors = captureConsoleErrors();
 
-  it('503 when the user lookup fails', async () => {
-    expect(await status(() => Promise.reject(new TypeError('Network connection lost.')))).toBe(HttpStatus.ServiceUnavailable);
-    expect(await status(() => Promise.resolve(jsonResponse({ message: 'upstream' }, HttpStatus.InternalServerError)))).toBe(HttpStatus.ServiceUnavailable);
+    expect(await status(lookUpUser)).toBe(HttpStatus.ServiceUnavailable);
+    expect(errors()).toContain('user lookup failed');
   });
 
   it('401 when the user has no app record', async () => {
@@ -130,9 +126,12 @@ describe('Supabase reads during auth', () => {
   });
 
   it('503 when the membership read fails, rather than a session with no orgs', async () => {
-    expect(await status((url) => {
-      if (url.includes('/rest/v1/users?')) return Promise.resolve(jsonResponse(userRow));
-      return Promise.reject(new TypeError('Network connection lost.'));
-    })).toBe(HttpStatus.ServiceUnavailable);
+    const signedIn = withSupabaseAuth({ userId: APP_USER_ID, memberships: [] });
+    const errors = captureConsoleErrors();
+
+    expect(await status((url, init) => (url.includes('/rest/v1/organization_memberships')
+      ? Promise.reject(new TypeError('Network connection lost.'))
+      : signedIn(url, init)))).toBe(HttpStatus.ServiceUnavailable);
+    expect(errors()).toContain('membership fetch for user');
   });
 });
