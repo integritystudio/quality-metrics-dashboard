@@ -77,6 +77,11 @@ export default defineConfig(({ command, mode }) => {
       },
     },
     test: {
+      // Print only what needs attention: no line per passing file, and console
+      // output only from tests that fail. Naming a reporter turns off Vitest's
+      // default GitHub annotations, so CI adds them back.
+      reporters: process.env.GITHUB_ACTIONS ? ['minimal', 'github-actions'] : ['minimal'],
+      silent: 'passed-only',
       env: { CIRCUIT_BREAKER_MAX_FAILURES: TEST_CIRCUIT_BREAKER_MAX_FAILURES },
       projects: [
         {
