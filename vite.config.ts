@@ -98,6 +98,7 @@ export default defineConfig(({ command, mode }) => {
             name: 'worker',
             include: ['worker/**/*.test.ts'],
             environment: 'node',
+            pool: 'threads',
           },
         },
       ],

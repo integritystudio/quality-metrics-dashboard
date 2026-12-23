@@ -67,8 +67,7 @@ export async function createTestIssuer(domain: string, options: { kid?: string }
       return token.sign(privateKey);
     },
     signPayload(payload) {
-      // Under jsdom, TextEncoder returns another realm's Uint8Array, which jose's instanceof check refuses.
-      return new CompactSign(Uint8Array.from(new TextEncoder().encode(payload)))
+      return new CompactSign(new TextEncoder().encode(payload))
         .setProtectedHeader({ alg: SIGNING_ALG, kid })
         .sign(privateKey);
     },

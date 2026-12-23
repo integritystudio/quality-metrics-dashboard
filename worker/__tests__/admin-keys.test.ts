@@ -8,6 +8,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import app from '../index.js';
 import { HttpStatus } from '../../src/lib/http-constants.js';
+import { captureConsoleErrors } from './support/console.js';
 import { serveSignedSession } from './support/signed-session.js';
 import { withSupabaseAuth } from './support/supabase-auth.js';
 import { TEST_SERVICE_ROLE_KEY, makeCtx, makeWorkerEnv, membershipRows } from './support/worker-env.js';
@@ -209,6 +210,7 @@ describe('POST /api/admin/keys/:keyId/rotate', () => {
   });
 
   it('returns 500 when the Supabase function fails', async () => {
+    const errors = captureConsoleErrors();
     fetchMock.mockImplementation(withSupabaseAuth(ORG_ADMIN, (url) => {
       if (url.includes('/rest/v1/api_keys') && url.includes('id=eq.')) {
         return Promise.resolve(new Response(JSON.stringify([{ id: VALID_KEY_UUID }]), { status: HttpStatus.Ok }));
@@ -221,9 +223,11 @@ describe('POST /api/admin/keys/:keyId/rotate', () => {
 
     const res = await rotateRequest(VALID_KEY_UUID);
     expect(res.status).toBe(HttpStatus.InternalServerError);
+    expect(errors()).toContain('[keys/rotate] function returned 500');
   });
 
   it('returns 500 when the Supabase function call throws a network error', async () => {
+    const errors = captureConsoleErrors();
     fetchMock.mockImplementation(withSupabaseAuth(ORG_ADMIN, (url) => {
       if (url.includes('/rest/v1/api_keys') && url.includes('id=eq.')) {
         return Promise.resolve(new Response(JSON.stringify([{ id: VALID_KEY_UUID }]), { status: HttpStatus.Ok }));
@@ -236,5 +240,6 @@ describe('POST /api/admin/keys/:keyId/rotate', () => {
 
     const res = await rotateRequest(VALID_KEY_UUID);
     expect(res.status).toBe(HttpStatus.InternalServerError);
+    expect(errors()).toContain('[keys/rotate] function returned network error');
   });
 });
