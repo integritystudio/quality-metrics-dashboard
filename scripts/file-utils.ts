@@ -1,4 +1,4 @@
-/** File and module helpers for `scripts/`. Node-only. */
+/** File and module helpers for the pipeline scripts. */
 
 import { existsSync, createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';

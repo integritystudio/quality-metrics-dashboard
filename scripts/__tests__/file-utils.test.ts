@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { importMetaDirname } from '../lib/dashboard-file-utils.js';
+import { importMetaDirname } from '../file-utils.js';
 
 describe('importMetaDirname', () => {
   it('returns the directory when the runtime provides a string dirname', () => {
