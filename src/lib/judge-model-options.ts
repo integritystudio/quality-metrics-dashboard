@@ -13,12 +13,12 @@ import {
   checkPricingStaleness,
   requestCostUsd,
   resolveModelPricing,
-  type ModelProvider,
   type RequestTokenCounts,
 } from 'observability-toolkit-model-catalog';
 // The `vendors` subpath is runtime-neutral (no `process`, no `node:*`), so the browser bundle can load it.
 import { batchesOnStoredKey } from 'observability-toolkit-judge-provider/vendors';
 import { EST_OUTPUT_TOKENS_PER_EVAL } from './judge-estimate-constants.js';
+import { providerOfCatalogProvider } from './judge-vendors.js';
 import { JUDGE_PROVIDERS, JUDGE_MODEL_ID_PATTERN, type JudgeProvider } from './validation/judge-config-schemas.js';
 
 /**
@@ -27,13 +27,6 @@ import { JUDGE_PROVIDERS, JUDGE_MODEL_ID_PATTERN, type JudgeProvider } from './v
  * an org whose stored model answers false is skipped on every run: its judge is saved and never runs.
  */
 export { batchesOnStoredKey };
-
-/** The catalog's provider names mapped to AI Gateway's slugs; only these can hold an org's key. */
-const JUDGE_PROVIDER_OF_CATALOG_PROVIDER: Partial<Record<ModelProvider, JudgeProvider>> = {
-  anthropic: 'anthropic',
-  openai: 'openai',
-  xai: 'grok',
-};
 
 /**
  * Criteria the pipeline scores in one request on a turn with tool results: `turnCriteria(true)`
@@ -88,7 +81,7 @@ function isServed(retiredAt: string | undefined, now: Date): boolean {
 export function listJudgeModelGroups(now: Date = new Date()): JudgeModelGroup[] {
   const byProvider = new Map<JudgeProvider, JudgeModelOption[]>(JUDGE_PROVIDERS.map((provider) => [provider, []]));
   for (const [id, entry] of Object.entries(MODEL_PRICING)) {
-    const provider = JUDGE_PROVIDER_OF_CATALOG_PROVIDER[entry.provider];
+    const provider = providerOfCatalogProvider(entry.provider);
     if (provider === undefined || !JUDGE_MODEL_ID_PATTERN.test(id) || !isServed(entry.retiredAt, now)) continue;
     const price = resolveModelPricing(id, now);
     const estimatedRequestUsd = requestCostUsd(id, JUDGE_ESTIMATE_REQUEST, now);

@@ -11,7 +11,6 @@ import { HttpStatus } from '../src/lib/http-constants.js';
 import {
   JUDGE_CONFIG_API_PATH,
   JUDGE_KEY_API_PATH,
-  type JUDGE_PROVIDERS,
   JUDGE_VENDORS,
   JudgeConfigRowSchema,
   JudgeKeyRowSchema,
@@ -20,6 +19,7 @@ import {
   type JudgeConfigView,
   type JudgeVendorId,
 } from '../src/lib/validation/judge-config-schemas.js';
+import { vendorOfProvider } from '../src/lib/judge-vendors.js';
 import { requireOrgAdmin } from './admin-routes.js';
 import { internalError, parseRows, readJsonBody, unauthorized, type AppContext, type AppEnv } from './app-context.js';
 import { bearerToken } from './auth.js';
@@ -45,16 +45,6 @@ const RECEIVER_ACTION = {
   SET_KEY: 'set_judge_key',
   DELETE_KEY: 'delete_judge_key',
 } as const;
-
-/**
- * Maps an AI Gateway provider slug to the vendor id clients use. Repeats the receiver's
- * `vendorOfProvider` logic: `grok` is xAI's gateway slug, `x_ai` is its vendor id.
- */
-const VENDOR_OF_PROVIDER: Record<(typeof JUDGE_PROVIDERS)[number], JudgeVendorId> = {
-  anthropic: 'anthropic',
-  openai: 'openai',
-  grok: 'x_ai',
-};
 
 /** True when `vendor` is a valid judge vendor id; narrows its type. */
 function isJudgeVendorId(vendor: string): vendor is JudgeVendorId {
@@ -126,9 +116,9 @@ async function readJudgeConfigView(c: AppContext): Promise<JudgeConfigView | nul
   const keyRows = parseRows(JudgeKeyRowSchema, keysResult.data);
 
   return {
-    active: activeRow ? { vendor: VENDOR_OF_PROVIDER[activeRow.provider], model: activeRow.model } : null,
+    active: activeRow ? { vendor: vendorOfProvider(activeRow.provider), model: activeRow.model } : null,
     keys: keyRows.map(({ provider, key_preview, updated_at, last_rejected_at }) => ({
-      vendor: VENDOR_OF_PROVIDER[provider],
+      vendor: vendorOfProvider(provider),
       keyPreview: key_preview,
       updatedAt: updated_at,
       lastRejectedAt: last_rejected_at,

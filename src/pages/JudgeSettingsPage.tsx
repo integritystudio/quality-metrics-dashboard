@@ -25,6 +25,7 @@ import {
   listJudgeModelGroups,
   type JudgeModelOption,
 } from '../lib/judge-model-options.js';
+import { providerOfVendor, vendorOfProvider } from '../lib/judge-vendors.js';
 import {
   JUDGE_CONFIG_API_PATH,
   JUDGE_KEY_API_PATH,
@@ -42,11 +43,12 @@ import {
 
 const JUDGE_QUERY_KEY = ['admin', 'judge'] as const;
 
-const PROVIDER_LABELS: Record<JudgeProvider, string> = { anthropic: 'Anthropic', openai: 'OpenAI', grok: 'xAI' };
 const VENDOR_LABELS: Record<JudgeVendorId, string> = { anthropic: 'Anthropic', openai: 'OpenAI', x_ai: 'xAI' };
-/** The gateway provider slug for a vendor id: the reverse of the worker's VENDOR_OF_PROVIDER map. */
-const PROVIDER_OF_VENDOR: Record<JudgeVendorId, JudgeProvider> = { anthropic: 'anthropic', openai: 'openai', x_ai: 'grok' };
 const MODEL_PLACEHOLDERS: Record<JudgeProvider, string> = { anthropic: 'claude-haiku-5-5', openai: 'gpt-5.1', grok: 'grok-4.6' };
+
+function providerLabel(provider: JudgeProvider): string {
+  return VENDOR_LABELS[vendorOfProvider(provider)];
+}
 
 const ERR_NETWORK = 'Network error: no answer from the server, so the change may not have been saved. Check your connection, then try again.';
 const ERR_SAVE_FAILED = 'Saving the judge settings failed';
@@ -65,7 +67,7 @@ const UNSCHEDULED_TITLE = 'Not run on schedule';
  * batches do not yet run on a key an org stores, so a judge on it is saved and skipped every run.
  */
 function unscheduledNotice(provider: JudgeProvider): string {
-  return `A judge on a ${PROVIDER_LABELS[provider]} model is saved but does not run in the scheduled pipeline, which always sends its requests in batches, until batches on a stored key are supported for ${PROVIDER_LABELS[provider]}.`;
+  return `A judge on a ${providerLabel(provider)} model is saved but does not run in the scheduled pipeline, which always sends its requests in batches, until batches on a stored key are supported for ${providerLabel(provider)}.`;
 }
 
 /** The model list's explanation of the "not run on schedule" mark, when any listed model carries it. */
@@ -111,8 +113,8 @@ type SavedMessage = Pick<SavedNotice, 'title' | 'detail'>;
 /** The confirmation for a model save. It never says the provider accepted the key: a save whose key check was inconclusive also succeeds. */
 function judgeSavedMessage({ provider, model, apiKey }: SetJudgeConfigRequest): SavedMessage {
   return {
-    title: apiKey === undefined ? 'Judge model saved' : `${PROVIDER_LABELS[provider]} key saved`,
-    detail: `The active judge is now ${model} (${PROVIDER_LABELS[provider]}).`,
+    title: apiKey === undefined ? 'Judge model saved' : `${providerLabel(provider)} key saved`,
+    detail: `The active judge is now ${model} (${providerLabel(provider)}).`,
   };
 }
 
@@ -178,7 +180,7 @@ function ActiveJudge({ active }: { active: JudgeConfigView['active'] }) {
       {!batchesOnStoredKey(active.model) && (
         <div className="mt-2" role="note">
           <IssueCallout severity="warning" title={UNSCHEDULED_TITLE}>
-            {unscheduledNotice(PROVIDER_OF_VENDOR[active.vendor])}
+            {unscheduledNotice(providerOfVendor(active.vendor))}
           </IssueCallout>
         </div>
       )}
@@ -319,19 +321,14 @@ function StoredKeys({ keys, activeVendor, replacingVendor, saved, onActivate, on
   );
 }
 
-/** The vendor id for a provider slug, for the key-presence check in the model form. */
-function vendorOfProvider(p: JudgeProvider): JudgeVendorId {
-  return p === 'grok' ? 'x_ai' : p;
-}
-
 /** The notice about a provider's key given the full list of stored vendors. */
 function keyNotice(provider: JudgeProvider, storedVendors: JudgeVendorId[], replacingKey: boolean): string {
   const hasKey = storedVendors.includes(vendorOfProvider(provider));
-  if (hasKey && replacingKey) return `${KEY_NOTICE} Saving replaces the stored ${PROVIDER_LABELS[provider]} key.`;
+  if (hasKey && replacingKey) return `${KEY_NOTICE} Saving replaces the stored ${providerLabel(provider)} key.`;
   if (hasKey) return KEY_NOTICE;
-  const otherStored = storedVendors.find((v) => PROVIDER_OF_VENDOR[v] !== provider);
+  const otherStored = storedVendors.find((v) => providerOfVendor(v) !== provider);
   if (!otherStored) return KEY_NOTICE;
-  return `${KEY_NOTICE} Saving adds a ${PROVIDER_LABELS[provider]} key; the ${VENDOR_LABELS[otherStored]} key is not changed.`;
+  return `${KEY_NOTICE} Saving adds a ${providerLabel(provider)} key; the ${VENDOR_LABELS[otherStored]} key is not changed.`;
 }
 
 /**
@@ -347,7 +344,7 @@ function JudgeSaveStatus({ sent, isPending, error, formError, saved }: {
 }) {
   if (formError) return <div className="text-xs text-critical" role="alert">{formError}</div>;
   if (!sent) return <SaveStatus pending={null} failure={null} saved={saved} />;
-  const label = PROVIDER_LABELS[sent.provider];
+  const label = providerLabel(sent.provider);
   const sentKey = sent.apiKey !== undefined;
   return (
     <SaveStatus
@@ -405,7 +402,7 @@ function JudgeKeyForm({ storedVendors, activeVendor, activating, saved, onStart,
   const groups = useMemo(() => listJudgeModelGroups(), []);
   const [choice, setChoice] = useState(NO_MODEL);
   const initialVendor = activating ?? activeVendor;
-  const initialProvider = initialVendor ? PROVIDER_OF_VENDOR[initialVendor] : JUDGE_PROVIDERS[0];
+  const initialProvider = initialVendor ? providerOfVendor(initialVendor) : JUDGE_PROVIDERS[0];
   const providerRef = useRef<HTMLSelectElement>(null);
   useEffect(() => {
     if (activating) providerRef.current?.focus();
@@ -457,17 +454,17 @@ function JudgeKeyForm({ storedVendors, activeVendor, activating, saved, onStart,
         <div className="settings-form__field text-xs">
           <label htmlFor={ids.provider} className="field-label text-muted">Provider</label>
           <select ref={providerRef} id={ids.provider} className="form-select" value={provider} onChange={(e) => handleProviderChange(e.target.value as JudgeProvider)} disabled={save.isPending}>
-            {JUDGE_PROVIDERS.map((p) => <option key={p} value={p}>{PROVIDER_LABELS[p]}</option>)}
+            {JUDGE_PROVIDERS.map((p) => <option key={p} value={p}>{providerLabel(p)}</option>)}
           </select>
         </div>
         {!showKey && (
           <div className="settings-form__field text-xs">
-            <span className="field-label text-muted">{PROVIDER_LABELS[provider]} API key</span>
-            <span>A key is stored for {PROVIDER_LABELS[provider]}. Choosing another model keeps it.</span>
+            <span className="field-label text-muted">{providerLabel(provider)} API key</span>
+            <span>A key is stored for {providerLabel(provider)}. Choosing another model keeps it.</span>
           </div>
         )}
         {showKey && <div className="settings-form__field text-xs">
-          <label htmlFor={ids.key} className="field-label text-muted">{PROVIDER_LABELS[provider]} API key</label>
+          <label htmlFor={ids.key} className="field-label text-muted">{providerLabel(provider)} API key</label>
           <input
             id={ids.key}
             className="form-input mono"
