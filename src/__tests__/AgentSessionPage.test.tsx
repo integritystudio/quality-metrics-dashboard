@@ -27,6 +27,15 @@ const TURNS = [
   makeTurn({ turnIndex: 3, agentName: FOCUSED_AGENT }),
 ];
 
+const SESSION_RESPONSE: AgentDetailResponse = {
+  sessionId: SESSION_ID,
+  spans: [],
+  evaluation: makeEvaluation({ turns: TURNS, totalTurns: TURNS.length }),
+  evaluations: [],
+  agentMap: {},
+  graph: makeGraph(),
+};
+
 // jsdom has no layout, so it does not implement scrollIntoView.
 const scrollIntoView = vi.fn();
 Object.defineProperty(Element.prototype, 'scrollIntoView', { value: scrollIntoView, configurable: true });
@@ -37,19 +46,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const SESSION_RESPONSE: AgentDetailResponse = {
-  sessionId: SESSION_ID,
-  spans: [],
-  evaluation: makeEvaluation({ turns: TURNS, totalTurns: TURNS.length }),
-  evaluations: [],
-  agentMap: {},
-  graph: makeGraph(),
-};
-
-/** Mount the page at `path` once the session has loaded. */
-async function renderAt(path: string) {
+/** Mount the page, focused on `agent` if given, and wait for the session to load. */
+async function renderSession(agent?: string) {
   const fetchSpy = stubFetch(SESSION_RESPONSE);
-  const view = renderPage(<AgentSessionPage sessionId={SESSION_ID} />, path);
+  const view = renderPage(<AgentSessionPage sessionId={SESSION_ID} />, routes.agentSession(SESSION_ID, agent));
   await screen.findByRole('heading', { name: 'Agent Session' });
   return { ...view, fetchSpy };
 }
@@ -61,36 +61,34 @@ function focusedTurnNumbers(container: HTMLElement): string[] {
 
 describe('AgentSessionPage', () => {
   it('fetches the session endpoint with the bearer token', async () => {
-    const { fetchSpy } = await renderAt(routes.agentSession(SESSION_ID));
+    const { fetchSpy } = await renderSession();
     const [url, init] = defined(fetchSpy.mock.calls[0]);
     expect(url).toBe(`/api/agents/${SESSION_ID}`);
     expect(headersOf(init).Authorization).toBe(`Bearer ${TEST_ACCESS_TOKEN}`);
   });
 
   it('links "View Workflow" to /workflows/{sessionId}', async () => {
-    await renderAt(routes.agentSession(SESSION_ID));
+    await renderSession();
     expect(screen.getByRole('link', { name: /view workflow/i }))
       .toHaveAttribute('href', `/workflows/${SESSION_ID}`);
   });
 
   describe('opened from a workflow graph node (?agent=)', () => {
     it("highlights that agent's turns and no others", async () => {
-      const { container } = await renderAt(routes.agentSession(SESSION_ID, FOCUSED_AGENT));
+      const { container } = await renderSession(FOCUSED_AGENT);
       expect(focusedTurnNumbers(container)).toEqual(['#1', '#3']);
     });
 
     it("scrolls that agent's first turn into view", async () => {
-      await renderAt(routes.agentSession(SESSION_ID, FOCUSED_AGENT));
+      await renderSession(FOCUSED_AGENT);
       expect(scrollIntoView).toHaveBeenCalledTimes(1);
       expect(scrollIntoView.mock.contexts[0]).toHaveTextContent('#1');
     });
   });
 
-  describe('opened without ?agent=', () => {
-    it('highlights no turn and does not scroll', async () => {
-      const { container } = await renderAt(routes.agentSession(SESSION_ID));
-      expect(focusedTurnNumbers(container)).toEqual([]);
-      expect(scrollIntoView).not.toHaveBeenCalled();
-    });
+  it('highlights no turn and does not scroll without ?agent=', async () => {
+    const { container } = await renderSession();
+    expect(focusedTurnNumbers(container)).toEqual([]);
+    expect(scrollIntoView).not.toHaveBeenCalled();
   });
 });
