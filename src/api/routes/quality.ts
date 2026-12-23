@@ -13,7 +13,8 @@ import { loadEvaluationsByMetric } from '../data-loader.js';
 import { LIVE_WINDOW_MS, computePeriodDates } from '../../lib/constants.js';
 import { timestampToMs } from '../../lib/timestamps.js';
 import { summarizeQualityLive } from '../../lib/quality-live.js';
-import { PeriodQuery, validQuery, createRouter } from '../route-errors.js';
+import { PeriodQuery } from '../../lib/query-schemas.js';
+import { validQuery, createRouter } from '../route-errors.js';
 
 export const qualityRoutes = createRouter();
 

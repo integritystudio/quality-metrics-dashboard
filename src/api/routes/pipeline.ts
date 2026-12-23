@@ -1,6 +1,7 @@
 import { loadEvaluationsByMetric } from '../data-loader.js';
 import { computePeriodDates } from '../../lib/constants.js';
-import { PeriodQuery, validQuery, createRouter } from '../route-errors.js';
+import { PeriodQuery } from '../../lib/query-schemas.js';
+import { validQuery, createRouter } from '../route-errors.js';
 import { computePipeline } from '../aggregates/pipeline.js';
 
 export const pipelineRoutes = createRouter();

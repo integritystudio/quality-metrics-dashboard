@@ -1,32 +1,29 @@
 import { describe, it, expect } from 'vitest';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { WidePeriodQuery, blankAsAbsent, resolveMetric, validQuery } from '../api/route-errors.js';
-import { PeriodSchema } from '../lib/constants.js';
+import { resolveMetric, validQuery } from '../api/route-errors.js';
 import { DEFAULT_PERIOD_DETAIL, INVALID_PERIOD_MESSAGE } from '../lib/periods.js';
 import {
+  CoverageQuery,
+  DashboardQuery,
   ERR_INVALID_INPUT_KEY,
   ERR_INVALID_METRIC_NAME,
   ERR_INVALID_PAGINATION,
   ERR_INVALID_QUERY,
   ERR_INVALID_ROLE,
   ERR_INVALID_SORT_BY,
-  InputKeySchema,
-  LimitSchema,
-  OffsetSchema,
-  SortBySchema,
+  MetricEvaluationsQuery,
+  WidePeriodQuery,
 } from '../lib/query-schemas.js';
-import { RoleSchema } from '../lib/roles.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
-const ProbeQuery = z.object({ period: PeriodSchema, role: blankAsAbsent(RoleSchema.optional()) });
 const UnmappedQuery = z.object({ unmapped: z.string() });
-const ListQuery = z.object({ limit: LimitSchema, offset: OffsetSchema, sortBy: SortBySchema, inputKey: InputKeySchema });
 
 const app = new Hono()
-  .get('/probe', validQuery(ProbeQuery), (c) => c.json(c.req.valid('query')))
+  .get('/probe', validQuery(DashboardQuery), (c) => c.json(c.req.valid('query')))
   .get('/unmapped', validQuery(UnmappedQuery), (c) => c.json(c.req.valid('query')))
-  .get('/list', validQuery(ListQuery), (c) => c.json(c.req.valid('query')))
+  .get('/list', validQuery(MetricEvaluationsQuery), (c) => c.json(c.req.valid('query')))
+  .get('/coverage', validQuery(CoverageQuery), (c) => c.json(c.req.valid('query')))
   .get('/wide', validQuery(WidePeriodQuery), (c) => c.json(c.req.valid('query')))
   .get('/metric/:name', (c) => {
     const metric = resolveMetric(c, c.req.param('name'));
@@ -67,7 +64,7 @@ describe('route validQuery', () => {
     ['/list?limit=0', ERR_INVALID_PAGINATION],
     ['/list?offset=-1', ERR_INVALID_PAGINATION],
     ['/list?sortBy=newest', ERR_INVALID_SORT_BY],
-    ['/list?inputKey=spanId', ERR_INVALID_INPUT_KEY],
+    ['/coverage?inputKey=spanId', ERR_INVALID_INPUT_KEY],
   ])("answers %s with the Worker's message", async (path, error) => {
     expect(await get(path)).toEqual({ status: HttpStatus.BadRequest, body: { error } });
   });

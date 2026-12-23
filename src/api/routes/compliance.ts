@@ -1,7 +1,8 @@
 import { computeDashboardSummary } from '../parent/quality-metrics.js';
 import { loadEvaluationsByMetric, loadVerifications } from '../data-loader.js';
 import { computePeriodDates } from '../../lib/constants.js';
-import { PeriodQuery, validQuery, createRouter } from '../route-errors.js';
+import { PeriodQuery } from '../../lib/query-schemas.js';
+import { validQuery, createRouter } from '../route-errors.js';
 
 export const complianceRoutes = createRouter();
 

@@ -1,13 +1,10 @@
 import { loadEvaluationsByMetric, checkHealth } from '../data-loader.js';
-import { z } from 'zod';
-import { PeriodSchema, computePeriodDates } from '../../lib/constants.js';
-import { RoleSchema } from '../../lib/roles.js';
-import { blankAsAbsent, validQuery, createRouter } from '../route-errors.js';
+import { computePeriodDates } from '../../lib/constants.js';
+import { DashboardQuery } from '../../lib/query-schemas.js';
+import { validQuery, createRouter } from '../route-errors.js';
 import { computeDashboardFull, computeDashboardRoleView } from '../aggregates/dashboard-summary.js';
 
 export const dashboardRoutes = createRouter();
-
-const DashboardQuery = z.object({ period: PeriodSchema, role: blankAsAbsent(RoleSchema.optional()) });
 
 dashboardRoutes.get('/dashboard', validQuery(DashboardQuery), async (c) => {
   const { period, role } = c.req.valid('query');

@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { INVALID_PERIOD_MESSAGE, PeriodEnum, type Period } from './periods.js';
-import { ROLES } from './roles.js';
+import { DEFAULT_PERIOD, DEFAULT_PERIOD_DETAIL, INVALID_PERIOD_MESSAGE, PeriodEnum, type Period } from './periods.js';
+import { ROLES, RoleSchema } from './roles.js';
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from './worker-contract.js';
 
 /**
@@ -20,20 +20,37 @@ export function orList(values: Iterable<string>): string {
 export const COVERAGE_INPUT_KEYS = ['traceId', 'sessionId'] as const;
 export type InputKey = typeof COVERAGE_INPUT_KEYS[number];
 export const DEFAULT_INPUT_KEY: InputKey = 'traceId';
-export const InputKeySchema = z.enum(COVERAGE_INPUT_KEYS).default(DEFAULT_INPUT_KEY);
+const InputKeySchema = z.enum(COVERAGE_INPUT_KEYS).default(DEFAULT_INPUT_KEY);
 
 export const SORT_BY_VALUES = ['timestamp_desc', 'score_asc', 'score_desc'] as const;
 export type SortBy = typeof SORT_BY_VALUES[number];
 export const DEFAULT_SORT_BY: SortBy = 'timestamp_desc';
-export const SortBySchema = z.enum(SORT_BY_VALUES).default(DEFAULT_SORT_BY);
+const SortBySchema = z.enum(SORT_BY_VALUES).default(DEFAULT_SORT_BY);
 
-export const LimitSchema = z.coerce.number().int().min(1).max(MAX_PAGE_LIMIT).default(DEFAULT_PAGE_LIMIT);
-export const OffsetSchema = z.coerce.number().int().min(0).default(0);
+const LimitSchema = z.coerce.number().int().min(1).max(MAX_PAGE_LIMIT).default(DEFAULT_PAGE_LIMIT);
+const OffsetSchema = z.coerce.number().int().min(0).default(0);
 
 /** The query of a route that reads only `period`, defaulting to `fallback`. */
-export function periodQuery(fallback: Period): z.ZodObject<{ period: z.ZodDefault<typeof PeriodEnum> }> {
+function periodQuery(fallback: Period): z.ZodObject<{ period: z.ZodDefault<typeof PeriodEnum> }> {
   return z.object({ period: PeriodEnum.default(fallback) });
 }
+
+/** An empty `?field=` reads as absent. */
+function blankAsAbsent<T extends z.ZodType>(schema: T): z.ZodPreprocess<T> {
+  return z.preprocess((value) => (value === '' ? undefined : value), schema);
+}
+
+export const PeriodQuery = periodQuery(DEFAULT_PERIOD);
+/** The same, for the wider-window views: metric detail, correlations and agents. */
+export const WidePeriodQuery = periodQuery(DEFAULT_PERIOD_DETAIL);
+export const DashboardQuery = PeriodQuery.extend({ role: blankAsAbsent(RoleSchema.optional()) });
+export const MetricEvaluationsQuery = PeriodQuery.extend({
+  limit: LimitSchema,
+  offset: OffsetSchema,
+  sortBy: SortBySchema,
+  scoreLabel: blankAsAbsent(z.string().optional()),
+});
+export const CoverageQuery = PeriodQuery.extend({ inputKey: InputKeySchema });
 
 const MAX_PARAM_LEN = 200;
 /** A metric name, trace id, session id or agent id in a path. */

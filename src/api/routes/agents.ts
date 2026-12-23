@@ -2,11 +2,11 @@ import type { MultiAgentEvaluation } from '../../types.js';
 import type { WorkflowGraph } from '../../types/workflow-graph.js';
 import { computeMultiAgentEvaluation } from '../parent/quality-multi-agent.js';
 import { loadTracesBySessionId, loadEvaluationsByTraceIds, loadTracesByFilter } from '../data-loader.js';
-import { ERR_INVALID_SESSION_ID } from '../../lib/query-schemas.js';
+import { ERR_INVALID_SESSION_ID, WidePeriodQuery } from '../../lib/query-schemas.js';
 import { HOOK_NAME, jsonSafe } from '../api-constants.js';
 import { buildWorkflowGraph } from '../../lib/workflow-graph.js';
 import { sessionAgentMap, sessionStepScores } from '../session-detail.js';
-import { WidePeriodQuery, createRouter, requireId, validQuery } from '../route-errors.js';
+import { createRouter, requireId, validQuery } from '../route-errors.js';
 import { agentStatsWindow, computeAgentStats } from '../aggregates/agent-stats.js';
 import { HOOK_ATTRIBUTES } from '../../lib/hook-attributes.js';
 

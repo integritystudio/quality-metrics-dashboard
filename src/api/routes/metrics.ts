@@ -2,25 +2,17 @@ import { z } from 'zod';
 import { subMilliseconds } from 'date-fns';
 import { loadEvaluationsForMetric } from '../data-loader.js';
 import { jsonSafe } from '../api-constants.js';
-import { PeriodSchema, PERIOD_MS, DEFAULT_TOP_N, MAX_TOP_N, DEFAULT_BUCKET_COUNT, MAX_BUCKET_COUNT, computePeriodDates } from '../../lib/constants.js';
+import { PERIOD_MS, DEFAULT_TOP_N, MAX_TOP_N, DEFAULT_BUCKET_COUNT, MAX_BUCKET_COUNT, computePeriodDates } from '../../lib/constants.js';
 import { pageEvaluationRows } from '../../lib/evaluation-page.js';
-import { LimitSchema, OffsetSchema, SortBySchema } from '../../lib/query-schemas.js';
-import { WidePeriodQuery, blankAsAbsent, validQuery, createRouter, resolveMetric } from '../route-errors.js';
+import { MetricEvaluationsQuery, WidePeriodQuery } from '../../lib/query-schemas.js';
+import { validQuery, createRouter, resolveMetric } from '../route-errors.js';
 import { projectEvaluationRow } from '../aggregates/evaluation-rows.js';
 import { computeMetricDetailView, previousWindow } from '../aggregates/metric-detail.js';
 
 const TopNSchema = z.coerce.number().int().min(1).max(MAX_TOP_N).default(DEFAULT_TOP_N);
 const BucketCountSchema = z.coerce.number().int().min(2).max(MAX_BUCKET_COUNT).default(DEFAULT_BUCKET_COUNT);
-const ScoreLabelSchema = z.string().optional();
 
 const MetricDetailQuery = WidePeriodQuery.extend({ topN: TopNSchema, bucketCount: BucketCountSchema });
-const MetricEvaluationsQuery = z.object({
-  period: PeriodSchema,
-  limit: LimitSchema,
-  offset: OffsetSchema,
-  sortBy: SortBySchema,
-  scoreLabel: blankAsAbsent(ScoreLabelSchema),
-});
 
 export const metricsRoutes = createRouter();
 

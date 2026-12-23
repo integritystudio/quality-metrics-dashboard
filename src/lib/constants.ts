@@ -1,5 +1,5 @@
 import { subMilliseconds } from 'date-fns';
-import { DEFAULT_PERIOD, PeriodEnum, type Period } from './periods.js';
+import type { Period } from './periods.js';
 
 /** Reusable error messages for API and response validation. */
 export const enum ErrorMessage {
@@ -26,8 +26,6 @@ export { PeriodEnum, DEFAULT_PERIOD } from './periods.js';
 export type { Period } from './periods.js';
 /** Period string → day count. */
 export const VALID_PERIODS = { '24h': 1, '7d': 7, '30d': 30, '90d': 90 } satisfies Record<Period, number>;
-/** Shared Zod schema for period query param validation (default: '7d'). */
-export const PeriodSchema = PeriodEnum.default(DEFAULT_PERIOD);
 /**
  * Period string → milliseconds. Concrete object (not an index-signature Record) so
  * `noUncheckedIndexedAccess` does not widen access to `number | undefined`.

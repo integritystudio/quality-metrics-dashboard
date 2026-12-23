@@ -170,6 +170,11 @@ describe('GET /metrics/:name/evaluations', () => {
     expect(body.total).toBe(evals.length);
   });
 
+  it('treats an empty scoreLabel as no filter, as the Worker does', async () => {
+    const body = async (query: string) => (await metricsRoutes.request(`/metrics/relevance/evaluations?period=7d${query}`)).json();
+    expect(await body('&scoreLabel=')).toEqual(await body(''));
+  });
+
   it('filters by scoreLabel', async () => {
     const res = await metricsRoutes.request('/metrics/relevance/evaluations?period=7d&scoreLabel=relevant');
     const body = await res.json<MetricEvaluationsResponse>();

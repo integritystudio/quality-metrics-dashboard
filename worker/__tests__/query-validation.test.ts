@@ -101,6 +101,10 @@ describe('accepted queries', () => {
     expect(await res.json()).toEqual(DASHBOARD_7D);
   });
 
+  it('treats an empty ?scoreLabel= as no filter', async () => {
+    expect(await bodyOf('/api/metrics/m/evaluations?period=30d&scoreLabel=')).toMatchObject({ total: EVALUATIONS_30D.rows.length });
+  });
+
   it('pages, sorts and filters metric evaluations', async () => {
     const res = await get('/api/metrics/m/evaluations?period=30d&sortBy=score_asc&scoreLabel=pass&limit=1&offset=1');
     expect(res.status).toBe(HttpStatus.Ok);

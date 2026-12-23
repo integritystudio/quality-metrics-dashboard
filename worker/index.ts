@@ -20,21 +20,19 @@ import { summarizeQualityLive, type LiveEvaluation } from '../src/lib/quality-li
 import { routingTelemetryKvSchema, calibrationResponseSchema } from '../src/lib/validation/dashboard-schemas.js';
 import { CONTENT_TYPE_HEADER, HttpStatus } from '../src/lib/http-constants.js';
 import { queryValidator, requireParam } from '../src/lib/query-validator.js';
-import { DEFAULT_PERIOD, DEFAULT_PERIOD_DETAIL } from '../src/lib/periods.js';
 import {
+  CoverageQuery,
+  DashboardQuery,
   ERR_INVALID_METRIC_NAME,
   ERR_INVALID_QUERY,
   ERR_INVALID_SESSION_ID,
   ERR_INVALID_TRACE_ID,
   ID_PATTERN,
-  InputKeySchema,
-  LimitSchema,
-  OffsetSchema,
+  MetricEvaluationsQuery,
+  PeriodQuery,
   QUERY_FIELD_ERRORS,
-  SortBySchema,
-  periodQuery,
+  WidePeriodQuery,
 } from '../src/lib/query-schemas.js';
-import { RoleSchema } from '../src/lib/roles.js';
 import {
   abort,
   factory,
@@ -63,22 +61,6 @@ import {
   ERR_PRIVACY_NOT_SYNCED,
   ERR_PRIVACY_MALFORMED,
 } from './error-messages.js';
-
-const PeriodQuery = periodQuery(DEFAULT_PERIOD);
-const WidePeriodQuery = periodQuery(DEFAULT_PERIOD_DETAIL);
-const DashboardQuery = PeriodQuery.extend({
-  // An empty ?role= means "no role".
-  role: RoleSchema.or(z.literal('')).optional(),
-});
-const MetricEvaluationsQuery = PeriodQuery.extend({
-  limit: LimitSchema,
-  offset: OffsetSchema,
-  sortBy: SortBySchema,
-  scoreLabel: z.string().optional(),
-});
-const CoverageQuery = PeriodQuery.extend({
-  inputKey: InputKeySchema,
-});
 
 function requireId(param: string, error: string): MiddlewareHandler<AppEnv> {
   return requireParam<AppEnv>(param, ID_PATTERN, error);

@@ -1,6 +1,7 @@
 import { loadEvaluationsByMetric } from '../data-loader.js';
 import { computePeriodDates } from '../../lib/constants.js';
-import { WidePeriodQuery, validQuery, createRouter } from '../route-errors.js';
+import { WidePeriodQuery } from '../../lib/query-schemas.js';
+import { validQuery, createRouter } from '../route-errors.js';
 import { computeCorrelations } from '../aggregates/correlations.js';
 
 export const correlationRoutes = createRouter();

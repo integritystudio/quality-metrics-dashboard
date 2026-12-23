@@ -1,7 +1,6 @@
 import { loadEvaluationsByMetric } from '../data-loader.js';
-import { z } from 'zod';
-import { PeriodSchema, computePeriodDates } from '../../lib/constants.js';
-import { InputKeySchema } from '../../lib/query-schemas.js';
+import { computePeriodDates } from '../../lib/constants.js';
+import { CoverageQuery } from '../../lib/query-schemas.js';
 import { validQuery, createRouter } from '../route-errors.js';
 import { computeCoverage } from '../aggregates/coverage.js';
 
@@ -16,8 +15,6 @@ export const coverageRoutes = createRouter();
  *   period: '24h' | '7d' | '30d' | '90d' (default: '7d')
  *   inputKey: 'traceId' | 'sessionId' (default: 'traceId')
  */
-const CoverageQuery = z.object({ period: PeriodSchema, inputKey: InputKeySchema });
-
 coverageRoutes.get('/coverage', validQuery(CoverageQuery), async (c) => {
   const { period, inputKey } = c.req.valid('query');
 
