@@ -12,7 +12,6 @@ import {
   DASHBOARD_ROLE_BY_MEMBERSHIP,
   PERMISSIONS_BY_DASHBOARD_ROLE,
   viewsForPermissions,
-  isOrgMembershipRole,
 } from '../../src/lib/org-rbac.js';
 
 const EVERY_PERMISSION_COUNT = 5;
@@ -71,16 +70,5 @@ describe('viewsForPermissions', () => {
 
   it('read yields no views', () => {
     expect(viewsForPermissions(PERMISSIONS_BY_DASHBOARD_ROLE.read)).toEqual([]);
-  });
-});
-
-describe('isOrgMembershipRole', () => {
-  it('accepts the four CHECK-constrained values and rejects others', () => {
-    for (const role of ['owner', 'admin', 'member', 'viewer']) {
-      expect(isOrgMembershipRole(role)).toBe(true);
-    }
-    expect(isOrgMembershipRole('provisioned-dashboard-viewer')).toBe(false);
-    expect(isOrgMembershipRole('billing_admin')).toBe(false);
-    expect(isOrgMembershipRole('superadmin')).toBe(false);
   });
 });

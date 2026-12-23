@@ -317,7 +317,7 @@ export default tseslint.config(
           },
           {
             group: ['@parent/*'],
-            message: '@parent is confined to the boundary modules: src/api/parent/*, src/types.ts, src/lib/validation/dashboard-schemas.ts, src/lib/otel-attributes.ts, src/lib/score-bands.ts (scripts/ excepted).',
+            message: '@parent is confined to the boundary modules: src/api/parent/*, src/types.ts, src/lib/otel-attributes.ts, src/lib/score-bands.ts (scripts/ excepted).',
           },
         ],
       }],
@@ -328,7 +328,6 @@ export default tseslint.config(
     files: [
       'src/api/parent/**/*.ts',
       'src/types.ts',
-      'src/lib/validation/dashboard-schemas.ts',
       'src/lib/otel-attributes.ts',
       'src/lib/score-bands.ts',
       'scripts/**/*.ts',

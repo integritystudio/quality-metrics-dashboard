@@ -1,14 +1,6 @@
-/**
- * Dashboard script file I/O utilities with Zod validation.
- *
- * Wraps core file-utils functions to provide validated reading of
- * dashboard script data (traces, evals, transcripts, KV state).
- *
- * Extends src/lib/core/file-utils.ts with dashboard-specific types
- * and validation schemas.
- */
+/** File and module helpers for `scripts/`. Node-only. */
 
-import { readFileSync, existsSync, createReadStream } from 'node:fs';
+import { existsSync, createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 /** Structural schema interface compatible with both Zod v3 and Zod v4 schemas. */
@@ -45,45 +37,6 @@ export async function* streamJsonlWithValidation<T>(
     } catch {
       // Silently skip JSON parse errors
     }
-  }
-}
-
-/**
- * Load and validate a JSON file; null when it does not exist.
- * @throws If validation fails
- */
-function loadJsonWithValidation<T>(
-  filePath: string,
-  schema: ParseableSchema<T>
-): T | null {
-  if (!existsSync(filePath)) return null;
-
-  try {
-    const content = readFileSync(filePath, 'utf-8');
-    const parsed = JSON.parse(content) as unknown;
-    const result = schema.safeParse(parsed);
-
-    if (result.success) {
-      return result.data;
-    } else {
-      throw new Error(`Validation failed: ${result.error.message}`);
-    }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`Failed to load ${filePath}: ${message}`, { cause: error });
-  }
-}
-
-/** Load and validate a JSON file, returning `fallback` when it is missing or invalid. */
-export function loadJsonWithValidationSafe<T>(
-  filePath: string,
-  schema: ParseableSchema<T>,
-  fallback: T
-): T {
-  try {
-    return loadJsonWithValidation(filePath, schema) ?? fallback;
-  } catch {
-    return fallback;
   }
 }
 

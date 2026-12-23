@@ -114,11 +114,3 @@ service = "api-provisioning-receiver-dev"
 
 # NOTE: ALLOW_TEST_BYPASS is absent here on purpose. The dev Worker authenticates
 # real dev-tenant JWTs; a bypass would make every dashboard-auth assertion vacuous.
-
-# The worker imports a dashboard-schemas module that re-exports from @parent
-# (the parent observability-toolkit dist/). CI builds the dashboard standalone
-# without the parent package, so redirect @parent/ lookups to a local stub.
-# The worker does not consume any @parent exports at runtime.
-[alias]
-"@parent/lib/core/shared-schemas.js" = "./worker/parent-stub.ts"
-"@parent/lib/validation/dashboard-schemas.js" = "./worker/parent-stub.ts"

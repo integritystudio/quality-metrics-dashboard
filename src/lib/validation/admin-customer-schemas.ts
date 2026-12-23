@@ -151,7 +151,6 @@ const planPriceSchema = z.object({
   seats: z.number(),
   extra_seat_amount: z.number().nullable(),
 }).transform(({ extra_seat_amount, ...raw }) => ({ ...raw, extraSeatAmount: extra_seat_amount }));
-export type PlanPrice = z.infer<typeof planPriceSchema>;
 
 /**
  * `GET /v1/admin/orgs/:id/plan`. Staff only, so there is no Dart model to follow and no

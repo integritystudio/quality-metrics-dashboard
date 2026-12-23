@@ -44,7 +44,6 @@ export type SetJudgeConfigRequest = z.infer<typeof SetJudgeConfigRequestSchema>;
 export const SetJudgeKeyRequestSchema = z.object({
   apiKey: z.string().trim().min(1).max(MAX_JUDGE_API_KEY_LENGTH),
 });
-export type SetJudgeKeyRequest = z.infer<typeof SetJudgeKeyRequestSchema>;
 
 /** An `org_judge_configs` row as the worker selects it. */
 export const JudgeConfigRowSchema = z.object({

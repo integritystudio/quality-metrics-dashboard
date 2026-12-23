@@ -154,11 +154,10 @@ Run against the deployed worker with a real Auth0 JWT. Requires Doppler dev conf
 
 ## Parent boundary (`src/api/parent/`)
 
-All parent observability-toolkit code enters through three sanctioned surfaces — everything else is an eslint `no-restricted-imports` **error** (relative `dist/` paths banned everywhere; `@parent` banned outside these files):
+All parent observability-toolkit code enters through four sanctioned surfaces — everything else is an eslint `no-restricted-imports` **error** (relative `dist/` paths banned everywhere; `@parent` banned outside these files):
 
 - **`src/api/parent/*.ts`** — re-export-only runtime barrels (Node-only), one per parent module, named after it (`quality-metrics.ts`, `error-sanitizer.ts`, `query-traces.ts`, …). Routes and `data-loader.ts` import from these, never from `@parent` directly. Tests mock the barrel path (`vi.mock('../api/parent/quality-metrics.js', …)`) — no vite virtual-module tricks needed.
 - **`src/types.ts`** — the type facade. All parent *types* re-export here (`EvaluationResult`, `TraceSpan`, `LogRecord`, `StepScore`, `MetricTrend`, …); frontend and API code import types from it, keeping type-only deps out of the runtime barrels.
-- **`src/lib/validation/dashboard-schemas.ts`** — the Zod schema boundary (pre-existing).
 - **`src/lib/otel-attributes.ts`** — re-exports the parent's `GENAI_*_ATTRIBUTES` and `SESSION_ATTRIBUTES`. Use these for every `gen_ai.*` and `session.id` span-attribute key in `src/` and its tests; `scripts/` imports `../../src/lib/otel/{genai-attributes,constants-otel}.js` by source path. `gen_ai.evaluation.result` is the exception: the parent's constant sits in `evaluation-events.ts`, which pulls in the OTel SDK, so `scripts/eval-record.ts` keeps `EVALUATION_RESULT_EVENT` and `ProvenancePanel.tsx` its literal.
 - **`src/lib/score-bands.ts`** — re-exports the parent's `SCORE_BAND_*` thresholds from its import-free `lib/quality/score-bands.ts`; never from `quality-constants.ts`, which reaches `process.env` at load and crashes the browser.
 

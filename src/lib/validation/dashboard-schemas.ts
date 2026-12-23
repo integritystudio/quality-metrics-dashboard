@@ -1,44 +1,13 @@
 /**
- * Zod schemas for dashboard script data validation.
- *
- * Re-exports shared schemas from the parent observability-toolkit package
- * via @parent so existing consumers keep stable imports. Only the
- * routing telemetry KV schema is defined locally.
+ * Zod schemas of two KV payloads the Worker serves: routing telemetry and calibration. The
+ * parent's own schemas are imported from the parent, never re-exported here: the Worker bundles
+ * this module, and CI bundles it without the parent's dist/.
  */
 
 import { z } from 'zod';
 
-// ---------- Shared schemas from parent ----------
-// Re-export canonical schemas so existing consumers keep their imports stable.
-// TraceIdSchema/SpanIdSchema live in shared-schemas; the rest in dashboard-schemas.
-export { TraceIdSchema, SpanIdSchema, evaluatorTypeSchema, type EvaluatorType } from '@parent/lib/core/shared-schemas.js';
-
 /** Normalized score value: 0–1 inclusive (mirrors parent shared-schemas.ts) */
 const normalizedScoreSchema = z.number().min(0).max(1);
-
-export {
-  HALLUCINATION_EVAL_NAME_SCHEMA,
-  LLM_EVALUATOR_TYPE_SCHEMA,
-  LLM_EVALUATOR_TYPE,
-  hrtSchema,
-  localTraceSpanSchema,
-  otelLogEntrySchema,
-  transcriptEntrySchema,
-  otelEvaluationRecordSchema,
-  metricDetailValueSchema,
-} from '@parent/lib/validation/dashboard-schemas.js';
-
-export type {
-  HallucinationEvalName,
-  LlmEvaluatorType,
-  LocalTraceSpan,
-  OTelLogEntry,
-  TranscriptEntry,
-  OTelEvaluationRecord,
-  MetricDetailValue,
-} from '@parent/lib/validation/dashboard-schemas.js';
-
-// ---------- Dashboard-only schemas ----------
 
 const routingTelemetrySummarySchema = z.object({
   routedSpans: z.int().min(0),

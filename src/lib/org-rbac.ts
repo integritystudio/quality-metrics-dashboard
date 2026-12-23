@@ -70,7 +70,3 @@ export function viewsForPermissions(permissions: readonly DashboardPermission[])
   const set = new Set(permissions);
   return VIEW_PERMISSIONS.filter(([perm]) => set.has(perm)).map(([, view]) => view);
 }
-
-export function isOrgMembershipRole(value: string): value is OrgMembershipRole {
-  return value in DASHBOARD_ROLE_BY_MEMBERSHIP;
-}
