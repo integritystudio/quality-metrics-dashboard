@@ -189,6 +189,14 @@ describe('GET /metrics/:name/evaluations', () => {
     expect(body.rows.map((r) => r.score)).toEqual(SCORES_DESCENDING);
   });
 
+  it.each([['score_asc', SCORES_ASCENDING], ['score_desc', SCORES_DESCENDING]])('puts an unscored evaluation last under %s', async (sortBy, scores) => {
+    const unscored = { ...evalToWire(makeMockEval({ traceId: 'trace-unscored' })), score_value: null };
+    fixture.setEvals([unscored, ...evals.map((e, i) => evalToWire(e, i + 2))]);
+    const res = await metricsRoutes.request(`/metrics/relevance/evaluations?period=7d&sortBy=${sortBy}`);
+    const body = await res.json<MetricEvaluationsResponse>();
+    expect(body.rows.map((r) => (r.unscored ? null : r.score))).toEqual([...scores, null]);
+  });
+
   it('pagination with limit and offset', async () => {
     const res = await metricsRoutes.request('/metrics/relevance/evaluations?period=7d&limit=2&offset=1');
     const body = await res.json<MetricEvaluationsResponse>();

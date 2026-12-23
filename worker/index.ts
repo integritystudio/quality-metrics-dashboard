@@ -15,6 +15,7 @@ import {
   WORKER_ERR_NO_DATA,
   WORKER_ERR_NO_CALIBRATION_DATA,
 } from '../src/lib/worker-contract.js';
+import { pageEvaluationRows } from '../src/lib/evaluation-page.js';
 import { summarizeQualityLive, type LiveEvaluation } from '../src/lib/quality-live.js';
 import { routingTelemetryKvSchema, calibrationResponseSchema } from '../src/lib/validation/dashboard-schemas.js';
 import { CONTENT_TYPE_HEADER, HttpStatus } from '../src/lib/http-constants.js';
@@ -272,25 +273,10 @@ app.get('/api/dashboard', canRead, validQuery(DashboardQuery), async (c) => {
   return kvOr404(c, role ? `dashboard:${period}:${role}` : `dashboard:${period}`, WORKER_ERR_NO_DATA, 'dashboard_view');
 });
 
-/** A row's numeric score for sorting; a row without one sorts as 0. */
-function scoreOf(row: Record<string, unknown>): number {
-  return typeof row.score === 'number' ? row.score : 0;
-}
-
 app.get('/api/metrics/:name/evaluations', canRead, validQuery(MetricEvaluationsQuery), requireMetricName, async (c) => {
-  const { period, limit, offset, sortBy, scoreLabel } = c.req.valid('query');
-
+  const { period, ...pageQuery } = c.req.valid('query');
   const data = await getSessionKv<{ rows: Array<Record<string, unknown>> }>(c, `metric:evaluations:${c.req.param('name')}:${period}`);
-  if (!data) return c.json({ rows: [], total: 0, limit, offset, hasMore: false });
-
-  let rows = data.rows;
-  if (scoreLabel) rows = rows.filter((r: Record<string, unknown>) => r.label === scoreLabel);
-  if (sortBy === 'score_asc') rows.sort((a, b) => scoreOf(a) - scoreOf(b));
-  else if (sortBy === 'score_desc') rows.sort((a, b) => scoreOf(b) - scoreOf(a));
-
-  const total = rows.length;
-  const page = rows.slice(offset, offset + limit);
-  return c.json({ rows: page, total, limit, offset, hasMore: offset + limit < total });
+  return c.json(pageEvaluationRows(data?.rows ?? [], pageQuery));
 });
 
 app.get('/api/metrics/:name', canRead, validQuery(WidePeriodQuery), requireMetricName, async (c) => {

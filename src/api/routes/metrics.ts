@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import { subMilliseconds } from 'date-fns';
-import { resolveScoreLabel } from '../parent/qfe-label-ordinals.js';
 import { loadEvaluationsForMetric } from '../data-loader.js';
 import { jsonSafe } from '../api-constants.js';
 import { PeriodSchema, PERIOD_MS, DEFAULT_TOP_N, MAX_TOP_N, DEFAULT_BUCKET_COUNT, MAX_BUCKET_COUNT, computePeriodDates } from '../../lib/constants.js';
+import { pageEvaluationRows } from '../../lib/evaluation-page.js';
 import { LimitSchema, OffsetSchema, SortBySchema } from '../../lib/query-schemas.js';
 import { WidePeriodQuery, blankAsAbsent, validQuery, createRouter, resolveMetric } from '../route-errors.js';
 import { projectEvaluationRow } from '../aggregates/evaluation-rows.js';
@@ -48,27 +48,14 @@ metricsRoutes.get('/metrics/:name/evaluations', validQuery(MetricEvaluationsQuer
   if (metric instanceof Response) return metric;
   const { name } = metric;
 
-  const { period, limit, offset, sortBy, scoreLabel } = c.req.valid('query');
+  const { period, ...pageQuery } = c.req.valid('query');
 
   const { start, end } = computePeriodDates(period);
-  const allEvaluations = await loadEvaluationsForMetric(name, start, end);
-  const evaluations = (scoreLabel ? allEvaluations.filter(e => resolveScoreLabel(e) === scoreLabel) : allEvaluations)
-    .toSorted((a, b) => {
-      if (sortBy === 'score_asc' || sortBy === 'score_desc') {
-        const aVal = a.scoreValue ?? null;
-        const bVal = b.scoreValue ?? null;
-        if (aVal === null && bVal === null) return 0;
-        if (aVal === null) return 1;
-        if (bVal === null) return -1;
-        return sortBy === 'score_asc' ? aVal - bVal : bVal - aVal;
-      }
-      return a.timestamp < b.timestamp ? 1 : a.timestamp > b.timestamp ? -1 : 0;
-    });
+  const evaluations = await loadEvaluationsForMetric(name, start, end);
+  // Newest first, as the KV sync stores the rows the Worker pages.
+  const rows = evaluations
+    .toSorted((a, b) => (a.timestamp < b.timestamp ? 1 : a.timestamp > b.timestamp ? -1 : 0))
+    .map((e) => projectEvaluationRow(e));
 
-  const total = evaluations.length;
-  const page = evaluations.slice(offset, offset + limit);
-
-  const rows = page.map(e => projectEvaluationRow(e));
-
-  return c.json(jsonSafe({ rows, total, limit, offset, hasMore: offset + limit < total }));
+  return c.json(jsonSafe(pageEvaluationRows(rows, pageQuery)));
 });

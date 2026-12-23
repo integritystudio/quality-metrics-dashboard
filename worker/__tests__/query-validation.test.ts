@@ -23,6 +23,8 @@ function correlationsPayload(period: string) {
 const TREND_24H = { metric: 'm', period: '24h', bucketCount: 1, totalEvaluations: 1, trendData: [], narrowed: false };
 const DASHBOARD_7D = { overallStatus: 'healthy', metrics: [] };
 const EVALUATIONS_30D = { rows: [{ score: 3, label: 'pass' }, { score: 1, label: 'pass' }, { score: 2, label: 'fail' }] };
+/** As the KV sync stores them: an evaluation without a score holds 0 and says `unscored`. */
+const WITH_UNSCORED_24H = { rows: [{ score: 2 }, { score: 0, unscored: true }, { score: 1 }] };
 const EVALUATIONS_7D = { rows: [{ score: 9, label: 'pass' }] };
 
 /** Every period's key holds its own payload, so a response shows which key was read. */
@@ -37,6 +39,7 @@ function syncedKv(): MemoryKv {
     'dashboard:7d': DASHBOARD_7D,
     'metric:evaluations:m:30d': EVALUATIONS_30D,
     'metric:evaluations:m:7d': EVALUATIONS_7D,
+    'metric:evaluations:m:24h': WITH_UNSCORED_24H,
   });
 }
 
@@ -102,6 +105,13 @@ describe('accepted queries', () => {
     const res = await get('/api/metrics/m/evaluations?period=30d&sortBy=score_asc&scoreLabel=pass&limit=1&offset=1');
     expect(res.status).toBe(HttpStatus.Ok);
     expect(await res.json()).toEqual({ rows: [{ score: 3, label: 'pass' }], total: 2, limit: 1, offset: 1, hasMore: false });
+  });
+
+  it.each([
+    ['score_asc', [{ score: 1 }, { score: 2 }, { score: 0, unscored: true }]],
+    ['score_desc', [{ score: 2 }, { score: 1 }, { score: 0, unscored: true }]],
+  ])('puts an unscored evaluation last under %s', async (sortBy, rows) => {
+    expect(await bodyOf(`/api/metrics/m/evaluations?period=24h&sortBy=${sortBy}`)).toMatchObject({ rows });
   });
 });
 
