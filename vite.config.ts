@@ -77,11 +77,30 @@ export default defineConfig(({ command, mode }) => {
       },
     },
     test: {
-      name: 'src',
-      environment: 'jsdom',
-      setupFiles: ['./src/__tests__/setup.ts'],
       env: { CIRCUIT_BREAKER_MAX_FAILURES: TEST_CIRCUIT_BREAKER_MAX_FAILURES },
-      exclude: ['node_modules/**', 'scripts/__tests__/**', 'e2e/**', '.claude/worktrees/**'],
+      projects: [
+        {
+          extends: true,
+          test: {
+            name: 'src',
+            include: ['src/**/*.test.{ts,tsx}'],
+            environment: 'jsdom',
+            // One jsdom per worker instead of one per file; files stay isolated.
+            pool: 'vmThreads',
+            setupFiles: ['./src/__tests__/setup.ts'],
+          },
+        },
+        {
+          // No DOM in a Cloudflare Worker, and jsdom under vmThreads has no
+          // crypto.subtle, which the JWT tests need.
+          extends: true,
+          test: {
+            name: 'worker',
+            include: ['worker/**/*.test.ts'],
+            environment: 'node',
+          },
+        },
+      ],
     },
   };
 });
