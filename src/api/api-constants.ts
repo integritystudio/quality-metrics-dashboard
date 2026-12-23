@@ -12,9 +12,6 @@ export const LATENCY_DISPLAY_PRECISION = 1;
 
 export const RATE_DISPLAY_PRECISION = 4;
 
-/** OpenTelemetry status code representing an error. `lib/constants.ts` holds the frontend's copy. */
-export const OTEL_STATUS_ERROR_CODE = 2;
-
 export const FILE_ACCESS_TOP_N = 30;
 
 /** Fraction of the query period below which data is considered concentrated and the time axis is auto-narrowed. */

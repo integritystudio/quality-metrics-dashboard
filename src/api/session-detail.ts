@@ -16,7 +16,6 @@ import {
   LATENCY_P50,
   LATENCY_P95,
   LOG_SUMMARY_MAX_ENTRIES,
-  OTEL_STATUS_ERROR_CODE,
   gitRepositoryLabel,
   logSummaryFieldSchema,
   renamedAttr,
@@ -25,7 +24,7 @@ import {
   type SafeLogEntry,
 } from './api-constants.js';
 import { increment } from '../lib/collections.js';
-import { PERCENT_MULTIPLIER, SCORE_DISPLAY_PRECISION, TIME_MS } from '../lib/constants.js';
+import { OTEL_STATUS_ERROR_CODE, PERCENT_MULTIPLIER, SCORE_DISPLAY_PRECISION, TIME_MS } from '../lib/constants.js';
 import type { StepScore } from '../types.js';
 import { GENAI_AGENT_ATTRIBUTES, GENAI_TOOL_ATTRIBUTES } from '../lib/otel-attributes.js';
 import { AGENT_ATTRIBUTES, ALERT_ATTRIBUTES, CONTEXT_ATTRIBUTES, GIT_ATTRIBUTES, HOOK_ATTRIBUTES, MCP_ATTRIBUTES, PROJECT_ATTRIBUTES, TASK_ATTRIBUTES, TOKEN_ATTRIBUTES, TOOL_ATTRIBUTES } from '../lib/hook-attributes.js';

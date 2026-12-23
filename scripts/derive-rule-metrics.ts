@@ -18,7 +18,8 @@ import {
   legacyEvaluatorTypeField,
   type EvalRecord,
 } from './eval-record.js';
-import { toDateOnly, OTEL_STATUS_ERROR_CODE, HOOK_NAME, HOOK_SPAN_PREFIX } from '../src/api/api-constants.js';
+import { OTEL_STATUS_ERROR_CODE } from '../src/lib/constants.js';
+import { toDateOnly, HOOK_NAME, HOOK_SPAN_PREFIX } from '../src/api/api-constants.js';
 import { DERIVE_POST_WINDOW_DAYS } from './pipeline-stages.js';
 import { TIME_MS } from '../../src/lib/core/units.js';
 import type { AccountRef } from './account-index.js';

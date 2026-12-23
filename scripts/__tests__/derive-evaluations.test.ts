@@ -14,7 +14,7 @@ import { carryForwardDistributions, calibrationScores, decideCalibration, recent
 import { MIN_QUANTILE_SAMPLE_SIZE } from '../../../src/lib/quality/qfe-label-ordinals.js';
 import { CALIBRATION_MAX_AGE_DAYS } from '../../../src/lib/quality/quality-constants.js';
 import { type EvalRecord } from '../eval-record.js';
-import { OTEL_STATUS_ERROR_CODE } from '../../src/api/api-constants.js';
+import { OTEL_STATUS_ERROR_CODE } from '../../src/lib/constants.js';
 import { GENAI_AGENT_ATTRIBUTES, GENAI_CORE_ATTRIBUTES, GENAI_TOOL_ATTRIBUTES } from '../../../src/lib/otel/genai-attributes.js';
 import { SESSION_ATTRIBUTES } from '../../../src/lib/otel/constants-otel.js';
 import { AGENT_ATTRIBUTES, HOOK_ATTRIBUTES, MCP_ATTRIBUTES, TASK_ATTRIBUTES, TOOL_ATTRIBUTES } from '../../src/lib/hook-attributes.js';
