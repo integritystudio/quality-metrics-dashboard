@@ -9,6 +9,8 @@ Open items from code reviews and deferred work.
 | ID | Title | Priority | Notes |
 |----|-------|----------|-------|
 | DASH-SYNC-90D-PERIOD | Write the `90d` KV entries and lift the header's 90d data gate | P3 | `'90d'` is a full period in code, but the parent's `kv-sync` Workflow caps `maxDays` at 30, so no `:90d` entry exists and `DATA_GATED_PERIOD` hides the button. Split out of DASH-LINT-PARENT-PARITY on 2026-10-21. Source: session 2026-10-18 |
+| DASH-ROUTING-TELEMETRY-WRITER | Build the writer behind the Routing telemetry page | P3 | The page, hook, route and schema exist, but nothing writes their KV key, so the page is always empty. Source: session 2026-12-22 |
+| DASH-AGENT-DETAIL-UI | Design and build the UI for `/api/agents/detail/:agentId` | P3 | The KV sync writes the data and the Worker serves it, but no page reads it. Source: session 2026-12-22 |
 
 **DASH-SYNC-90D-PERIOD.** `DEFAULT_LOOKBACK_90D` is `PERIOD_MS['90d']`: `'90d'` is a full period
 (`PERIOD_KEYS`, `VALID_PERIODS`, `PERIOD_MS`, the header selector, shortcut `4`, and the Workflow's
@@ -57,6 +59,45 @@ parity tests' `it.each` period lists do not cover `90d`.
 Acceptance: the scheduled Workflow writes the `:90d` entries, the `it.each` period lists in the parity tests
 cover `90d`, `DATA_GATED_PERIOD` and `useOfferPeriod` are deleted, and e2e asserts all four periods
 (today it asserts only the three always-offered ones, since the fourth depends on the environment's data).
+
+**DASH-ROUTING-TELEMETRY-WRITER.** `RoutingTelemetryPage.tsx`, `useRoutingTelemetry.ts`,
+`GET /api/routing-telemetry` and `routingTelemetryKvSchema` read KV `routing-telemetry:<period>`. Nothing
+in this repo or the parent writes that key, so the Worker answers the schema's empty defaults, and the dev
+API has no such route.
+
+- **Settle the source data first.** The parent's `obs_routing_telemetry` (`src/tools/routing-telemetry.ts`)
+  counts a span as routed only when its request and response models differ (a dated snapshot of the same
+  model does not count). Strategy, fallback and classification time come from
+  `integritystudio.routing.*` attributes, and a search on 2026-12-22 of the parent's `src/` and `services/`
+  and of the installed hooks package found nothing that emits them. Count the routed spans in D1 before
+  building: without an emitter, those fields stay empty whatever writes the key.
+- **Writer:** the parent's KV sync Workflow (`services/kv-sync-workflow`), per org and per period, beside
+  the other span families, so it must hold a whole org's spans within the Worker's memory limit.
+- **Share the calculation, not the tool.** The tool samples up to `limit` spans and returns one grouping
+  per call. Move its aggregation into a Worker-safe module that the tool, the Workflow and a new dev API
+  route all call.
+
+Acceptance: the scheduled Workflow writes `routing-telemetry:<period>` for each period it covers, the value
+passes `routingTelemetryKvSchema`, the dev API serves the same shape with a parity test, and the page shows
+non-empty data for an org that has routed spans. If no spans are routed and no emitter is planned, remove
+the page, hook, route and schema instead.
+
+**DASH-AGENT-DETAIL-UI.** The KV sync writes `agent:<name>` (`agentEntries` in
+`src/api/aggregates/session-entries.ts`) and the Worker serves it at `/api/agents/detail/:agentId`, with a
+404 for an unknown agent. Nothing in the app calls it, and the dev API has no such route.
+
+- **Data available:** sessions, invocations, errors and error rate, rate-limit events, average output size,
+  average and p95 duration (p95 is over per-session averages), truncated and empty output rates, last seen,
+  computed-at, and the most recent sessions, each with its invocations, errors, duration, date and project.
+- **Design first:** what the page adds to the Agents page, where it is opened from, and its empty, loading
+  and not-found states. The figures cover the sync's whole window, not the header's period, so the page must
+  say so or the writer must become per-period.
+- **Path:** `/agents/:sessionId` is already the agent session page, so this needs its own pattern in
+  `src/lib/routes.ts`. The API path takes only `ID_PATTERN` names; check real agent names against it.
+
+Acceptance: an agreed design; a page reached from the Agents page, with links to each recent session; a
+Zod schema for the payload shared by the writer, Worker and hook; the same route in the dev API; and unit
+and e2e tests that include the 404 state.
 
 ### API client
 
