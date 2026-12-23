@@ -13,25 +13,11 @@ import type {
   AuditorView as AuditorViewType,
   ExecutiveView as ExecutiveViewType,
   MetricDynamics,
-  MetricTrend,
   OperatorView as OperatorViewType,
-  TriggeredAlert,
 } from '../types.js';
 import type { TrendBucket } from '../api/aggregates/trend.js';
 import { defined } from './support/defined.js';
-import { makeMetricResult } from './support/fixtures.js';
-
-function makeTrend(overrides: Partial<MetricTrend> = {}): MetricTrend {
-  return {
-    direction: 'improving',
-    delta: 0.05,
-    previousValue: 0.80,
-    currentValue: 0.85,
-    percentChange: 6.25,
-    aggregation: 'avg',
-    ...overrides,
-  };
-}
+import { makeAlert, makeMetricResult, makeTrend } from './support/fixtures.js';
 
 function makeDynamics(overrides: Partial<MetricDynamics> = {}): MetricDynamics {
   return {
@@ -234,19 +220,6 @@ describe('TrendSeries', () => {
     expect(screen.getByLabelText('Time series trend for relevance')).toBeInTheDocument();
   });
 });
-
-function makeAlert(overrides: Partial<TriggeredAlert & { metricName: string }> = {}): TriggeredAlert & { metricName: string } {
-  return {
-    severity: 'warning',
-    message: 'Relevance below threshold',
-    aggregation: 'avg',
-    threshold: 0.8,
-    actualValue: 0.75,
-    direction: 'below',
-    metricName: 'relevance',
-    ...overrides,
-  };
-}
 
 describe('AuditorView', () => {
   function makeAuditorData(): AuditorViewType {

@@ -10,7 +10,9 @@
 import type {
   CompositeQualityIndex,
   EvaluationResult,
+  MetricTrend,
   QualityMetricResult,
+  TriggeredAlert,
 } from '../../types.js';
 
 /** Epoch nanoseconds. `EvaluationResult.timestamp` is a `bigint`, never an ISO string. */
@@ -50,6 +52,32 @@ export function makeMetricResult(overrides: Partial<QualityMetricResult> = {}): 
     sampleCount: 1,
     alerts: [],
     status: 'healthy',
+    ...overrides,
+  };
+}
+
+export function makeTrend(overrides: Partial<MetricTrend> = {}): MetricTrend {
+  return {
+    direction: 'improving',
+    delta: 0.05,
+    previousValue: 0.80,
+    currentValue: 0.85,
+    percentChange: 6.25,
+    aggregation: 'avg',
+    ...overrides,
+  };
+}
+
+/** Carries the `metricName` the role views require; `AlertList` takes it as optional. */
+export function makeAlert(overrides: Partial<TriggeredAlert & { metricName: string }> = {}): TriggeredAlert & { metricName: string } {
+  return {
+    severity: 'warning',
+    message: 'Relevance below threshold',
+    aggregation: 'avg',
+    threshold: 0.8,
+    actualValue: 0.75,
+    direction: 'below',
+    metricName: 'relevance',
     ...overrides,
   };
 }
