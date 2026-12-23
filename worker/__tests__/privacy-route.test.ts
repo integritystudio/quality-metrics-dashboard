@@ -41,7 +41,6 @@ function serve(membershipRole: string): void {
   fetchMock.mockImplementation((input: string | URL | Request) => {
     const url = input instanceof Request ? input.url : String(input);
     if (url.includes('/rest/v1/users')) return Promise.resolve(json([{ id: APP_USER_ID, email: 'admin@acme.com', default_organization_id: ORG_ID }]));
-    if (url.includes('/rest/v1/user_roles')) return Promise.resolve(json([]));
     if (url.includes('/rest/v1/organization_memberships')) {
       return Promise.resolve(json([{ role: membershipRole, organization_id: ORG_ID, organizations: { id: ORG_ID, slug: 'acme', name: 'Acme' } }]));
     }

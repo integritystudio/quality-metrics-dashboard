@@ -37,9 +37,6 @@ function stubAuthFetch(): void {
     if (url.includes('/rest/v1/users') && url.includes('auth0_id=')) {
       return Promise.resolve(jsonResponse([{ id: 'a0000000-0000-4000-8000-000000000002', email: 'test@example.com' }]));
     }
-    if (url.includes('/rest/v1/user_roles')) {
-      return Promise.resolve(jsonResponse([{ roles: { name: 'admin', permissions: ['dashboard.admin'] } }]));
-    }
     if (url.includes('/rest/v1/organization_memberships')) {
       return Promise.resolve(jsonResponse(membershipRows('owner')));
     }

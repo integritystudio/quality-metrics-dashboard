@@ -36,12 +36,6 @@ function mockAuthSequence(fetchMock: FetchMock, options?: { rejectActivity?: boo
         new Response(JSON.stringify([{ id: MOCK_APP_USER_ID, email: 'user@test.com' }]), { status: HttpStatus.Ok })
       );
     }
-    // Get user roles
-    if (url.includes('/rest/v1/user_roles')) {
-      return Promise.resolve(
-        new Response(JSON.stringify([{ roles: { name: 'auditor', permissions: [] } }]), { status: HttpStatus.Ok })
-      );
-    }
     if (url.includes('/rest/v1/organization_memberships')) {
       return Promise.resolve(new Response(JSON.stringify(membershipRows('viewer')), { status: HttpStatus.Ok }));
     }

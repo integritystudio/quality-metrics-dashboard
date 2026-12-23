@@ -6,7 +6,7 @@
 import { createRemoteJWKSet, jwtVerify, errors as joseErrors } from 'jose';
 import type { PostgrestClient } from '@supabase/postgrest-js';
 import type { OrgMembershipSummary } from '../src/types/auth.js';
-import { ACTIVE_MEMBERSHIP_STATUS, OrgMembershipRowSchema, PublicUserSchema, UserRoleRowSchema } from '../src/lib/validation/auth-schemas.js';
+import { ACTIVE_MEMBERSHIP_STATUS, OrgMembershipRowSchema, PublicUserSchema } from '../src/lib/validation/auth-schemas.js';
 import { DASHBOARD_ROLE_BY_MEMBERSHIP, PERMISSION, PERMISSIONS_BY_DASHBOARD_ROLE, viewsForPermissions } from '../src/lib/org-rbac.js';
 import { ORG_ID_HEADER, UUID_PATTERN } from '../src/lib/worker-contract.js';
 import { HttpStatus } from '../src/lib/http-constants.js';
@@ -26,7 +26,7 @@ import {
   type WorkerSession,
 } from './app-context.js';
 import { BEARER_PREFIX, db } from './supabase.js';
-import { ERR_FAILED_LOAD_USER_ROLES, ERR_NO_ORG, NO_RESPONSE_STATUS } from './error-messages.js';
+import { ERR_NO_ORG, NO_RESPONSE_STATUS } from './error-messages.js';
 
 /**
  * One key set per AUTH0_DOMAIN for the isolate's lifetime: jose keeps its key cache on the
@@ -143,7 +143,6 @@ function applyTestBypass(c: AppContext, jwt: string | null): boolean {
     authUserId: 'auth0|test-user',
     appUserId: 'a0000000-0000-4000-8000-000000000002',
     email: 'test@example.com',
-    roles: ['test'],
     permissions: [PERMISSION.admin],
     allowedViews: [...ROLES],
     activeOrgId: BYPASS_ORG_ID,
@@ -227,25 +226,18 @@ async function loadAppUser(
   };
 }
 
-/** Roles and active memberships fetch in parallel, inside one auth deadline. */
-// eslint-disable-next-line @typescript-eslint/explicit-function-return-type -- a tuple of two postgrest-js responses; restating it would duplicate the builder internals
-async function fetchGrants(supabase: PostgrestClient, appUserId: string, signal: AbortSignal) {
-  return Promise.all([
-    supabase.from('user_roles')
-      .select('roles(name,permissions)')
-      .eq('user_id', appUserId)
-      .abortSignal(signal),
-    supabase.from('organization_memberships')
-      .select('role,organization_id,organizations(id,slug,name)')
-      .eq('user_id', appUserId)
-      .eq('status', ACTIVE_MEMBERSHIP_STATUS)
-      .abortSignal(signal),
-  ]);
-}
-
-/** The session lists a user's role names; permissions come from the active org's membership alone. */
-function parseRoleNames(rows: unknown): string[] {
-  return parseRows(UserRoleRowSchema, rows).flatMap(({ roles }) => roles ? [roles.name] : []);
+/** The user's active memberships. A failed read is upstream (503), never "no memberships", which answers a non-retried 403. */
+async function loadMemberships(c: AppContext, supabase: PostgrestClient, appUserId: string, signal: AbortSignal): Promise<OrgMembershipSummary[]> {
+  const res = await supabase.from('organization_memberships')
+    .select('role,organization_id,organizations(id,slug,name)')
+    .eq('user_id', appUserId)
+    .eq('status', ACTIVE_MEMBERSHIP_STATUS)
+    .abortSignal(signal);
+  if (res.error) {
+    logFailedRead(`membership fetch for user ${appUserId}`, res);
+    abort(authUnavailable(c));
+  }
+  return parseMemberships(res.data);
 }
 
 /**
@@ -272,17 +264,15 @@ function resolveActiveOrg(
 function orgScopedSession(
   c: AppContext,
   user: AppUser,
-  roles: string[],
   memberships: OrgMembershipSummary[],
 ): void {
   const isStaff = isHomeOrgOwner(memberships, c.env.HOME_ORG_ID);
 
-  // No active org: refuse, whatever the user's roles. Every new user is given a
-  // role, so a roles-only session here would read the home org's bare keys.
+  // No active org: refuse. A session without one would read the home org's bare keys.
   const activeOrgId = resolveActiveOrg(c, memberships, isStaff, user.defaultOrgId) ?? abort(noOrg(c));
 
   c.set('session', {
-    authUserId: user.authUserId, appUserId: user.appUserId, email: user.email, roles,
+    authUserId: user.authUserId, appUserId: user.appUserId, email: user.email,
     ...orgGrant(isStaff, memberships, activeOrgId), activeOrgId, memberships, isStaff,
   });
 }
@@ -306,18 +296,6 @@ export const authenticate = factory.defineMiddleware(async (c, next) => {
   const supabase = db(c.env);
   const user = await loadAppUser(c, supabase, auth0Id, signal);
 
-  const [rolesRes, membershipsRes] = await fetchGrants(supabase, user.appUserId, signal);
-
-  if (rolesRes.error) {
-    logFailedRead(`role fetch for user ${user.appUserId}`, rolesRes);
-    return internalError(c, ERR_FAILED_LOAD_USER_ROLES);
-  }
-  // Fail closed: a failed read must not pass for "no memberships", which answers a
-  // non-retried 403.
-  if (membershipsRes.error) {
-    logFailedRead(`membership fetch for user ${user.appUserId}`, membershipsRes);
-    return authUnavailable(c);
-  }
-  orgScopedSession(c, user, parseRoleNames(rolesRes.data), parseMemberships(membershipsRes.data));
+  orgScopedSession(c, user, await loadMemberships(c, supabase, user.appUserId, signal));
   return next();
 });

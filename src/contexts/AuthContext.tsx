@@ -64,7 +64,6 @@ async function fetchAppSession(jwt: string, signal: AbortSignal): Promise<Sessio
     const me = meResult.data;
     return {
       email: me.email,
-      roles: me.roles,
       permissions: me.permissions,
       allowedViews: me.allowedViews,
       ...(me.activeOrg !== undefined && { activeOrgId: me.activeOrg }),

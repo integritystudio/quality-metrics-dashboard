@@ -30,7 +30,6 @@ export type AppSession = {
   /** Server-side only. Not populated on the client — /api/me never returns internal IDs. */
   appUserId?: string;
   email: string;
-  roles: string[];
   permissions: DashboardPermission[];
   allowedViews: DashboardView[];
   // Org-scoping fields — set on every session the worker's auth middleware builds.

@@ -1,9 +1,9 @@
 /**
  * AUTH-NO-ORG-LEGACY-SESSION — a signed-in user with no org membership is
- * refused, whatever their user_roles.
+ * refused, and sign-in never reads their user_roles.
  *
  * The on_user_created trigger gives every new public.users row the
- * provisioned-dashboard-viewer role, so a roles-based fallback reached every
+ * provisioned-dashboard-viewer role, so a roles-based fallback once reached every
  * user who had not yet provisioned an org and served them the home org's
  * bare (pre-tenancy) KV keys. These tests drive the real JWT middleware path
  * (a real signed token, Supabase REST stubbed), not ALLOW_TEST_BYPASS, which always
@@ -26,12 +26,6 @@ const HOME_ORG_ID = 'a0000000-0000-4000-8000-0000000000aa';
 const MEMBER_ORG_ID = 'a0000000-0000-4000-8000-0000000000bb';
 const SUSPENDED_ORG_ID = 'a0000000-0000-4000-8000-0000000000cc';
 const ERR_NO_ORG = 'No organization membership';
-const VIEWER_ROLE = {
-  name: 'provisioned-dashboard-viewer',
-  permissions: [
-    'dashboard.read',
-  ],
-};
 const DASHBOARD_PATH = '/api/dashboard?period=7d';
 const BARE_DASHBOARD_KEY = 'dashboard:7d';
 
@@ -99,7 +93,6 @@ let token: string;
 function stubSupabase(memberships: unknown[]) {
   vi.stubGlobal('fetch', tenant.serveJwks((url: string) => {
     if (url.includes('/rest/v1/users?')) return json([{ id: APP_USER_ID, email: 'viewer@test.com', default_organization_id: null }]);
-    if (url.includes('/rest/v1/user_roles?')) return json([{ roles: VIEWER_ROLE }]);
     if (url.includes('/rest/v1/organization_memberships?')) return json(memberships);
     return Promise.resolve(new Response(null, { status: HttpStatus.Ok }));
   }));
@@ -109,7 +102,6 @@ function stubSupabase(memberships: unknown[]) {
 function stubMembershipsByStatus(rows: Array<{ status: string }>) {
   vi.stubGlobal('fetch', tenant.serveJwks((url: string) => {
     if (url.includes('/rest/v1/users?')) return json([{ id: APP_USER_ID, email: 'viewer@test.com', default_organization_id: SUSPENDED_ORG_ID }]);
-    if (url.includes('/rest/v1/user_roles?')) return json([{ roles: VIEWER_ROLE }]);
     if (url.includes('/rest/v1/organization_memberships?')) {
       const filter = new URL(url).searchParams.get('status');
       return json(rows.filter(({ status }) => filter === null || filter === `eq.${status}`));
@@ -135,7 +127,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('org scoping: a viewer-role user with no membership', () => {
+describe('org scoping: a user with no membership', () => {
   beforeEach(() => stubSupabase([]));
 
   it.each(DATA_ROUTES)('gets 403 ERR_NO_ORG from %s, not the home org\'s data', async (path) => {
@@ -182,6 +174,24 @@ describe('org scoping: a membership that is not active', () => {
 });
 
 describe('org scoping: sessions that keep access', () => {
+  it('signs a member in while user_roles is unreadable, without asking for it', async () => {
+    const readTables: string[] = [];
+    vi.stubGlobal('fetch', tenant.serveJwks((url: string) => {
+      const table = new URL(url).pathname.split('/').at(-1) ?? '';
+      readTables.push(table);
+      if (table === 'users') return json([{ id: APP_USER_ID, email: 'viewer@test.com', default_organization_id: null }]);
+      if (table === 'organization_memberships') return json(membership('active', MEMBER_ORG_ID, 'member'));
+      return Promise.resolve(new Response(null, { status: HttpStatus.InternalServerError }));
+    }));
+
+    const res = await request('/api/me');
+
+    expect(res.status).toBe(HttpStatus.Ok);
+    // Clients loaded before the read was dropped reject a payload without `roles`.
+    expect(await res.json()).toMatchObject({ activeOrg: MEMBER_ORG_ID, role: 'read', roles: [] });
+    expect(readTables).toEqual(['users', 'organization_memberships']);
+  });
+
   it('a member reads the org-prefixed key for their org', async () => {
     stubSupabase([{
       role: 'member',

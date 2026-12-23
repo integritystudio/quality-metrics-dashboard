@@ -132,7 +132,6 @@ describe('Supabase reads during auth', () => {
   it('503 when the membership read fails, rather than a session with no orgs', async () => {
     expect(await status((url) => {
       if (url.includes('/rest/v1/users?')) return Promise.resolve(jsonResponse(userRow));
-      if (url.includes('/rest/v1/user_roles?')) return Promise.resolve(jsonResponse([]));
       return Promise.reject(new TypeError('Network connection lost.'));
     })).toBe(HttpStatus.ServiceUnavailable);
   });

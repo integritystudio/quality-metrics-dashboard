@@ -114,17 +114,6 @@ export const UpdateMemberRoleRequestSchema = z.object({
 });
 
 /**
- * user_roles joined with roles — returns role metadata and permissions
- */
-export const UserRoleRowSchema = z.object({
-  roles: z.object({
-    name: z.string(),
-    permissions: z.array(z.string()),
-  }).nullable(),
-});
-
-
-/**
  * POST /api/activity request body — frontend-initiated audit events
  * Only login/logout are accepted; view events are logged server-side by route handlers.
  */
@@ -183,6 +172,7 @@ export const AssignRoleRequestSchema = z.object({
  */
 export const MeResponseSchema = z.object({
   email: z.email(),
+  /** Always `[]`, and unread by this client: older clients and the e2e suites require the field. */
   roles: z.array(z.string()),
   permissions: z.array(DashboardPermissionSchema),
   allowedViews: z.array(RoleSchema),

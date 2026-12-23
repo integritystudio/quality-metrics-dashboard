@@ -18,29 +18,15 @@ const MOCK_APP_USER_ID = 'a0000000-0000-4000-8000-000000000099';
 const MOCK_ORG_ID = 'b0000000-0000-4000-8000-000000000099';
 const VALID_KEY_UUID = 'c0000000-0000-4000-8000-000000000099';
 
-const ORG_ADMIN_PERMISSIONS = [
-  'dashboard.read',
-  'dashboard.admin',
-  'dashboard.executive',
-  'dashboard.operator',
-  'dashboard.auditor',
-];
-
-const AUDITOR_PERMISSIONS = [
-  'dashboard.read',
-  'dashboard.auditor',
-];
-
 function makeEnv() {
   return makeWorkerEnv({ HOME_ORG_ID: MOCK_ORG_ID });
 }
 
 /**
  * Wraps a route-level fetch handler with org-admin auth middleware responses.
- * Auth middleware makes 3 sequential Supabase calls under org scoping:
+ * Auth middleware makes 2 sequential Supabase calls under org scoping:
  *   1. GET /rest/v1/users?auth0_id=eq.{sub}&limit=1
- *   2. GET /rest/v1/user_roles?select=roles(name,permissions)&...
- *   3. GET /rest/v1/organization_memberships?...
+ *   2. GET /rest/v1/organization_memberships?...
  */
 function withOrgAdminAuth(
   routeHandler: (url: string, init?: RequestInit) => Promise<Response>,
@@ -49,12 +35,6 @@ function withOrgAdminAuth(
     if (url.includes('/rest/v1/users') && url.includes('auth0_id=') && url.includes('limit=1')) {
       return Promise.resolve(new Response(
         JSON.stringify([{ id: MOCK_APP_USER_ID, email: 'admin@test.com', default_organization_id: MOCK_ORG_ID }]),
-        { status: HttpStatus.Ok },
-      ));
-    }
-    if (url.includes('/rest/v1/user_roles') && decodeURIComponent(url).includes('roles(name,permissions)')) {
-      return Promise.resolve(new Response(
-        JSON.stringify([{ roles: { name: 'org-admin', permissions: ORG_ADMIN_PERMISSIONS } }]),
         { status: HttpStatus.Ok },
       ));
     }
@@ -77,12 +57,6 @@ function mockAuditorAuthSequence(fetchMock: FetchMock) {
     if (url.includes('/rest/v1/users') && url.includes('auth0_id=')) {
       return Promise.resolve(new Response(
         JSON.stringify([{ id: MOCK_APP_USER_ID, email: 'auditor@test.com', default_organization_id: null }]),
-        { status: HttpStatus.Ok },
-      ));
-    }
-    if (url.includes('/rest/v1/user_roles')) {
-      return Promise.resolve(new Response(
-        JSON.stringify([{ roles: { name: 'auditor', permissions: AUDITOR_PERMISSIONS } }]),
         { status: HttpStatus.Ok },
       ));
     }

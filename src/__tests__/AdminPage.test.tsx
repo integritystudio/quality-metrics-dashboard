@@ -52,7 +52,6 @@ const OLGA: AdminMember = {
 function orgSession(role: DashboardRole): AppSession {
   return {
     email: 'admin@example.com',
-    roles: [],
     permissions: ['dashboard.admin'],
     allowedViews: [],
     activeOrgId: ORG_ID,

@@ -51,7 +51,6 @@ function serve({ membershipRole = 'admin', configRows = [], keyRows = [], receiv
       return json(receiverBody, receiverStatus);
     }
     if (url.includes('/rest/v1/users')) return json([{ id: APP_USER_ID, email: 'admin@acme.com', default_organization_id: ORG_ID }]);
-    if (url.includes('/rest/v1/user_roles')) return json([]);
     if (url.includes('/rest/v1/organization_memberships')) {
       return json([{ role: membershipRole, organization_id: ORG_ID, organizations: { id: ORG_ID, slug: 'acme', name: 'Acme' } }]);
     }

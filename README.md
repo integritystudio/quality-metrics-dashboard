@@ -21,7 +21,7 @@ The dashboard uses **Auth0 Universal Login** for sign-in and **JWKS JWT verifica
 - **Worker verification**: JWT verified via Auth0 JWKS (`jose` — `createRemoteJWKSet` + `jwtVerify`), no Supabase Auth dependency
 - **User lookup**: Worker looks up `public.users` by `auth0_id` using Supabase service role key
 - **Validation**: Request/response types validated using Zod schemas (`src/lib/validation/auth-schemas.ts`)
-- **Permissions**: Derived on every request from the user's active `organization_memberships.role` in the active org (`src/lib/org-rbac.ts`). `user_roles` names are listed in the session but grant nothing, and the Worker reads only `sub` from the JWT
+- **Permissions**: Derived on every request from the user's active `organization_memberships.role` in the active org (`src/lib/org-rbac.ts`). `user_roles` grants nothing and is not read at sign-in (`/api/me` always sends `roles: []`), and the Worker reads only `sub` from the JWT
 - **Staff**: Active `owner`s of the home org (`HOME_ORG_ID`) may enter any org and act as `owner` there
 
 Full model: [`docs/auth/user-authentication.md`](docs/auth/user-authentication.md).

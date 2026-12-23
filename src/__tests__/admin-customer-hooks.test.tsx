@@ -43,7 +43,6 @@ import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../lib/http-consta
 /** A staff session with an active org, so the X-Org-Id choke point has a value it could send. */
 const STAFF_SESSION: AppSession = {
   email: 'staff@example.com',
-  roles: [],
   permissions: ['dashboard.read', 'dashboard.admin'],
   allowedViews: [],
   activeOrgId: ORG_B.id,

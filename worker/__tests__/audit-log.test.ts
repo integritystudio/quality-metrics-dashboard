@@ -28,11 +28,6 @@ function withAdminAuth(
         new Response(JSON.stringify([{ id: MOCK_APP_USER_ID, email: 'admin@test.com' }]), { status: HttpStatus.Ok }),
       );
     }
-    if (url.includes('/rest/v1/user_roles') && decodeURIComponent(url).includes('roles(name,permissions)')) {
-      return Promise.resolve(
-        new Response(JSON.stringify([{ roles: { name: 'admin', permissions: [] } }]), { status: HttpStatus.Ok }),
-      );
-    }
     // Owner of the home org: a staff session.
     if (url.includes('/rest/v1/organization_memberships')) {
       return Promise.resolve(new Response(JSON.stringify(staffMembershipRows()), { status: HttpStatus.Ok }));

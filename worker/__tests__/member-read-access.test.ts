@@ -29,7 +29,6 @@ const { fetchMock, authHeaders } = serveSignedSession('auth0|plain-member');
 beforeEach(() => {
   fetchMock.mockImplementation((url: string) => {
     if (url.includes('/rest/v1/users?')) return Promise.resolve(jsonResponse([{ id: 'a0000000-0000-4000-8000-000000000041', email: 'member@test.com' }]));
-    if (url.includes('/rest/v1/user_roles?')) return Promise.resolve(jsonResponse([]));
     if (url.includes('/rest/v1/organization_memberships?')) return Promise.resolve(jsonResponse(membershipRows('member')));
     return Promise.resolve(new Response(null, { status: HttpStatus.Ok }));
   });

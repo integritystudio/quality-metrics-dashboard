@@ -39,7 +39,6 @@ function membership(orgId: string, name: string): OrgMembershipSummary {
 
 const SESSION: AppSession = {
   email: 'member@example.com',
-  roles: [],
   permissions: ['dashboard.read'],
   allowedViews: ['executive'],
   activeOrgId: ORG_A,

@@ -31,9 +31,6 @@ function withAgentsAuth(url: string): Promise<Response> {
   if (url.includes('/rest/v1/users') && url.includes('auth0_id=') && url.includes('limit=1')) {
     return Promise.resolve(jsonResponse([{ id: MOCK_APP_USER_ID, email: 'viewer@test.com' }]));
   }
-  if (url.includes('/rest/v1/user_roles') && decodeURIComponent(url).includes('roles(name,permissions)')) {
-    return Promise.resolve(jsonResponse([{ roles: { name: 'viewer', permissions: [] } }]));
-  }
   if (url.includes('/rest/v1/organization_memberships')) {
     return Promise.resolve(jsonResponse(membershipRows(MEMBERSHIP_ROLE)));
   }

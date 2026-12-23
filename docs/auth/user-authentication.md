@@ -15,7 +15,7 @@ Org-scoping design and phases: parent [`docs/roadmap/org-scoped-multi-tenancy.md
 3. Worker verifies JWT via Auth0 JWKS (`jose.jwtVerify()`, issuer + audience) and reads `sub` directly from the payload. Two issuers are accepted: the tenant's (`AUTH0_DOMAIN`) and, when set, the custom domain's (`AUTH0_CUSTOM_DOMAIN`)
 4. Worker looks up `public.users` by `auth0_id` (Auth0 subject identifier); no row → 401
 5. Worker resolves the session (see [Session Resolution](#session-resolution)) and builds `AppSession`
-6. `/api/me` returns `{ email, roles, permissions, allowedViews, activeOrg, memberships, role, isStaff }` — no internal user IDs. `roles` lists the user's `user_roles` names for display only; no permission comes from them
+6. `/api/me` returns `{ email, roles, permissions, allowedViews, activeOrg, memberships, role, isStaff }` — no internal user IDs. `roles` is always `[]`: `user_roles` grants nothing, so sign-in does not read it, and the field stays only for clients and e2e suites that require it
 
 A 401 means the token was rejected or has no `public.users` row. A 503 means the Worker could not decide: Auth0's JWKS was unreachable, the user or membership read failed, or `AUTH0_AUDIENCE` is unset (every token is then refused, since `jose` would skip the audience check).
 
@@ -91,15 +91,15 @@ For global roles:
 |---|---|---|
 | Who holds a global role | Every user: the `on_user_created` trigger and API-key provisioning both assign `provisioned-dashboard-viewer` | Internal users only |
 | Who can be given one | Anyone; the assign route checks that the caller is staff, not who the target is | Internal users only, and a role with `dashboard.admin` only to active home org members; any other target is refused |
-| What it grants | Nothing; only its name is shown | Its `roles.permissions` |
+| What it grants | Nothing; sign-in does not read it | Its `roles.permissions` |
 | Where it applies | Nowhere | Every org, with or without a membership there |
 
 **What (A) has to change, in this order.** 🔴 Enforcing global permissions before steps 1 to 3 are done would give existing customers four permissions in every other customer's org.
 
-1. **Decide internal from `HOME_ORG_ID` and `parent_organization_id`, in one place.** The Worker does not read `parent_organization_id` today; `fetchGrants` would add it to the org columns it selects. Never match on an org's name or slug, or a customer's org could pass as one. Setting an org's parent to the home org makes all its active members eligible, so only staff may write that column, and a customer's org must never be placed under the home org. As of 2026-12-22 no application code writes it, and the migrations give browser users read access only.
+1. **Decide internal from `HOME_ORG_ID` and `parent_organization_id`, in one place.** The Worker does not read `parent_organization_id` today; `loadMemberships` would add it to the org columns it selects. Never match on an org's name or slug, or a customer's org could pass as one. Setting an org's parent to the home org makes all its active members eligible, so only staff may write that column, and a customer's org must never be placed under the home org. As of 2026-12-22 no application code writes it, and the migrations give browser users read access only.
 2. **Stop assigning global roles to customers:** the `assign_default_role()` trigger (IntegrityLandingPage migrations), and in the parent's `services/api-provisioning-receiver`, `grantDashboardAccess` and `scripts/seed-dashboard-viewer-role.ts`.
 3. **Remove the `user_roles` rows customers already hold**, and refuse new ones for non-internal users. A database constraint or trigger covers every writer; a check in `POST /api/admin/users/:userId/roles` covers only that route.
-4. **Enforce the grants in `worker/auth.ts`:** use `roles.permissions` (already fetched, then dropped), add them to the active org's membership permissions, let holders enter any org, and stop refusing holders who have no membership. Check again there, from the memberships already read, that the holder is internal, so a stray or outlived row grants nothing, and drop a global `dashboard.admin` unless the holder has an active membership of `HOME_ORG_ID` itself. Accept only the five known permissions, since the column takes any string. The five retired read permissions were removed from every stored role on 2026-12-22, in dev and production.
+4. **Enforce the grants in `worker/auth.ts`:** read the user's `roles.permissions` (sign-in has not fetched `user_roles` since 2026-12-22), add them to the active org's membership permissions, let holders enter any org, and stop refusing holders who have no membership. Check again there, from the memberships already read, that the holder is internal, so a stray or outlived row grants nothing, and drop a global `dashboard.admin` unless the holder has an active membership of `HOME_ORG_ID` itself. Accept only the five known permissions, since the column takes any string. The five retired read permissions were removed from every stored role on 2026-12-22, in dev and production.
 5. **Update what assumes the old rule:** the integration tests give their test user the global `e2e-dashboard-reader` role, and `src/lib/org-rbac.ts` and `AdminPage.tsx` describe `user_roles` as legacy.
 
 **Who can become internal.** A user joins a team org through api-gateway's `POST /v1/me/team`, which needs an address on the org's domain that Auth0 reports as verified, and always joins them as `member`. The `integritystudio.ai` team org has its domain set, so anyone with a verified address on it can become internal unaided. To offboard someone, suspend the membership: the dashboard's Remove deletes the row, and while their mailbox works they could join again. A suspended row blocks that (409), but no dashboard control sets it yet.
@@ -167,7 +167,6 @@ The schemas below are in `src/lib/validation/auth-schemas.ts`; judge and privacy
 |---|---|
 | `PublicUserSchema` | `public.users` rows — lookup by `auth0_id` |
 | `OwnUserRowSchema`, `OwnUserRowsSchema` | the caller's own `users` row, as the browser reads it |
-| `UserRoleRowSchema` | `user_roles` joined with `roles` — the role names `/api/me` lists |
 | `OrgMembershipRoleSchema`, `OrgMembershipStatusSchema`, `DashboardRoleSchema` | membership role, membership status and derived dashboard role enums |
 | `OrgMembershipRowSchema`, `OrgMembershipSummarySchema` | `organization_memberships` rows and their session summary |
 | `OrgSwitchRequestSchema` | `POST /api/org/switch` payload |

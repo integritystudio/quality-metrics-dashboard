@@ -44,7 +44,6 @@ vi.mock('../contexts/AuthContext.js', () => ({
 
 const STAFF_SESSION: AppSession = {
   email: 'staff@example.com',
-  roles: [],
   permissions: ['dashboard.read', 'dashboard.admin'],
   allowedViews: [],
   activeOrgId: ORG_B.id,

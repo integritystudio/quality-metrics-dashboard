@@ -27,10 +27,9 @@ const VALID_KEY_UUID = 'd3333333-3333-4333-8333-333333333333';
 
 /**
  * Wraps a route-level fetch handler with auth middleware responses.
- * The auth middleware makes 3 Supabase calls (the token is verified against the served JWKS first):
+ * The auth middleware makes 2 Supabase calls (the token is verified against the served JWKS first):
  *   1. GET /rest/v1/users?auth0_id=eq.{auth0Id}&limit=1 — resolve appUserId
- *   2. GET /rest/v1/user_roles?select=roles(name,permissions)&... — load role names
- *   3. GET /rest/v1/organization_memberships?... — owner of the home org, which makes the caller staff
+ *   2. GET /rest/v1/organization_memberships?... — owner of the home org, which makes the caller staff
  * This helper intercepts those by URL pattern and delegates everything else
  * to the provided routeHandler.
  */
@@ -41,10 +40,6 @@ function withAdminAuth(
     // Auth user lookup: has auth0_id= and limit=1
     if (url.includes('/rest/v1/users') && url.includes('auth0_id=') && url.includes('limit=1')) {
       return Promise.resolve(new Response(JSON.stringify([{ id: MOCK_APP_USER_ID, email: 'admin@test.com' }]), { status: HttpStatus.Ok }));
-    }
-    // Auth roles: has roles(name,permissions)
-    if (url.includes('/rest/v1/user_roles') && decodeURIComponent(url).includes('roles(name,permissions)')) {
-      return Promise.resolve(new Response(JSON.stringify([{ roles: { name: 'admin', permissions: [] } }]), { status: HttpStatus.Ok }));
     }
     if (url.includes('/rest/v1/organization_memberships')) {
       return Promise.resolve(new Response(JSON.stringify(staffMembershipRows()), { status: HttpStatus.Ok }));
@@ -59,11 +54,6 @@ function mockOrgOwnerAuthSequence(fetchMock: FetchMock) {
     if (url.includes('/rest/v1/users') && url.includes('auth0_id=')) {
       return Promise.resolve(
         new Response(JSON.stringify([{ id: MOCK_APP_USER_ID, email: 'owner@test.com' }]), { status: HttpStatus.Ok }),
-      );
-    }
-    if (url.includes('/rest/v1/user_roles')) {
-      return Promise.resolve(
-        new Response(JSON.stringify([{ roles: { name: 'admin', permissions: ['dashboard.admin'] } }]), { status: HttpStatus.Ok }),
       );
     }
     if (url.includes('/rest/v1/organization_memberships')) {

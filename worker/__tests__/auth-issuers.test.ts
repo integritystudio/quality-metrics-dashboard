@@ -35,7 +35,6 @@ function makeEnv(overrides?: Partial<Record<string, unknown>>) {
 
 function supabase(url: string): Promise<Response> {
   if (url.includes('/rest/v1/users?')) return Promise.resolve(jsonResponse([{ id: APP_USER_ID, email: 'viewer@test.com', default_organization_id: null }]));
-  if (url.includes('/rest/v1/user_roles?')) return Promise.resolve(jsonResponse([]));
   if (url.includes('/rest/v1/organization_memberships?')) return Promise.resolve(jsonResponse([HOME_MEMBERSHIP]));
   return Promise.resolve(new Response(null, { status: HttpStatus.Ok }));
 }

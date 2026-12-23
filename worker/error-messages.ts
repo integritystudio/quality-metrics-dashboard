@@ -13,7 +13,6 @@ export const ERR_FORBIDDEN = 'Forbidden';
 export const ERR_INTERNAL = 'Internal server error';
 /** Defined in the client contract: the SPA tells this 403 apart from every other one. */
 export const ERR_NO_ORG = WORKER_ERR_NO_ORG;
-export const ERR_FAILED_LOAD_USER_ROLES = 'Failed to load user roles';
 
 export const ERR_INVALID_REQUEST_BODY = 'Invalid request body';
 
