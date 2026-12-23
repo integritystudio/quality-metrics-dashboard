@@ -7,11 +7,9 @@
  */
 import { useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { format } from 'date-fns';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useApiMutation } from '../hooks/useApiMutation.js';
 import { useApiQuery } from '../hooks/useApiQuery.js';
-import { useAuth } from '../contexts/AuthContext.js';
 import { useOrgOptional } from '../contexts/OrgContext.js';
-import { apiFetch } from '../lib/api-client.js';
 import { DetailPageHeader } from '../components/DetailPageHeader.js';
 import { PageShell } from '../components/PageShell.js';
 import { SKELETON_HEIGHT_MD } from '../lib/constants.js';
@@ -27,7 +25,6 @@ import {
   listJudgeModelGroups,
   type JudgeModelOption,
 } from '../lib/judge-model-options.js';
-import { CONTENT_TYPE_HEADER, ContentType } from '../lib/http-constants.js';
 import {
   JUDGE_CONFIG_API_PATH,
   JUDGE_KEY_API_PATH,
@@ -152,47 +149,18 @@ function SaveStatus({ pending, failure, saved }: {
   );
 }
 
-/** The worker's `{ error }` message, or `fallback`. */
-async function failureMessage(res: Response, fallback: string): Promise<string> {
-  const body: unknown = await res.json().catch(() => null);
-  if (typeof body !== 'object' || body === null || !('error' in body)) return fallback;
-  const { error } = body;
-  return typeof error === 'string' && error !== '' ? error : fallback;
-}
-
-/**
- * A mutation that invalidates the judge query on settle. `path` is the fetch URL; `method` and an
- * optional JSON body are passed through. On a non-ok response the worker's error message is thrown.
- * `onStart` and `onSaved` run even when the refetch remounts the form that made the change, which
- * callbacks given to `mutate` do not.
- */
-function useJudgeMutation<T>(path: string, method: string, fallback: string, { onStart, onSaved }: {
+/** A judge change that reloads the judge view when it settles. */
+function useJudgeMutation<T>(path: string, method: 'PUT' | 'DELETE', failureMessage: string, { onStart, onSaved }: {
   onStart: () => void;
   onSaved?: (body: T) => void;
 }) {
-  const { getAccessToken } = useAuth();
-  const queryClient = useQueryClient();
-  const activeOrgId = useOrgOptional()?.activeOrgId ?? null;
-  return useMutation({
-    // A confirmed removal or save must fail with ERR_NETWORK offline, not wait for reconnect.
-    networkMode: 'always',
-    mutationFn: async (body: T) => {
-      const token = await getAccessToken();
-      let res: Response;
-      try {
-        res = await apiFetch(path, token, activeOrgId, {
-          method,
-          headers: { [CONTENT_TYPE_HEADER]: ContentType.Json },
-          ...(body !== undefined && { body: JSON.stringify(body) }),
-        });
-      } catch {
-        throw new Error(ERR_NETWORK);
-      }
-      if (!res.ok) throw new Error(await failureMessage(res, fallback));
-    },
-    onMutate: () => { onStart(); },
+  return useApiMutation<T>({
+    request: (body) => ({ path, method, body, failureMessage }),
+    networkMessage: ERR_NETWORK,
+    readResponse: () => undefined,
+    onStart,
     onSuccess: (_data, body) => { onSaved?.(body); },
-    onSettled: async () => queryClient.invalidateQueries({ queryKey: [activeOrgId, ...JUDGE_QUERY_KEY] }),
+    invalidates: [JUDGE_QUERY_KEY],
   });
 }
 

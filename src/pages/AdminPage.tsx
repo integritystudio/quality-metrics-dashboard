@@ -1,10 +1,9 @@
 import { useState } from 'react';
 import { format } from 'date-fns';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useApiMutation, type ApiMutationRequest } from '../hooks/useApiMutation.js';
 import { useApiQuery } from '../hooks/useApiQuery.js';
 import { useAuth } from '../contexts/AuthContext.js';
 import { useOrgOptional } from '../contexts/OrgContext.js';
-import { apiFetch } from '../lib/api-client.js';
 import { DetailPageHeader } from '../components/DetailPageHeader.js';
 import { PageShell } from '../components/PageShell.js';
 import { JudgePromptPrivacySection } from '../components/JudgePromptPrivacySection.js';
@@ -12,7 +11,6 @@ import { MonoTableHead } from '../components/MonoTableHead.js';
 import { SKELETON_HEIGHT_MD } from '../lib/constants.js';
 import { ACTIVE_MEMBERSHIP_STATUS, RotateKeyResponseSchema, type AdminUser, type AdminRole, type AdminMember, type ApiKey } from '../lib/validation/auth-schemas.js';
 import type { OrgMembershipRole } from '../types/auth.js';
-import { CONTENT_TYPE_HEADER, ContentType } from '../lib/http-constants.js';
 import { Link } from 'wouter';
 import { routes } from '../lib/routes.js';
 
@@ -87,69 +85,19 @@ function RoleChip({
   );
 }
 
-/**
- * The JSON mutation fetch both admin rows use. On-choke-point (P6): it goes
- * through the shared api-client so X-Org-Id threading is single-source on the client.
- */
-function useAdminFetch() {
-  const { getAccessToken } = useAuth();
-  const activeOrgId = useOrgOptional()?.activeOrgId ?? null;
-  return async (path: string, method: string, body?: unknown): Promise<Response> => {
-    const token = await getAccessToken();
-    return apiFetch(path, token, activeOrgId, {
-      method,
-      headers: { [CONTENT_TYPE_HEADER]: ContentType.Json },
-      ...(body !== undefined && { body: JSON.stringify(body) }),
-    });
-  };
-}
-
-type RowMutation = {
-  path: string;
-  method: string;
-  body?: unknown;
-  /** Shown when the response is not ok and carries no text. */
-  failureMessage: string;
+type RowMutation = ApiMutationRequest & {
   /** Throw to show the thrown message as the row's error. */
   onOk?: (res: Response) => Promise<void> | void;
 }
 
-/**
- * One row's busy/error state and the mutation lifecycle every admin row shares:
- * surface the response text, the fallback message, or a network error, and
- * reload the lists once no admin mutation is still in flight.
- */
+/** One row's busy/error state; the lists reload once no admin mutation is still in flight. */
 function useRowMutation() {
-  const queryClient = useQueryClient();
-  const activeOrgId = useOrgOptional()?.activeOrgId ?? null;
-  const adminFetch = useAdminFetch();
-
-  const mutation = useMutation({
+  const mutation = useApiMutation<RowMutation>({
+    request: ({ onOk: _onOk, ...request }) => request,
+    networkMessage: ERR_NETWORK,
+    readResponse: async (res, { onOk }) => onOk?.(res),
+    invalidates: ADMIN_LIST_QUERY_KEYS,
     mutationKey: ADMIN_MUTATION_KEY,
-    // The default 'online' mode pauses a mutation while the browser reports offline and
-    // sends it on reconnect; a confirmed removal must fail with ERR_NETWORK instead.
-    networkMode: 'always',
-    mutationFn: async ({ path, method, body, failureMessage, onOk }: RowMutation) => {
-      let res: Response;
-      try {
-        res = await adminFetch(path, method, body);
-      } catch {
-        throw new Error(ERR_NETWORK);
-      }
-      if (!res.ok) throw new Error((await res.text().catch(() => '')) || failureMessage);
-      await onOk?.(res);
-    },
-    onSettled: () => {
-      // onSettled runs while this mutation still counts as pending, so 1 means it is the last.
-      if (queryClient.isMutating({ mutationKey: ADMIN_MUTATION_KEY }) > 1) return;
-      // Refetch in place, not under a new key: a new key has no data yet, so
-      // PageShell would swap the table for a skeleton and unmount every row,
-      // discarding the error a failed mutation just set. useApiQuery leads
-      // every key with the active org.
-      for (const key of ADMIN_LIST_QUERY_KEYS) {
-        void queryClient.invalidateQueries({ queryKey: [activeOrgId, ...key] });
-      }
-    },
   });
 
   return { busy: mutation.isPending, error: mutation.error?.message ?? null, run: mutation.mutate };

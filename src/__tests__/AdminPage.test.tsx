@@ -450,7 +450,7 @@ describe('AdminPage — refused and failed mutations', () => {
   }
 
   it.each(MUTATIONS)('shows the worker\'s error text when $name is refused', async (mutation) => {
-    await renderWithRefusal(mutation, { status: HttpStatus.Forbidden, body: 'Forbidden: not your org' });
+    await renderWithRefusal(mutation, { status: HttpStatus.Forbidden, body: JSON.stringify({ error: 'Forbidden: not your org' }) });
 
     mutation.perform();
 
@@ -459,6 +459,14 @@ describe('AdminPage — refused and failed mutations', () => {
 
   it.each(MUTATIONS)('shows "$defaultError" when $name is refused with an empty body', async (mutation) => {
     await renderWithRefusal(mutation, { status: HttpStatus.Forbidden, body: '' });
+
+    mutation.perform();
+
+    expect(await screen.findByText(mutation.defaultError)).toBeTruthy();
+  });
+
+  it.each(MUTATIONS)('shows "$defaultError", not the page source, when $name gets an HTML error page', async (mutation) => {
+    await renderWithRefusal(mutation, { status: HttpStatus.InternalServerError, body: '<html>Worker threw exception</html>' });
 
     mutation.perform();
 
@@ -616,7 +624,7 @@ describe('AdminPage — API keys section (org mode)', () => {
 
   it('shows an error when rotation is refused by the worker', async () => {
     const worker = startFakeWorker({ members: [BOB], keys: [TEST_KEY] });
-    worker.control.refuse = { status: HttpStatus.Forbidden, body: 'Key not found in active org' };
+    worker.control.refuse = { status: HttpStatus.Forbidden, body: JSON.stringify({ error: 'Key not found in active org' }) };
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     await renderAdminPage({ orgRole: 'admin' });
 

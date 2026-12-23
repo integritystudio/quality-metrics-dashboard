@@ -6,11 +6,9 @@
  * The status is what the KV sync Workflow last read from D1, or what a change made here left, so
  * an operator's change shows after the next run.
  */
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useAuth } from '../contexts/AuthContext.js';
+import { useQueryClient } from '@tanstack/react-query';
 import { useOrgOptional } from '../contexts/OrgContext.js';
-import { apiFetch } from '../lib/api-client.js';
-import { CONTENT_TYPE_HEADER, ContentType } from '../lib/http-constants.js';
+import { useApiMutation } from '../hooks/useApiMutation.js';
 import { useApiQuery } from '../hooks/useApiQuery.js';
 import { DetailPageHeader } from '../components/DetailPageHeader.js';
 import { PageShell } from '../components/PageShell.js';
@@ -66,35 +64,19 @@ function LevelSection({ status }: { status: PrivacyStatus }) {
 
 type CategoryChange = { category: string } & SetPrivacyCategoryRequest;
 
-/** The worker's `{ error }` message, or the page's own. */
-async function failureMessage(res: Response): Promise<string> {
-  const body = await res.json().catch(() => null) as { error?: unknown } | null;
-  return typeof body?.error === 'string' && body.error !== '' ? body.error : ERR_CHANGE_FAILED;
-}
-
 /** Sends one category change; the status it answers replaces the page's, with no refetch of a possibly older copy. */
 function useCategoryMutation() {
-  const { getAccessToken } = useAuth();
   const queryClient = useQueryClient();
   const activeOrgId = useOrgOptional()?.activeOrgId ?? null;
-  return useMutation({
-    // Fail with ERR_NETWORK offline instead of waiting to send a privacy change on reconnect.
-    networkMode: 'always',
-    mutationFn: async ({ category, redacted }: CategoryChange): Promise<unknown> => {
-      const token = await getAccessToken();
-      let res: Response;
-      try {
-        res = await apiFetch(`${PRIVACY_CATEGORY_API_PATH}/${category}`, token, activeOrgId, {
-          method: 'PUT',
-          headers: { [CONTENT_TYPE_HEADER]: ContentType.Json },
-          body: JSON.stringify({ redacted } satisfies SetPrivacyCategoryRequest),
-        });
-      } catch {
-        throw new Error(ERR_NETWORK);
-      }
-      if (!res.ok) throw new Error(await failureMessage(res));
-      return res.json();
-    },
+  return useApiMutation<CategoryChange, unknown>({
+    request: ({ category, redacted }) => ({
+      path: `${PRIVACY_CATEGORY_API_PATH}/${category}`,
+      method: 'PUT',
+      body: { redacted } satisfies SetPrivacyCategoryRequest,
+      failureMessage: ERR_CHANGE_FAILED,
+    }),
+    networkMessage: ERR_NETWORK,
+    readResponse: async (res) => res.json(),
     onSuccess: (status) => { queryClient.setQueryData([activeOrgId, ...PRIVACY_QUERY_KEY], status); },
   });
 }

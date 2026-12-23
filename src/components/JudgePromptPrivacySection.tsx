@@ -1,9 +1,6 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useApiMutation } from '../hooks/useApiMutation.js';
 import { useApiQuery } from '../hooks/useApiQuery.js';
 import { useAuth } from '../contexts/AuthContext.js';
-import { useOrgOptional } from '../contexts/OrgContext.js';
-import { apiFetch } from '../lib/api-client.js';
-import { CONTENT_TYPE_HEADER, ContentType } from '../lib/http-constants.js';
 import { SKELETON_HEIGHT_MD } from '../lib/constants.js';
 import { JUDGE_SETTINGS_API_PATH, JudgeSettingsSchema, type JudgeSettings } from '../lib/validation/judge-settings-schemas.js';
 import { PERMISSION } from '../lib/org-rbac.js';
@@ -22,30 +19,22 @@ const PRIVATE_EXPLANATION = 'While on, no judge prompt is sent on this organizat
  * read-only. The server refuses such a write too. Bound server-side to the session's active org.
  */
 export function JudgePromptPrivacySection() {
-  const { getAccessToken, session } = useAuth();
+  const { session } = useAuth();
   const canEdit = session?.permissions.includes(PERMISSION.admin) ?? false;
-  const activeOrgId = useOrgOptional()?.activeOrgId ?? null;
-  const queryClient = useQueryClient();
   const { data, isLoading, error } = useApiQuery<unknown, JudgeSettings>(JUDGE_SETTINGS_QUERY_KEY, () => JUDGE_SETTINGS_API_PATH, {
     select: (raw) => JudgeSettingsSchema.parse(raw),
   });
 
-  const mutation = useMutation({
-    networkMode: 'always',
-    mutationFn: async (promptsPrivate: boolean) => {
-      let res: Response;
-      try {
-        res = await apiFetch(JUDGE_SETTINGS_API_PATH, await getAccessToken(), activeOrgId, {
-          method: 'PUT',
-          headers: { [CONTENT_TYPE_HEADER]: ContentType.Json },
-          body: JSON.stringify({ promptsPrivate } satisfies JudgeSettings),
-        });
-      } catch {
-        throw new Error(ERR_NETWORK);
-      }
-      if (!res.ok) throw new Error(ERR_SAVE);
-    },
-    onSettled: async () => queryClient.invalidateQueries({ queryKey: [activeOrgId, ...JUDGE_SETTINGS_QUERY_KEY] }),
+  const mutation = useApiMutation<boolean>({
+    request: (promptsPrivate) => ({
+      path: JUDGE_SETTINGS_API_PATH,
+      method: 'PUT',
+      body: { promptsPrivate } satisfies JudgeSettings,
+      failureMessage: ERR_SAVE,
+    }),
+    networkMessage: ERR_NETWORK,
+    readResponse: () => undefined,
+    invalidates: [JUDGE_SETTINGS_QUERY_KEY],
   });
 
   return (
