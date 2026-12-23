@@ -8,7 +8,7 @@ import { screen, fireEvent } from '@testing-library/react';
 import type { QualityLiveData } from '../types.js';
 import { QualityLivePage } from '../pages/QualityLivePage.js';
 import { RoleSelector } from '../components/RoleSelector.js';
-import { TEST_ACCESS_TOKEN, headersOf, stubFetch } from './support/query-harness.js';
+import { TEST_ACCESS_TOKEN, expectBearerToken, stubFetch } from './support/query-harness.js';
 import {
   PAGE_SHELL_ERROR_HEADING, PAGE_SHELL_SKELETON_SELECTOR, SERVER_ERROR_BODY, SERVER_ERROR_STATUS, apiErrorMessage,
   renderPage, stubPendingFetch,
@@ -61,7 +61,7 @@ describe('QualityLivePage', () => {
     await screen.findByRole('heading', { name: PAGE_HEADING });
     const [url, init] = fetchSpy.mock.calls[0] ?? [];
     expect(url).toBe(LIVE_URL);
-    expect(headersOf(init).Authorization).toBe(`Bearer ${TEST_ACCESS_TOKEN}`);
+    expectBearerToken(init);
   }, TEST_TIMEOUT_MS);
 
   it('renders a chip per metric and the session count', async () => {

@@ -12,12 +12,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { useQualityLive } from '../hooks/useQualityLive.js';
 import type { QualityLiveData } from '../types.js';
-import {
-  TEST_ACCESS_TOKEN,
-  makeQueryWrapper,
-  stubFetch,
-  headersOf,
-} from './support/query-harness.js';
+import { TEST_ACCESS_TOKEN, expectBearerToken, makeQueryWrapper, stubFetch, headersOf } from './support/query-harness.js';
 import { defined } from './support/defined.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
@@ -54,7 +49,7 @@ describe('useQualityLive', () => {
     const { result } = renderHook(() => useQualityLive(), makeQueryWrapper());
     await waitFor(() => { expect(result.current.isLoading).toBe(false); });
 
-    expect(headersOf(defined(fetchSpy.mock.calls[0])[1]).Authorization).toBe(`Bearer ${TEST_ACCESS_TOKEN}`);
+    expectBearerToken(defined(fetchSpy.mock.calls[0])[1]);
   });
 
   it('omits X-Org-Id when no org is active', async () => {

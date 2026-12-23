@@ -7,7 +7,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { screen, fireEvent } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import type { AgentWorkflowView } from '../components/AgentWorkflowView.js';
-import { TEST_ACCESS_TOKEN, headersOf, stubFetch } from './support/query-harness.js';
+import { TEST_ACCESS_TOKEN, expectBearerToken, stubFetch } from './support/query-harness.js';
 import {
   PAGE_SHELL_ERROR_HEADING, SERVER_ERROR_BODY, SERVER_ERROR_STATUS, apiErrorMessage, currentPath, renderPage,
 } from './support/page-harness.js';
@@ -100,7 +100,7 @@ describe('WorkflowPage', () => {
       await screen.findByTestId(WORKFLOW_VIEW);
       const [url, init] = defined(fetchSpy.mock.calls[0]);
       expect(url).toBe('/api/agents/my-session-id/graph');
-      expect(headersOf(init).Authorization).toBe(`Bearer ${TEST_ACCESS_TOKEN}`);
+      expectBearerToken(init);
     });
 
     it('URL-encodes the session id in the request path', async () => {

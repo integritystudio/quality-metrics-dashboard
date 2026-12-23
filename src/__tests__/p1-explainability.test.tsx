@@ -7,7 +7,7 @@ import { EvaluationDetailPage } from '../pages/EvaluationDetailPage.js';
 import { routes } from '../lib/routes.js';
 import type { TriggeredAlert } from '../types.js';
 import type { TraceEvaluationsResponse, WireEvaluation } from './support/api-responses.js';
-import { TEST_ACCESS_TOKEN, headersOf, stubFetch } from './support/query-harness.js';
+import { TEST_ACCESS_TOKEN, expectBearerToken, stubFetch } from './support/query-harness.js';
 import { renderPage } from './support/page-harness.js';
 import { assertDefined, defined } from './support/defined.js';
 
@@ -199,7 +199,7 @@ describe('EvaluationDetailPage', () => {
     await screen.findByRole('heading', { name: 'Trace Evaluations' });
     const [url, init] = defined(fetchSpy.mock.calls[0]);
     expect(url).toBe(`/api/evaluations/trace/${TRACE_ID}`);
-    expect(headersOf(init).Authorization).toBe(`Bearer ${TEST_ACCESS_TOKEN}`);
+    expectBearerToken(init);
   });
 
   it('renders evaluation cards when data is available', async () => {

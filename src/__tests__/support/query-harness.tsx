@@ -22,11 +22,11 @@
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { vi } from 'vitest';
+import { expect, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../lib/http-constants.js';
 
-/** The token the per-file `useAuth` mock must resolve; assert it on the header. */
+/** The token the per-file `useAuth` mock must resolve; assert it with {@link expectBearerToken}. */
 export const TEST_ACCESS_TOKEN = 'test-access-token';
 
 const NO_RETRY_DELAY_MS = 0;
@@ -70,4 +70,9 @@ export function stubFetch(body: unknown, { status = HttpStatus.Ok }: { status?: 
 /** The `RequestInit.headers` of a recorded {@link stubFetch} call, as a plain record. */
 export function headersOf(init: RequestInit | undefined): Record<string, string> {
   return (init?.headers ?? {}) as Record<string, string>;
+}
+
+/** Assert that a recorded {@link stubFetch} call carried {@link TEST_ACCESS_TOKEN} as its bearer token. */
+export function expectBearerToken(init: RequestInit | undefined): void {
+  expect(headersOf(init).Authorization).toBe(`Bearer ${TEST_ACCESS_TOKEN}`);
 }

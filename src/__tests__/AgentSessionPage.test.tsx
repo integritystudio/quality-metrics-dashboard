@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { screen, within } from '@testing-library/react';
-import { TEST_ACCESS_TOKEN, headersOf, stubFetch } from './support/query-harness.js';
+import { TEST_ACCESS_TOKEN, expectBearerToken, stubFetch } from './support/query-harness.js';
 import { renderPage } from './support/page-harness.js';
 import type { AgentDetailResponse } from './support/api-responses.js';
 
@@ -62,7 +62,7 @@ describe('AgentSessionPage', () => {
     const { fetchSpy } = await renderSession();
     const [url, init] = defined(fetchSpy.mock.calls[0]);
     expect(url).toBe(`/api/agents/${SESSION_ID}`);
-    expect(headersOf(init).Authorization).toBe(`Bearer ${TEST_ACCESS_TOKEN}`);
+    expectBearerToken(init);
   });
 
   it('links "View Workflow" to /workflows/{sessionId}', async () => {

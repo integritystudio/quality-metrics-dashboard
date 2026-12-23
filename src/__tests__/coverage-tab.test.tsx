@@ -14,7 +14,7 @@ import type { CoverageResponse } from '../hooks/useCoverage.js';
 import { CoveragePage } from '../pages/CoveragePage.js';
 import { CoverageGrid } from '../components/CoverageGrid.js';
 import { RoleSelector } from '../components/RoleSelector.js';
-import { TEST_ACCESS_TOKEN, headersOf, stubFetch } from './support/query-harness.js';
+import { TEST_ACCESS_TOKEN, expectBearerToken, stubFetch } from './support/query-harness.js';
 import {
   PAGE_SHELL_ERROR_HEADING, PAGE_SHELL_SKELETON_SELECTOR, SERVER_ERROR_BODY, SERVER_ERROR_STATUS, apiErrorMessage,
   renderPage, stubPendingFetch,
@@ -111,7 +111,7 @@ describe('CoveragePage', () => {
     await screen.findByRole('heading', { name: PAGE_HEADING });
     const [url, init] = defined(fetchSpy.mock.calls[0]);
     expect(url).toBe(TRACE_COVERAGE_URL);
-    expect(headersOf(init).Authorization).toBe(`Bearer ${TEST_ACCESS_TOKEN}`);
+    expectBearerToken(init);
   });
 
   it('renders the matrix it is given as a grid of metric rows', async () => {

@@ -16,12 +16,7 @@ import { useCalibration, getMetricCalibration } from '../hooks/useCalibration.js
 import { STALE_TIME } from '../lib/constants.js';
 import { WORKER_ERR_NO_CALIBRATION_DATA } from '../lib/worker-contract.js';
 import type { CalibrationResponse } from '../lib/validation/dashboard-schemas.js';
-import {
-  TEST_ACCESS_TOKEN,
-  makeQueryWrapper,
-  stubFetch,
-  headersOf,
-} from './support/query-harness.js';
+import { TEST_ACCESS_TOKEN, expectBearerToken, makeQueryWrapper, stubFetch } from './support/query-harness.js';
 import { defined } from './support/defined.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
@@ -50,7 +45,7 @@ describe('useCalibration', () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(defined(fetchSpy.mock.calls[0])[0]).toBe(`/api/calibration`);
-    expect(headersOf(defined(fetchSpy.mock.calls[0])[1]).Authorization).toBe(`Bearer ${TEST_ACCESS_TOKEN}`);
+    expectBearerToken(defined(fetchSpy.mock.calls[0])[1]);
   });
 
   it('returns the parsed calibration payload', async () => {

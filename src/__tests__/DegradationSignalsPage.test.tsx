@@ -8,7 +8,7 @@ import { screen, within } from '@testing-library/react';
 import type { Period } from '../types.js';
 import type { DegradationReport, DegradationSignalsResponse } from '../hooks/useDegradationSignals.js';
 import { DegradationSignalsPage } from '../pages/DegradationSignalsPage.js';
-import { TEST_ACCESS_TOKEN, headersOf, stubFetch } from './support/query-harness.js';
+import { TEST_ACCESS_TOKEN, expectBearerToken, stubFetch } from './support/query-harness.js';
 import {
   PAGE_SHELL_ERROR_HEADING, PAGE_SHELL_SKELETON_SELECTOR, SERVER_ERROR_BODY, SERVER_ERROR_STATUS, apiErrorMessage,
   renderPage, stubPendingFetch,
@@ -253,6 +253,6 @@ describe('DegradationSignalsPage — request', () => {
 
     const [url, init] = defined(fetchSpy.mock.calls[0]);
     expect(url).toBe(expectedUrl);
-    expect(headersOf(init).Authorization).toBe(`Bearer ${TEST_ACCESS_TOKEN}`);
+    expectBearerToken(init);
   });
 });
