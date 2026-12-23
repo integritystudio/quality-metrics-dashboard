@@ -1,6 +1,6 @@
 /**
- * Tests for AdminPage's two modes and the four admin mutations behind
- * `useAdminFetch`: assign role, remove role, change member role, remove member.
+ * Tests for AdminPage's two modes and its mutations: assign role, remove role,
+ * change member role, remove member, rotate key, and the judge prompt setting.
  *
  * Runs the real `useApiQuery` + react-query + `apiFetch` stack, and the real
  * `OrgProvider` in org mode. Substituted: `useAuth`, `window.confirm`, and
@@ -17,7 +17,7 @@ import { ORG_ID_HEADER } from '../lib/worker-contract.js';
 import type { AdminMember, AdminRole, AdminUser, ApiKey } from '../lib/validation/auth-schemas.js';
 import { JUDGE_SETTINGS_API_PATH, type JudgeSettings } from '../lib/validation/judge-settings-schemas.js';
 import type { AppSession, DashboardRole, OrgMembershipRole } from '../types/auth.js';
-import { TEST_ACCESS_TOKEN, headersOf, jsonResponse, makeQueryWrapper } from './support/query-harness.js';
+import { TEST_ACCESS_TOKEN, expectBearerToken, headersOf, jsonResponse, makeQueryWrapper } from './support/query-harness.js';
 import { makeOrgQueryWrapper } from './support/org-query-harness.js';
 import { defined } from './support/defined.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../lib/http-constants.js';
@@ -132,7 +132,7 @@ function startFakeWorker(initial: { users?: AdminUser[]; members?: AdminMember[]
       pattern: /^\/api\/admin\/users\/([^/]+)\/roles$/,
       handle: ([userId], body) => {
         const role = defined([VIEWER, OPERATOR].find((r) => r.id === (body as { role_id: string }).role_id));
-        defined(state.users.find((u) => u.id === userId)).roles.push({ id: role.id, name: role.name });
+        defined(state.users.find((u) => u.id === userId)).roles.push(role);
       },
     },
     {
@@ -194,6 +194,8 @@ async function renderAdminPage(mode: AdminMode) {
   return { queryClient };
 }
 
+const removeRoleLabel = (role: AdminRole) => `Remove role ${role.name}`;
+
 function assignRole(roleId: string) {
   fireEvent.change(screen.getByLabelText(`Assign role to ${ANN.email}`), { target: { value: roleId } });
   fireEvent.click(screen.getByRole('button', { name: 'Assign' }));
@@ -213,10 +215,6 @@ function memberRow(member: AdminMember) {
   return within(defined(screen.getByText(defined(member.email)).closest('tr')));
 }
 
-afterEach(() => {
-  currentSession = null;
-});
-
 describe('AdminPage — user management (no active org)', () => {
   it('shows the user table with each user and their roles', async () => {
     startFakeWorker({ users: [ANN] });
@@ -224,7 +222,7 @@ describe('AdminPage — user management (no active org)', () => {
     await renderAdminPage('legacy');
 
     expect(screen.getByText('User Management')).toBeTruthy();
-    expect(screen.getByRole('button', { name: `Remove role ${VIEWER.name}` })).toBeTruthy();
+    expect(screen.getByRole('button', { name: removeRoleLabel(VIEWER) })).toBeTruthy();
   });
 
   it('offers only the roles the user does not already have', async () => {
@@ -249,11 +247,10 @@ describe('AdminPage — user management (no active org)', () => {
       path: `/api/admin/users/${ANN.id}/roles`,
       body: { role_id: OPERATOR.id },
     });
-    expect(defined(request).headers).toMatchObject({
-      Authorization: `Bearer ${TEST_ACCESS_TOKEN}`,
-      [CONTENT_TYPE_HEADER]: ContentType.Json,
-    });
-    expect(defined(request).headers).not.toHaveProperty(ORG_ID_HEADER);
+    const { headers } = defined(request);
+    expectBearerToken({ headers });
+    expect(headers).toMatchObject({ [CONTENT_TYPE_HEADER]: ContentType.Json });
+    expect(headers).not.toHaveProperty(ORG_ID_HEADER);
   });
 
   it('shows the assigned role once the list reloads', async () => {
@@ -262,7 +259,7 @@ describe('AdminPage — user management (no active org)', () => {
 
     assignRole(OPERATOR.id);
 
-    expect(await screen.findByRole('button', { name: `Remove role ${OPERATOR.name}` })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: removeRoleLabel(OPERATOR) })).toBeTruthy();
   });
 
   // The assigned role leaves the picker's options, so the picker reads empty either
@@ -273,7 +270,7 @@ describe('AdminPage — user management (no active org)', () => {
 
     assignRole(OPERATOR.id);
 
-    await screen.findByRole('button', { name: `Remove role ${OPERATOR.name}` });
+    await screen.findByRole('button', { name: removeRoleLabel(OPERATOR) });
     expect(screen.getByRole('button', { name: 'Assign' })).toBeDisabled();
   });
 
@@ -282,7 +279,7 @@ describe('AdminPage — user management (no active org)', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     await renderAdminPage('legacy');
 
-    fireEvent.click(screen.getByRole('button', { name: `Remove role ${VIEWER.name}` }));
+    fireEvent.click(screen.getByRole('button', { name: removeRoleLabel(VIEWER) }));
 
     expect(await screen.findByText('No roles')).toBeTruthy();
     expect(worker.mutations()).toMatchObject([
@@ -426,7 +423,7 @@ const MUTATIONS: MutationCase[] = [
   {
     name: 'removing a role',
     mode: 'legacy',
-    perform: () => fireEvent.click(screen.getByRole('button', { name: `Remove role ${VIEWER.name}` })),
+    perform: () => fireEvent.click(screen.getByRole('button', { name: removeRoleLabel(VIEWER) })),
     defaultError: 'Failed to revoke role',
   },
   {
@@ -504,40 +501,31 @@ describe('AdminPage — refused and failed mutations', () => {
 });
 
 /**
- * A removal that goes ahead disables its row's buttons synchronously, before the
- * request leaves (the token fetch comes first). So "still enabled" is what tells a
- * cancel apart right after the click; "no request" alone would pass too early to mean anything.
+ * An action that goes ahead starts its mutation synchronously; the request and the
+ * disabled button both come later. So a mutation count of zero is what tells a cancel
+ * apart right after the click; "no request" or "still enabled" would pass either way.
  */
-describe('AdminPage — cancelled removals', () => {
-  it('leaves a role alone when the admin cancels its removal', async () => {
-    const worker = startFakeWorker({ users: [ANN] });
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
-    await renderAdminPage('legacy');
-    const remove = screen.getByRole('button', { name: `Remove role ${VIEWER.name}` });
+describe('AdminPage — cancelled confirmations', () => {
+  it.each<{ name: string; mode: AdminMode; button: string }>([
+    { name: 'removing a role', mode: 'legacy', button: removeRoleLabel(VIEWER) },
+    { name: 'removing a member', mode: { orgRole: 'admin' }, button: 'Remove' },
+    { name: 'rotating a key', mode: { orgRole: 'admin' }, button: 'Rotate' },
+  ])('changes nothing when the admin cancels $name', async ({ mode, button }) => {
+    startFakeWorker({ users: [ANN], members: [BOB], keys: [TEST_KEY] });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const { queryClient } = await renderAdminPage(mode);
 
-    fireEvent.click(remove);
+    fireEvent.click(await screen.findByRole('button', { name: button }));
 
-    expect(remove).toBeEnabled();
-    expect(worker.mutations()).toEqual([]);
-  });
-
-  it('leaves a member alone when the admin cancels their removal', async () => {
-    const worker = startFakeWorker({ members: [BOB] });
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
-    await renderAdminPage({ orgRole: 'admin' });
-    const remove = screen.getByRole('button', { name: 'Remove' });
-
-    fireEvent.click(remove);
-
-    expect(remove).toBeEnabled();
-    expect(worker.mutations()).toEqual([]);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(queryClient.isMutating()).toBe(0);
   });
 });
 
 describe('AdminPage — API keys section (org mode)', () => {
-  async function renderKeys({ confirm = true } = {}) {
+  async function renderKeys() {
     const worker = startFakeWorker({ members: [BOB], keys: [TEST_KEY] });
-    vi.spyOn(window, 'confirm').mockReturnValue(confirm);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
     await renderAdminPage({ orgRole: 'admin' });
     return worker;
   }
@@ -619,15 +607,6 @@ describe('AdminPage — API keys section (org mode)', () => {
     expect(defined(req).headers[ORG_ID_HEADER]).toBe(ORG_ID);
   });
 
-  it('leaves the Rotate button when the admin cancels the confirmation', async () => {
-    await renderKeys({ confirm: false });
-
-    clickRotate();
-
-    await screen.findByText(`${TEST_KEY.prefix}…`);
-    expect(screen.getByRole('button', { name: 'Rotate' })).toBeEnabled();
-  });
-
   it('shows an error when rotation is refused by the worker', async () => {
     const worker = await renderKeys();
     worker.control.refuse = { status: HttpStatus.Forbidden, body: JSON.stringify({ error: 'Key not found in active org' }) };
@@ -643,28 +622,26 @@ describe('AdminPage — judge prompt setting (org mode)', () => {
   const PRIVATE_LABEL = 'Keep judge prompts private';
   const READ_ONLY_NOTE = 'Only an organization owner or admin can change this.';
 
-  async function findEnabledToggle() {
-    const toggle = await screen.findByLabelText<HTMLInputElement>(PRIVATE_LABEL);
+  async function renderJudgeSetting() {
+    const worker = startFakeWorker({ members: [BOB] });
+    await renderAdminPage({ orgRole: 'admin' });
+    const toggle = await screen.findByLabelText(PRIVATE_LABEL);
     await waitFor(() => { expect(toggle).toBeEnabled(); });
-    return toggle;
+    return { worker, toggle };
   }
 
   it('shows the prompts as public by default', async () => {
-    startFakeWorker({ members: [BOB] });
-    await renderAdminPage({ orgRole: 'admin' });
+    const { toggle } = await renderJudgeSetting();
 
-    const toggle = await findEnabledToggle();
-    expect(toggle.checked).toBe(false);
+    expect(toggle).not.toBeChecked();
   });
 
   it('sends the change under the active org and shows it once the setting reloads', async () => {
-    const worker = startFakeWorker({ members: [BOB] });
-    await renderAdminPage({ orgRole: 'admin' });
-    const toggle = await findEnabledToggle();
+    const { worker, toggle } = await renderJudgeSetting();
 
     fireEvent.click(toggle);
 
-    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>(PRIVATE_LABEL).checked).toBe(true));
+    await waitFor(() => { expect(screen.getByLabelText(PRIVATE_LABEL)).toBeChecked(); });
     const [put] = worker.mutations();
     expect(put).toMatchObject({ method: 'PUT', path: JUDGE_SETTINGS_API_PATH, body: { promptsPrivate: true } });
     expect(put?.headers[ORG_ID_HEADER]).toBe(ORG_ID);
@@ -675,30 +652,26 @@ describe('AdminPage — judge prompt setting (org mode)', () => {
     currentSession = { ...orgSession('admin'), permissions: [] };
     render(<JudgePromptPrivacySection />, { wrapper: makeOrgQueryWrapper().wrapper });
 
-    const toggle = await screen.findByLabelText<HTMLInputElement>(PRIVATE_LABEL);
+    const toggle = await screen.findByLabelText(PRIVATE_LABEL);
     expect(await screen.findByText(READ_ONLY_NOTE)).toBeTruthy();
-    expect(toggle.disabled).toBe(true);
+    expect(toggle).toBeDisabled();
     fireEvent.click(toggle);
     expect(worker.mutations()).toEqual([]);
   });
 
   it('shows no read-only note to a session with dashboard.admin', async () => {
-    startFakeWorker({ members: [BOB] });
-    await renderAdminPage({ orgRole: 'admin' });
-    await findEnabledToggle();
+    await renderJudgeSetting();
 
     expect(screen.queryByText(READ_ONLY_NOTE)).toBeNull();
   });
 
   it('shows an error and keeps the setting when the save is refused', async () => {
-    const worker = startFakeWorker({ members: [BOB] });
-    await renderAdminPage({ orgRole: 'admin' });
-    const toggle = await findEnabledToggle();
+    const { worker, toggle } = await renderJudgeSetting();
     worker.control.refuse = { status: HttpStatus.InternalServerError, body: '' };
 
     fireEvent.click(toggle);
 
     expect(await screen.findByRole('alert')).toBeTruthy();
-    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>(PRIVATE_LABEL).checked).toBe(false));
+    await waitFor(() => { expect(screen.getByLabelText(PRIVATE_LABEL)).not.toBeChecked(); });
   });
 });
