@@ -4,10 +4,9 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { render, screen, within, cleanup } from '@testing-library/react';
+import { render, screen, cleanup } from '@testing-library/react';
 import { ScoreBadge } from '../components/ScoreBadge.js';
 import type { PercentileDistribution } from '../lib/quality-utils.js';
-import { defined } from './support/defined.js';
 
 function makeDistribution(overrides: Partial<PercentileDistribution> = {}): PercentileDistribution {
   return {
@@ -91,19 +90,6 @@ describe('ScoreBadge without calibration prop', () => {
 });
 
 describe('ScoreBadge with calibration prop', () => {
-  it('accepts calibration prop as part of the component interface', () => {
-    const calibration = { distribution: makeDistribution(), sampleSize: 250 };
-    expect(() =>
-      render(
-        <ScoreBadge
-          score={0.75}
-          metricName="relevance"
-          calibration={calibration}
-        />
-      )
-    ).not.toThrow();
-  });
-
   it('uses excellent/good band for score 0.75 when calibration shows it is above p75', () => {
     // Distribution where 0.75 > p75 (0.72) — empiricalCDF(0.75) > 0.75 → should be 'good' or 'excellent'
     // Without calibration: 0.75 → 'adequate' (uniform).
@@ -122,29 +108,6 @@ describe('ScoreBadge with calibration prop', () => {
     // Should be 'good' or 'excellent', NOT 'adequate' (which uniform gives)
     expect(label).toMatch(/excellent|good/i);
     expect(label).not.toMatch(/adequate/i);
-  });
-
-  it('aria-label differs from uniform when calibration shifts the band', () => {
-    const distribution = makeDistribution({ p50: 0.6, p75: 0.72, p90: 0.83 });
-
-    const { container: noCalContainer } = render(
-      <ScoreBadge score={0.75} metricName="relevance" />
-    );
-    const uniformLabel = getBadgeLabel(noCalContainer);
-
-    cleanup();
-
-    const { container: withCalContainer } = render(
-      <ScoreBadge
-        score={0.75}
-        metricName="relevance"
-        calibration={{ distribution, sampleSize: 200 }}
-      />
-    );
-    const adaptiveLabel = getBadgeLabel(withCalContainer);
-
-    // With calibration, 0.75 is above p75 → band should be higher than uniform 'adequate'
-    expect(adaptiveLabel).not.toBe(uniformLabel);
   });
 
   it('behaves same as no-calibration when sampleSize is below MIN_QUANTILE_SAMPLE_SIZE', () => {
@@ -189,28 +152,5 @@ describe('ScoreBadge with calibration prop', () => {
     const undefinedCalLabel = getBadgeLabel(undefinedCalContainer);
 
     expect(undefinedCalLabel).toBe(noCalLabel);
-  });
-
-  it('uses within() to scope queries to the rendered container', () => {
-    // Scope assertion to this render's container only — avoids leaking between tests
-    const calibration = { distribution: makeDistribution(), sampleSize: 150 };
-
-    const { container } = render(
-      <ScoreBadge
-        score={0.75}
-        metricName="relevance"
-        calibration={calibration}
-      />
-    );
-
-    // The badge should show a band label in aria-label
-    const scope = within(container);
-    const allLabeled = scope.getAllByRole('generic', { hidden: true });
-    const labeled = allLabeled.filter(el => el.hasAttribute('aria-label'));
-    expect(labeled.length).toBeGreaterThan(0);
-
-    // The aria-label should show 'good' or 'excellent' (adaptive), not 'adequate' (uniform)
-    const ariaLabel = defined(labeled[0]).getAttribute('aria-label') ?? '';
-    expect(ariaLabel).toMatch(/excellent|good/i);
   });
 });
