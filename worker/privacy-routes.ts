@@ -15,10 +15,10 @@ import {
   SetPrivacyCategoryRequestSchema,
   type PrivacyStatus,
 } from '../src/lib/validation/privacy-schemas.js';
+import { KV_SCHEMA_VERSION, orgPrefixedKey } from '../src/lib/worker-contract.js';
 import { requireOrgAdmin } from './admin-routes.js';
 import { readJsonBody, unauthorized, type AppContext, type AppEnv } from './app-context.js';
 import { bearerToken } from './auth.js';
-import { KV_SCHEMA_VERSION, orgKvKey } from './kv-envelope.js';
 import { CLIENT_IP_HEADER, postToReceiver, receiverAccess } from './receiver-client.js';
 import { logAuditEvent } from './supabase.js';
 import {
@@ -46,7 +46,7 @@ type RefusalStatus = Parameters<typeof REFUSALS.get>[0];
  */
 async function storeStatus(c: AppContext, status: PrivacyStatus): Promise<void> {
   try {
-    await c.env.DASHBOARD.put(orgKvKey(c.get('orgId'), PRIVACY_KV_KEY), JSON.stringify({ v: KV_SCHEMA_VERSION, data: status }));
+    await c.env.DASHBOARD.put(orgPrefixedKey(c.get('orgId'), PRIVACY_KV_KEY), JSON.stringify({ v: KV_SCHEMA_VERSION, data: status }));
   } catch (err) {
     console.error('[privacy] storing the changed status failed:', err instanceof Error ? err.message : String(err));
   }

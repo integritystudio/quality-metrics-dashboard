@@ -20,10 +20,23 @@ export const QUALITY_LIVE_EVAL_LIMIT = 100;
 /** UUID shape. The worker rejects an X-Org-Id, userId or roleId that fails it. */
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * The version of the `{ v, data }` envelope around every KV value. The worker treats a value
+ * stored with any other version as missing, so increment it only when the payload shape changes.
+ */
+export const KV_SCHEMA_VERSION = 1;
+
+/** The KV key an org's copy of a logical key is stored under. */
+export function orgPrefixedKey(orgId: string, key: string): string {
+  return `org:${orgId}:${key}`;
+}
+
 /** KV key families the sync writers produce and the worker reads back. */
 export const METRIC_DETAIL_KEY_PREFIX = 'metric:';
 export const TREND_KEY_PREFIX = 'trend:';
 export const AGENT_STATS_KEY_PREFIX = 'meta:agents:';
+/** Stored per period, as `<key>:<period>`. */
+export const DEGRADATION_KV_KEY = 'meta/dashboard/degradation-signals';
 
 /**
  * The worker's 403 `error` for a signed-in user with no org membership (and not staff): every

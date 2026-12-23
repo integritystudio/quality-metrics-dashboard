@@ -2,8 +2,8 @@ import type { LogRecord } from '../types.js';
 import { z } from 'zod';
 import { NANOS_TO_MS } from '../lib/timestamps.js';
 
-/** Schema version embedded in every KV payload envelope. Increment when the payload shape changes. */
-export const KV_SCHEMA_VERSION = 1;
+/** Re-exported for the parent's `services/dashboard-pipeline-workflow`, which imports it from here. */
+export { KV_SCHEMA_VERSION } from '../lib/worker-contract.js';
 
 export const LATENCY_P50 = 50;
 export const LATENCY_P95 = 95;

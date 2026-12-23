@@ -5,24 +5,21 @@
  * (`services/kv-sync-workflow`) writes these.
  */
 
-import { bigintReplacer, KV_SCHEMA_VERSION } from '../api-constants.js';
+import { bigintReplacer } from '../api-constants.js';
 import { SECONDS } from '../parent/units.js';
 import { PRIVACY_KV_KEY } from '../../lib/validation/privacy-schemas.js';
+import { KV_SCHEMA_VERSION } from '../../lib/worker-contract.js';
 
 /** The org's privacy status (REDACTION-CONTENT-LEVELS step 3); the Worker reads it at GET /api/org/privacy. */
 export { PRIVACY_KV_KEY };
+
+/** Shared with the Worker, which reads what these name; the parent's KV sync Workflow imports them from here. */
+export { DEGRADATION_KV_KEY, orgPrefixedKey } from '../../lib/worker-contract.js';
 
 const LOG_PREFIX = '[kv-entry]';
 
 /** `hashBasis`, when set, is what change detection hashes instead of `value`. */
 export type KVEntry = { key: string; value: string; expirationTtl?: number; hashBasis?: string };
-
-const ORG_KEY_PREFIX = 'org:';
-
-/** The key an org's copy of a logical key is stored under. */
-export function orgPrefixedKey(orgId: string, key: string): string {
-  return `${ORG_KEY_PREFIX}${orgId}:${key}`;
-}
 
 /**
  * The stored form of an entry's value, as the dashboard worker's `getKv()` unwraps it.
@@ -32,9 +29,6 @@ export function orgPrefixedKey(orgId: string, key: string): string {
 export function envelopedValue(entry: Pick<KVEntry, 'value'>): string {
   return `{"v":${JSON.stringify(KV_SCHEMA_VERSION)},"data":${entry.value}}`;
 }
-
-/** The literal `worker/index.ts` reads at GET /api/degradation-signals; keep the two in step. */
-export const DEGRADATION_KV_KEY = 'meta/dashboard/degradation-signals';
 
 /**
  * TTL for per-trace and per-session KV entries (seconds).

@@ -28,6 +28,8 @@ const workerModules = readdirSync(workerDir, { recursive: true, encoding: 'utf8'
 const workerSource = workerModules
   .map((name) => readFileSync(join(workerDir, name), 'utf8'))
   .join('\n');
+/** Where `orgPrefixedKey` is defined, outside the scanned directory. */
+const contractSource = readFileSync(join(workerDir, '../src/lib/worker-contract.ts'), 'utf8');
 
 describe('KV choke point (worker module source scan)', () => {
   it('scans every worker module and no test file', () => {
@@ -64,8 +66,10 @@ describe('KV choke point (worker module source scan)', () => {
     }
   });
 
-  it('org-prefixing happens in exactly one place (getKv)', () => {
-    const prefixBuilders = workerSource.match(/`org:\$\{/g) ?? [];
-    expect(prefixBuilders).toHaveLength(1);
+  it('only orgPrefixedKey builds the org prefix, and getKv reads through it', () => {
+    const prefixBuilder = /`org:\$\{/g;
+    expect(workerSource.match(prefixBuilder) ?? []).toHaveLength(0);
+    expect(contractSource.match(prefixBuilder) ?? []).toHaveLength(1);
+    expect(workerSource).toContain('readKvEnvelope<T>(kv, orgPrefixedKey(orgId, key))');
   });
 });

@@ -8,12 +8,15 @@ import { MeResponseSchema, ActivityRequestSchema, OrgSwitchRequestSchema } from 
 import { PERMISSION } from '../src/lib/org-rbac.js';
 import {
   AGENT_STATS_KEY_PREFIX,
+  DEGRADATION_KV_KEY,
+  KV_SCHEMA_VERSION,
   METRIC_DETAIL_KEY_PREFIX,
   ORG_ID_HEADER,
   QUALITY_LIVE_PERIOD,
   TREND_KEY_PREFIX,
   WORKER_ERR_NO_DATA,
   WORKER_ERR_NO_CALIBRATION_DATA,
+  orgPrefixedKey,
 } from '../src/lib/worker-contract.js';
 import { pageEvaluationRows } from '../src/lib/evaluation-page.js';
 import { summarizeQualityLive, type LiveEvaluation } from '../src/lib/quality-live.js';
@@ -48,7 +51,6 @@ import {
 import { db, logActivity } from './supabase.js';
 import { authenticate, canEnterOrg, orgGrant } from './auth.js';
 import { registerAdminRoutes, requireOrgAdmin } from './admin-routes.js';
-import { KV_SCHEMA_VERSION, orgKvKey } from './kv-envelope.js';
 import { registerPrivacyRoutes } from './privacy-routes.js';
 import { PRIVACY_API_PATH, PRIVACY_KV_KEY, PrivacyStatusSchema } from '../src/lib/validation/privacy-schemas.js';
 import { registerJudgeConfigRoutes } from './judge-config-routes.js';
@@ -100,7 +102,7 @@ type OrgKvEnv = { HOME_ORG_ID?: string; ORG_KV_FALLBACK_DISABLED?: string };
  * must never read the home org's data.
  */
 async function getKv<T>(kv: KVNamespace, orgId: string, key: string, env: OrgKvEnv): Promise<T | null> {
-  const scoped = await readKvEnvelope<T>(kv, orgKvKey(orgId, key));
+  const scoped = await readKvEnvelope<T>(kv, orgPrefixedKey(orgId, key));
   if (scoped !== null) return scoped;
   if (env.ORG_KV_FALLBACK_DISABLED !== 'true' && env.HOME_ORG_ID && orgId === env.HOME_ORG_ID) {
     const legacy = await readKvEnvelope<T>(kv, key);
@@ -298,8 +300,7 @@ app.get('/api/correlations', canRead, validQuery(WidePeriodQuery), async (c) =>
 
 app.get('/api/degradation-signals', canRead, validQuery(PeriodQuery), async (c) => {
   const { period } = c.req.valid('query');
-  // Key matches DEGRADATION_KV_KEY in src/api/aggregates/kv-entry.ts + period suffix
-  return kvOr(c, `meta/dashboard/degradation-signals:${period}`, { period, reports: [], computedAt: null });
+  return kvOr(c, `${DEGRADATION_KV_KEY}:${period}`, { period, reports: [], computedAt: null });
 });
 
 app.get('/api/coverage', canRead, validQuery(CoverageQuery), async (c) => {
