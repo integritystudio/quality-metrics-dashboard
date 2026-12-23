@@ -38,6 +38,34 @@ describe('ScoreBadge', () => {
     render(<ScoreBadge score={0.3} metricName="relevance" direction="maximize" />);
     expect(screen.getByLabelText(/failing/)).toBeInTheDocument();
   });
+
+  it('renders tooltip content when tooltip props provided', () => {
+    render(
+      <ScoreBadge
+        score={0.85}
+        metricName="relevance"
+        evaluator="gpt-4o"
+        evaluatorType="llm"
+        explanation="This response is highly relevant to the query."
+      />
+    );
+    const tooltip = screen.getByRole('tooltip');
+    expect(tooltip).toHaveTextContent('gpt-4o');
+    expect(tooltip).toHaveTextContent('llm');
+    expect(tooltip).toHaveTextContent('This response is highly relevant');
+  });
+
+  it('does not render tooltip without tooltip props', () => {
+    render(<ScoreBadge score={0.85} metricName="relevance" />);
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('renders "View full explanation" link with traceId', () => {
+    render(<ScoreBadge score={0.85} metricName="relevance" traceId="trace-abc-123" />);
+    expect(screen.getByRole('link', { name: /View full explanation/ }))
+      .toHaveAttribute('href', '/evaluations/trace/trace-abc-123');
+  });
 });
 
 

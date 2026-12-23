@@ -4,6 +4,7 @@ import { StatusBadge, TrendIndicator, ConfidenceBadge } from '../components/Indi
 import { HealthOverview } from '../components/HealthOverview.js';
 import { AlertList } from '../components/AlertList.js';
 import { SLATable } from '../components/SLATable.js';
+import { ChainOfThoughtPanel } from '../components/ChainOfThoughtPanel.js';
 import type { QualityDashboardSummary, SLAComplianceResult, ConfidenceIndicator } from '../types.js';
 import { makeAlert, makeMetricResult, makeTrend } from './support/fixtures.js';
 import { TIME_MS } from '../lib/constants.js';
@@ -117,6 +118,8 @@ describe('HealthOverview', () => {
 });
 
 describe('AlertList', () => {
+  const HINTS = ['Review prompt templates', 'Check model configuration', 'Audit training data'];
+
   it('renders nothing for empty alerts', () => {
     const { container } = render(<AlertList alerts={[]} />);
     expect(container).toBeEmptyDOMElement();
@@ -135,16 +138,29 @@ describe('AlertList', () => {
     expect(items[2]).toHaveTextContent('info alert');
   });
 
-  it('renders remediation hints', () => {
-    const alerts = [makeAlert({ remediationHints: ['Review recent prompt changes'] })];
-    render(<AlertList alerts={alerts} />);
-    expect(screen.getByText(/Review recent prompt changes/)).toBeInTheDocument();
-  });
-
   it('renders aggregation and threshold metadata', () => {
     const alerts = [makeAlert({ aggregation: 'p50', actualValue: 0.45, threshold: 0.7 })];
     render(<AlertList alerts={alerts} />);
     expect(screen.getByText('p50 = 0.4500 (threshold: 0.7000)')).toBeInTheDocument();
+  });
+
+  it('renders every remediation hint of a compound alert', () => {
+    render(<AlertList alerts={[makeAlert({ isCompound: true, remediationHints: HINTS })]} />);
+    for (const hint of HINTS) {
+      expect(screen.getByText(hint)).toBeInTheDocument();
+    }
+  });
+
+  it('renders only the first remediation hint of a simple alert', () => {
+    render(<AlertList alerts={[makeAlert({ remediationHints: HINTS })]} />);
+    expect(screen.getByRole('listitem')).toHaveTextContent(/Hint: Review prompt templates$/);
+  });
+
+  it('renders related metric links for compound alerts', () => {
+    const relatedMetrics = ['relevance', 'hallucination', 'coherence'];
+    render(<AlertList alerts={[makeAlert({ isCompound: true, relatedMetrics })]} />);
+    expect(screen.getAllByRole('link').map((link) => link.getAttribute('href')))
+      .toEqual(['/metrics/relevance', '/metrics/hallucination', '/metrics/coherence']);
   });
 });
 
@@ -178,5 +194,23 @@ describe('SLATable', () => {
     const gapCell = container.querySelector('.sla-gap-cell');
     expect(gapCell).toHaveTextContent(text);
     expect(gapCell).toHaveAttribute('data-status', status);
+  });
+});
+
+describe('ChainOfThoughtPanel', () => {
+  it('renders explanation in an open details element', () => {
+    render(<ChainOfThoughtPanel explanation="The model output is coherent and well-structured." />);
+    expect(screen.getByText(/The model output is coherent/).closest('details')).toHaveAttribute('open');
+  });
+
+  it('renders evaluator inline without expandable config', () => {
+    const { container } = render(<ChainOfThoughtPanel evaluator="claude-3.5-sonnet" />);
+    expect(container.querySelector('details')).not.toBeInTheDocument();
+    expect(container).toHaveTextContent('claude-3.5-sonnet');
+  });
+
+  it('renders fallback when no data available', () => {
+    render(<ChainOfThoughtPanel />);
+    expect(screen.getByText(/No chain-of-thought data available/)).toBeInTheDocument();
   });
 });
