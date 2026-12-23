@@ -7,6 +7,7 @@
  * drift-detecting: a parent shape change fails `npm run typecheck` here rather
  * than silently leaving a mock that models nothing.
  */
+import type { AgentStat } from '../../hooks/useAgentStats.js';
 import type {
   CompositeQualityIndex,
   EvaluationResult,
@@ -92,3 +93,23 @@ export function makeCQI(overrides: Partial<CompositeQualityIndex> = {}): Composi
   };
 }
 
+export function makeAgentStat(overrides: Partial<AgentStat> = {}): AgentStat {
+  return {
+    agentName: 'alpha',
+    invocations: 1,
+    errors: 0,
+    errorRate: 0,
+    rateLimitCount: 0,
+    avgOutputSize: 0,
+    sessionCount: 0,
+    sessionIds: [],
+    sessionIdsTruncated: false,
+    traceIdsTotal: 0,
+    traceIds: [],
+    traceIdsTruncated: false,
+    sourceTypes: {},
+    dailyCounts: [],
+    evalSummary: {},
+    ...overrides,
+  };
+}

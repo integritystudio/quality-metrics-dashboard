@@ -1,26 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { AgentActivityPanel } from '../components/AgentActivityPanel.js';
-import type { AgentStat } from '../hooks/useAgentStats.js';
+import { makeAgentStat } from './support/fixtures.js';
 
-function agent(agentName: string, invocations: number, errorRate: number): AgentStat {
-  return {
-    agentName,
-    invocations,
-    errors: 0,
-    errorRate,
-    rateLimitCount: 0,
-    avgOutputSize: 0,
-    sessionCount: 0,
-    sessionIds: [],
-    sessionIdsTruncated: false,
-    traceIdsTotal: 0,
-    traceIds: [],
-    traceIdsTruncated: false,
-    sourceTypes: {},
-    dailyCounts: [],
-    evalSummary: {},
-  };
+function agent(agentName: string, invocations: number, errorRate: number) {
+  return makeAgentStat({ agentName, invocations, errorRate });
 }
 
 const AGENTS = [agent('alpha', 5, 0.3), agent('bravo', 20, 0.1), agent('charlie', 10, 0.2)];

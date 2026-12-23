@@ -10,9 +10,8 @@ import { AgentActivityPanel, AgentActivitySummary } from '../components/AgentAct
 import { ConfidencePanel } from '../components/ConfidencePanel.js';
 import { PipelineFunnel } from '../components/PipelineFunnel.js';
 import { SpanTree } from '../components/SpanTree.js';
-import type { AgentStat } from '../hooks/useAgentStats.js';
-import type { TriggeredAlert } from '../types.js';
 import { ERROR_RATE_WARNING_THRESHOLD, FUNNEL_DROPOFF_WARN_PCT, OTEL_STATUS_ERROR_CODE } from '../lib/constants.js';
+import { makeAgentStat, makeAlert } from './support/fixtures.js';
 
 const OTEL_STATUS_OK_CODE = 1;
 const THRESHOLD = 0.7;
@@ -20,37 +19,17 @@ const BELOW_THRESHOLD = 0.6;
 const ABOVE_THRESHOLD = 0.8;
 const AGENT_INVOCATIONS = 100;
 
-function compoundAlert(overrides: Partial<TriggeredAlert>): TriggeredAlert {
-  return {
-    severity: 'warning',
-    message: 'Compound alert',
-    aggregation: 'avg',
-    threshold: THRESHOLD,
-    actualValue: BELOW_THRESHOLD,
-    direction: 'below',
-    isCompound: true,
-    ...overrides,
-  };
+function compoundAlert(overrides: Parameters<typeof makeAlert>[0]) {
+  return makeAlert({ isCompound: true, threshold: THRESHOLD, ...overrides });
 }
 
-function agentWithErrorRate(errorRate: number): AgentStat {
-  return {
-    agentName: 'alpha',
+/** The summary computes its rate from `errors`; the panel reads `errorRate`. */
+function agentWithErrorRate(errorRate: number) {
+  return makeAgentStat({
     invocations: AGENT_INVOCATIONS,
     errors: Math.round(errorRate * AGENT_INVOCATIONS),
     errorRate,
-    rateLimitCount: 0,
-    avgOutputSize: 0,
-    sessionCount: 0,
-    sessionIds: [],
-    sessionIdsTruncated: false,
-    traceIdsTotal: 0,
-    traceIds: [],
-    traceIdsTruncated: false,
-    sourceTypes: {},
-    dailyCounts: [],
-    evalSummary: {},
-  };
+  });
 }
 
 describe('AlertList threshold bar', () => {
@@ -72,18 +51,20 @@ describe('AlertList threshold bar', () => {
 
     const { container } = render(<AlertList alerts={[alert]} />);
 
-    expect(container.querySelector('.alert-item')).toHaveAttribute('data-status', 'critical');
+    expect(screen.getByRole('listitem')).toHaveAttribute('data-status', 'critical');
     expect(container.querySelector('.threshold-bar-fill')).toHaveAttribute('data-status', 'healthy');
   });
 });
 
+const ERROR_RATE_CASES = [
+  { name: 'no errors', errorRate: 0, status: 'healthy' },
+  { name: 'a rate under the warning threshold', errorRate: ERROR_RATE_WARNING_THRESHOLD / 2, status: 'warning' },
+  { name: 'a rate on the warning threshold', errorRate: ERROR_RATE_WARNING_THRESHOLD, status: 'critical' },
+  { name: 'a rate over the warning threshold', errorRate: ERROR_RATE_WARNING_THRESHOLD * 2, status: 'critical' },
+];
+
 describe('AgentActivityPanel error rate', () => {
-  it.each([
-    { name: 'no errors', errorRate: 0, status: 'healthy' },
-    { name: 'a rate under the warning threshold', errorRate: ERROR_RATE_WARNING_THRESHOLD / 2, status: 'warning' },
-    { name: 'a rate on the warning threshold', errorRate: ERROR_RATE_WARNING_THRESHOLD, status: 'critical' },
-    { name: 'a rate over the warning threshold', errorRate: ERROR_RATE_WARNING_THRESHOLD * 2, status: 'critical' },
-  ])('marks $name as $status', ({ errorRate, status }) => {
+  it.each(ERROR_RATE_CASES)('marks $name as $status', ({ errorRate, status }) => {
     const { container } = render(<AgentActivityPanel agents={[agentWithErrorRate(errorRate)]} />);
 
     expect(container.querySelector('.agent-err-rate')).toHaveAttribute('data-status', status);
@@ -91,12 +72,7 @@ describe('AgentActivityPanel error rate', () => {
 });
 
 describe('AgentActivitySummary error rate', () => {
-  it.each([
-    { name: 'no errors', errorRate: 0, status: 'healthy' },
-    { name: 'a rate under the warning threshold', errorRate: ERROR_RATE_WARNING_THRESHOLD / 2, status: 'warning' },
-    { name: 'a rate on the warning threshold', errorRate: ERROR_RATE_WARNING_THRESHOLD, status: 'critical' },
-    { name: 'a rate over the warning threshold', errorRate: ERROR_RATE_WARNING_THRESHOLD * 2, status: 'critical' },
-  ])('tones $name as $status', ({ errorRate, status }) => {
+  it.each(ERROR_RATE_CASES)('tones $name as $status', ({ errorRate, status }) => {
     render(<AgentActivitySummary agents={[agentWithErrorRate(errorRate)]} />);
 
     const value = screen.getByText('Error Rate').parentElement?.querySelector('.value');
@@ -110,21 +86,18 @@ describe('ConfidencePanel level', () => {
     { level: 'medium', status: 'warning' },
     { level: 'low', status: 'critical' },
   ] as const)('marks $level confidence as $status', ({ level, status }) => {
-    const { container } = render(
+    render(
       <ConfidencePanel
         confidence={{ level, sampleCount: 10, scoreStdDev: null, evaluatorCount: 1, evaluatorAgreement: null }}
       />,
     );
 
-    expect(container.querySelector('.confidence-level-indicator')).toHaveAttribute('data-status', status);
+    expect(screen.getByText(new RegExp(level))).toHaveAttribute('data-status', status);
   });
 });
 
 describe('PipelineFunnel drop-off', () => {
-  const stages = [
-    { name: 'ingested', displayName: 'Ingested', entryCount: 100, exitCount: 75 },
-    { name: 'judged', displayName: 'Judged', entryCount: 75, exitCount: 75 },
-  ];
+  const stages = [{ name: 'ingested', displayName: 'Ingested', entryCount: 100, exitCount: 75 }];
 
   it.each([
     { name: 'over the warning threshold', dropoffPercent: FUNNEL_DROPOFF_WARN_PCT + 1, status: 'warning' },
@@ -133,17 +106,17 @@ describe('PipelineFunnel drop-off', () => {
   ])('marks a drop-off $name as $status', ({ dropoffPercent, status }) => {
     const dropoffs = [{ stage: 'ingested', dropped: 25, dropoffPercent }];
 
-    const { container } = render(<PipelineFunnel stages={stages} dropoffs={dropoffs} overallConversionPercent={75} />);
+    render(<PipelineFunnel stages={stages} dropoffs={dropoffs} overallConversionPercent={75} />);
 
-    expect(container.querySelector('.funnel-dropoff')).toHaveAttribute('data-status', status);
+    expect(screen.getByText(/drop\)$/)).toHaveAttribute('data-status', status);
   });
 });
 
 describe('SpanTree span status', () => {
-  function renderSpan(status: { code: number } | undefined) {
+  function renderSpan(span: { status?: { code: number } }) {
     render(
       <SpanTree
-        spans={[{ spanId: 's1', name: 'tool.call', durationMs: 50, ...(status && { status }) }]}
+        spans={[{ spanId: 's1', name: 'tool.call', durationMs: 50, ...span }]}
         evalsBySpan={new Map()}
         maxDuration={100}
       />,
@@ -156,17 +129,17 @@ describe('SpanTree span status', () => {
   }
 
   it('marks the icon and the bar of an errored span critical', () => {
-    const { icon, bar } = renderSpan({ code: OTEL_STATUS_ERROR_CODE });
+    const { icon, bar } = renderSpan({ status: { code: OTEL_STATUS_ERROR_CODE } });
 
     expect(icon).toHaveAttribute('data-status', 'critical');
     expect(bar).toHaveAttribute('data-status', 'critical');
   });
 
   it.each([
-    { name: 'an OK span', status: { code: OTEL_STATUS_OK_CODE } },
-    { name: 'a span with no status', status: undefined },
-  ])('leaves the icon unmarked and the bar healthy for $name', ({ status }) => {
-    const { icon, bar } = renderSpan(status);
+    { name: 'an OK span', span: { status: { code: OTEL_STATUS_OK_CODE } } },
+    { name: 'a span with no status', span: {} },
+  ])('leaves the icon unmarked and the bar healthy for $name', ({ span }) => {
+    const { icon, bar } = renderSpan(span);
 
     expect(icon).not.toHaveAttribute('data-status');
     expect(bar).toHaveAttribute('data-status', 'healthy');
