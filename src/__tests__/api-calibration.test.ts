@@ -10,6 +10,7 @@ import type { ErrorResponse } from './support/api-responses.js';
 import type { CalibrationResponse } from '../lib/validation/dashboard-schemas.js';
 import { defined } from './support/defined.js';
 import { HttpStatus } from '../lib/http-constants.js';
+import { captureConsoleErrors } from '../../worker/__tests__/support/console.js';
 import { BYPASS_ORG_ID } from '../../worker/__tests__/support/worker-env.js';
 
 /** Where the worker reads calibration for the bypass session's org. */
@@ -120,8 +121,8 @@ describe('GET /api/calibration', () => {
  * there, and — just as importantly — what it deliberately lets through.
  */
 describe('GET /api/calibration: malformed KV payload', () => {
-
   it('returns 500 when a distribution is missing a percentile', async () => {
+    const errors = captureConsoleErrors();
     const data = makeCalibrationData();
     // A p50-less distribution: the shape the pre-schema loose response type
     // accepted, and that empiricalCDF would have read as NaN downstream.
@@ -132,16 +133,20 @@ describe('GET /api/calibration: malformed KV payload', () => {
 
     expect(res.status).toBe(HttpStatus.InternalServerError);
     expect(await res.json<ErrorResponse>()).toHaveProperty('error');
+    expect(errors()).toContain('[/api/calibration] schema validation failed');
   });
 
   it('returns 500 when sampleCounts is absent', async () => {
+    const errors = captureConsoleErrors();
     const { sampleCounts: _counts, ...withoutCounts } = makeCalibrationData();
     const res = await requestCalibration({ [CALIBRATION_KEY]: withoutCounts });
 
     expect(res.status).toBe(HttpStatus.InternalServerError);
+    expect(errors()).toContain('[/api/calibration] schema validation failed');
   });
 
   it('returns 500 when a percentile is a string rather than a number', async () => {
+    const errors = captureConsoleErrors();
     const data = makeCalibrationData();
     const res = await requestCalibration({
       [CALIBRATION_KEY]: {
@@ -151,6 +156,7 @@ describe('GET /api/calibration: malformed KV payload', () => {
     });
 
     expect(res.status).toBe(HttpStatus.InternalServerError);
+    expect(errors()).toContain('[/api/calibration] schema validation failed');
   });
 
   it('accepts percentiles outside 0–1, which unbounded metrics legitimately produce', async () => {
