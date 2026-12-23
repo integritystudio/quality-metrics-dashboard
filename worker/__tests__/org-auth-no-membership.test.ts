@@ -12,6 +12,7 @@
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import app from '../index.js';
+import { AUTHENTICATED_ROUTES } from './support/api-routes.js';
 import { jsonResponse } from './support/http.js';
 import { MemoryKv } from './support/memory-kv.js';
 import { TEST_AUTH0_DOMAIN, createTestIssuer, type TestIssuer } from './support/jwt.js';
@@ -28,43 +29,6 @@ const SUSPENDED_ORG_ID = 'a0000000-0000-4000-8000-0000000000cc';
 const ERR_NO_ORG = 'No organization membership';
 const DASHBOARD_PATH = '/api/dashboard?period=7d';
 const BARE_DASHBOARD_KEY = 'dashboard:7d';
-
-// Every /api/* data route the worker serves; the middleware refusal must reach all of them.
-const DATA_ROUTES = [
-  DASHBOARD_PATH,
-  '/api/metrics/relevance/evaluations?period=7d',
-  '/api/metrics/relevance',
-  '/api/trends/relevance?period=7d',
-  '/api/evaluations/trace/trace-1',
-  '/api/traces/trace-1',
-  '/api/correlations?period=7d',
-  '/api/degradation-signals?period=7d',
-  '/api/coverage?period=7d',
-  '/api/pipeline?period=7d',
-  '/api/sessions/session-1',
-  '/api/agents',
-  '/api/agents/detail/code-reviewer',
-  '/api/agents/session-1',
-  '/api/compliance/sla?period=7d',
-  '/api/compliance/verifications',
-  '/api/calibration',
-  '/api/routing-telemetry',
-];
-
-// The rest of /api/* (all but /api/health): refused by the same middleware branch.
-const NON_DATA_ROUTES: Array<[method: string, path: string]> = [
-  ['GET', '/api/me'],
-  ['POST', '/api/org/switch'],
-  ['POST', '/api/logout'],
-  ['POST', '/api/activity'],
-  ['GET', '/api/admin/members'],
-  ['POST', `/api/admin/members/${APP_USER_ID}/role`],
-  ['DELETE', `/api/admin/members/${APP_USER_ID}`],
-  ['GET', '/api/admin/users'],
-  ['GET', '/api/admin/roles'],
-  ['POST', `/api/admin/users/${APP_USER_ID}/roles`],
-  ['DELETE', `/api/admin/users/${APP_USER_ID}/roles/role-1`],
-];
 
 const BARE_PAYLOAD = { overallStatus: 'pre-tenancy', metrics: [] };
 const HOME_PAYLOAD = { overallStatus: 'home-org', metrics: [] };
@@ -130,14 +94,7 @@ afterEach(() => {
 describe('org scoping: a user with no membership', () => {
   beforeEach(() => stubSupabase([]));
 
-  it.each(DATA_ROUTES)('gets 403 ERR_NO_ORG from %s, not the home org\'s data', async (path) => {
-    const res = await request(path);
-
-    expect(res.status).toBe(HttpStatus.Forbidden);
-    expect(await res.json()).toEqual({ error: ERR_NO_ORG });
-  });
-
-  it.each(NON_DATA_ROUTES)('gets 403 ERR_NO_ORG from %s %s', async (method, path) => {
+  it.each(AUTHENTICATED_ROUTES)('gets 403 ERR_NO_ORG from %s %s, not the home org\'s data', async (method, path) => {
     const res = await request(path, makeEnv(), method);
 
     expect(res.status).toBe(HttpStatus.Forbidden);
