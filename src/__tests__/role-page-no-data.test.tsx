@@ -8,8 +8,8 @@
  * still errors; useApiQuery-no-data.test.tsx covers that fall-through.
  */
 
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
 import { RolePage } from '../App.js';
 import { WORKER_ERR_NO_DATA } from '../lib/worker-contract.js';
 import type { RoleViewType } from '../types.js';
@@ -29,11 +29,6 @@ vi.mock('../contexts/AuthContext.js', () => ({
 function renderRolePage(role: RoleViewType) {
   return render(<RolePage role={role} period="30d" />, { wrapper: makeQueryWrapper().wrapper });
 }
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-});
 
 describe('RolePage for an org with no synced data', () => {
   it.each(ROLES)('shows the no-data state on the %s view', async (role) => {

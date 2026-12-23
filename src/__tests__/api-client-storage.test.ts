@@ -10,7 +10,7 @@
  * reproduces that runtime; jsdom would hide it behind its own `window`.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { getStoredOrgId, setStoredOrgId } from '../lib/api-client.js';
 
 const ORG_ID = '3f2b8c1e-9a4d-4e7b-8c2a-1d5e6f7a8b9c';
@@ -34,10 +34,6 @@ function unavailableStorage(): StorageLike {
   };
   return { getItem: refuse, setItem: refuse };
 }
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe('stored org id without a window global', () => {
   it('reads back the org id it stored', () => {

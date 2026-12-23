@@ -3,8 +3,8 @@
  * (`useQualityLive` → `useApiQuery` → `apiFetch`, the real `PageShell` and a
  * memory router). Only `useAuth` and `fetch` are substituted.
  */
-import { describe, it, expect, afterEach, vi } from 'vitest';
-import { screen, cleanup, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { screen, fireEvent } from '@testing-library/react';
 import type { QualityLiveData } from '../types.js';
 import { QualityLivePage } from '../pages/QualityLivePage.js';
 import { RoleSelector } from '../components/RoleSelector.js';
@@ -40,11 +40,6 @@ const LIVE_DATA: QualityLiveData = {
   sessionCount: 3,
   lastUpdated: TIMESTAMP,
 };
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-});
 
 describe('Live Quality tab navigation', () => {
   it('navigates to /quality-live when the tab is clicked', () => {

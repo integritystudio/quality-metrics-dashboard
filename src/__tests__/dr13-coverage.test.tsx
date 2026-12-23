@@ -3,7 +3,7 @@
  * Resolves backlog item DR13.
  */
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { Sparkline } from '../components/Sparkline.js';
 import { TrendChart } from '../components/TrendChart.js';
 import { TrendSeries } from '../components/TrendSeries.js';
@@ -19,9 +19,6 @@ import { TIME_MS } from '../lib/constants.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
 // Note: ResizeObserver stub is installed globally in setup.ts
-
-afterEach(cleanup);
-
 
 function makeTrend(overrides: Partial<MetricTrend> = {}): MetricTrend {
   return {

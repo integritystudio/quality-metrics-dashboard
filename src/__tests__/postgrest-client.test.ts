@@ -5,7 +5,7 @@
  * carries the publishable key as `apikey` and the ID token as the bearer, nothing else.
  */
 
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { ContentType } from '../lib/http-constants.js';
 import {
   OWN_USER_PATH,
@@ -17,10 +17,6 @@ import {
 const URL = 'https://project.supabase.co';
 const ANON_KEY = 'sb_publishable_test';
 const ID_TOKEN = 'id-token';
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe('supabaseConfigFromEnv', () => {
   it('resolves both values and strips a trailing slash from the URL', () => {

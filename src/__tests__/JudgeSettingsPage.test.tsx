@@ -5,7 +5,7 @@
  * refetch shows what the worker would.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { JudgeSettingsPage } from '../pages/JudgeSettingsPage.js';
 import { JUDGE_CONFIG_API_PATH, JUDGE_KEY_API_PATH, type JudgeConfigView } from '../lib/validation/judge-config-schemas.js';
 import { TEST_ACCESS_TOKEN, makeQueryWrapper } from './support/query-harness.js';
@@ -137,8 +137,6 @@ function enterOtherAndSubmit(provider: string, model: string, key: string) {
 }
 
 afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

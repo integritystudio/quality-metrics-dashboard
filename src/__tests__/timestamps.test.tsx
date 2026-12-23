@@ -2,12 +2,10 @@
  * timestampToMs reads every timestamp shape the dashboard receives; TimestampCell
  * renders through it.
  */
-import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { render } from '@testing-library/react';
 import { timestampToMs } from '../lib/timestamps.js';
 import { TimestampCell } from '../components/TimestampCell.js';
-
-afterEach(cleanup);
 
 const ISO = '2026-10-12T08:00:00.000Z';
 const MS = Date.parse(ISO);

@@ -10,7 +10,7 @@
  * the sync script can actually produce.
  */
 
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { useCalibration, getMetricCalibration } from '../hooks/useCalibration.js';
 import { STALE_TIME } from '../lib/constants.js';
@@ -40,10 +40,6 @@ function makeCalibrationResponse(overrides: Partial<CalibrationResponse> = {}): 
     ...overrides,
   };
 }
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe('useCalibration', () => {
   it('requests /api/calibration with a bearer header', async () => {

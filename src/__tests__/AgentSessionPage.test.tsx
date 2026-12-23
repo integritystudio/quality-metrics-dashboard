@@ -4,7 +4,7 @@
  * the `?agent=` search param. `useAuth` and `fetch` are the substituted boundaries.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { screen, cleanup, within } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { TEST_ACCESS_TOKEN, headersOf, stubFetch } from './support/query-harness.js';
 import { renderPage } from './support/page-harness.js';
 import type { AgentDetailResponse } from './support/api-responses.js';
@@ -41,9 +41,7 @@ const scrollIntoView = vi.fn();
 Object.defineProperty(Element.prototype, 'scrollIntoView', { value: scrollIntoView, configurable: true });
 
 afterEach(() => {
-  cleanup();
   vi.clearAllMocks();
-  vi.unstubAllGlobals();
 });
 
 /** Mount the page, focused on `agent` if given, and wait for the session to load. */

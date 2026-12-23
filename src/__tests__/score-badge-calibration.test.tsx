@@ -5,14 +5,11 @@
  * adaptiveScoreColorBand() to determine the color band when provided.
  */
 
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { render, within, cleanup } from '@testing-library/react';
 import { ScoreBadge } from '../components/ScoreBadge.js';
 import type { PercentileDistribution } from '../lib/quality-utils.js';
 import { defined } from './support/defined.js';
-
-afterEach(cleanup);
-
 
 function makeDistribution(overrides: Partial<PercentileDistribution> = {}): PercentileDistribution {
   return {

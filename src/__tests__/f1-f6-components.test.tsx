@@ -1,5 +1,5 @@
-import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, screen, cleanup, fireEvent, act, within } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent, act, within } from '@testing-library/react';
 import { ScoreBadge } from '../components/ScoreBadge.js';
 import { CQIHero } from '../components/CQIHero.js';
 import { EvaluationTable, type EvalRow } from '../components/EvaluationTable.js';
@@ -7,9 +7,6 @@ import { CorrelationHeatmap } from '../components/CorrelationHeatmap.js';
 import { KeyboardNavProvider, useShortcut, useKeyboardNav } from '../contexts/KeyboardNavContext.js';
 import type { CompositeQualityIndex, CorrelationFeature } from '../types.js';
 import { defined } from './support/defined.js';
-
-afterEach(cleanup);
-
 
 describe('ScoreBadge', () => {
   it('renders null score as N/A with aria-label', () => {

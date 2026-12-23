@@ -5,8 +5,8 @@
  * `useCoverage` → `useApiQuery` → `apiFetch`, the real `PageShell` and a memory
  * router. Only `useAuth` and `fetch` are substituted.
  */
-import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CoverageMatrix } from '../types.js';
@@ -38,11 +38,6 @@ const PERIOD = '7d';
 const PAGE_HEADING = 'Evaluation Coverage';
 const TRACE_COVERAGE_URL = '/api/coverage?period=7d&inputKey=traceId';
 const SESSION_COVERAGE_URL = '/api/coverage?period=7d&inputKey=sessionId';
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-});
 
 /**
  * relevance covers both traces; hallucination covers only trace-1 — so 3 of the

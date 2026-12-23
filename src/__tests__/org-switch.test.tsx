@@ -12,8 +12,8 @@
  *   new one.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { OrgSwitcher } from '../components/OrgSwitcher.js';
@@ -56,11 +56,6 @@ beforeEach(() => {
   // switchOrg persists the choice, and OrgProvider reads it on mount. Clear the
   // store api-client uses: Node 26's own global localStorage can shadow jsdom's.
   globalThis.localStorage.clear();
-});
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
 });
 
 function renderSwitcher() {

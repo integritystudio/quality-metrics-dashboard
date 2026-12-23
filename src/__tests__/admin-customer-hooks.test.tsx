@@ -70,7 +70,6 @@ function makeWrapper() {
 }
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   getAccessToken.mockClear();
 });
 

@@ -3,8 +3,8 @@
  * theme.css maps to `--s-fg`; AgentActivitySummary renders a `text-<status>`
  * class through StatDisplay instead.
  */
-import { describe, it, expect, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { describe, it, expect } from 'vitest';
+import { render, screen } from '@testing-library/react';
 import { AlertList } from '../components/AlertList.js';
 import { AgentActivityPanel, AgentActivitySummary } from '../components/AgentActivityPanel.js';
 import { ConfidencePanel } from '../components/ConfidencePanel.js';
@@ -19,8 +19,6 @@ const THRESHOLD = 0.7;
 const BELOW_THRESHOLD = 0.6;
 const ABOVE_THRESHOLD = 0.8;
 const AGENT_INVOCATIONS = 100;
-
-afterEach(cleanup);
 
 function compoundAlert(overrides: Partial<TriggeredAlert>): TriggeredAlert {
   return {

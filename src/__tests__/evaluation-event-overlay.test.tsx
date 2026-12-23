@@ -1,12 +1,10 @@
 /**
  * EvaluationEventOverlay shows one card per evaluation name with the mean score.
  */
-import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { render, screen } from '@testing-library/react';
 import { EvaluationEventOverlay } from '../components/EvaluationEventOverlay.js';
 import { makeEvaluation } from './support/fixtures.js';
-
-afterEach(cleanup);
 
 describe('EvaluationEventOverlay', () => {
   it('averages the scored evaluations and leaves unscored ones out of the mean', () => {

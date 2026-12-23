@@ -10,8 +10,8 @@
  * `GET /api/sessions/:sessionId`.
  */
 
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
 import { SessionDetailPage } from '../pages/SessionDetailPage.js';
 import type { SessionDetailResponse } from '../hooks/useSessionDetail.js';
 import type { JsonSafe } from '../api/api-constants.js';
@@ -80,11 +80,6 @@ function makeSessionDetail(truncated: boolean | undefined, spansTruncated?: bool
 function renderSessionPage() {
   return render(<SessionDetailPage sessionId={SESSION_ID} />, { wrapper: makeQueryWrapper().wrapper });
 }
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-});
 
 describe('SessionDetailPage partial evaluation notice', () => {
   it('says in text that the evaluations are a partial read when the API flags them truncated', async () => {

@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { onlineManager } from '@tanstack/react-query';
 import { AdminPage } from '../pages/AdminPage.js';
 import { JudgePromptPrivacySection } from '../components/JudgePromptPrivacySection.js';
@@ -207,8 +207,6 @@ function changeMembershipRole(role: OrgMembershipRole) {
 }
 
 afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   currentSession = null;
 });

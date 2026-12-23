@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, act, waitFor, cleanup, within } from '@testing-library/react';
+import { render, act, waitFor, within } from '@testing-library/react';
 import { AuthProvider, SESSION_LOGIN_KEY, useAuth } from '../contexts/AuthContext.js';
 import { ORG_ID_HEADER } from '../lib/worker-contract.js';
 import { useState, type ReactNode } from 'react';
@@ -106,8 +106,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

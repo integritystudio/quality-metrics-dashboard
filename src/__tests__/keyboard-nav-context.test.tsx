@@ -1,10 +1,7 @@
 import { describe, it, expect, afterEach, vi, beforeEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { KeyboardNavProvider, useShortcut, useKeyboardNav } from '../contexts/KeyboardNavContext.js';
 import { defined } from './support/defined.js';
-
-afterEach(cleanup);
-
 
 function ShortcutConsumer({ shortcutKey, desc, scope, action }: {
   shortcutKey: string;

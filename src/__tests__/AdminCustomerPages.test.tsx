@@ -125,8 +125,6 @@ function refuseForbidden(gateway: ReturnType<typeof startFakeGateway>, route: Ga
 }
 
 afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   currentSession = null;
   try {

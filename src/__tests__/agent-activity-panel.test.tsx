@@ -1,5 +1,5 @@
-import { describe, it, expect, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
+import { describe, it, expect } from 'vitest';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { AgentActivityPanel } from '../components/AgentActivityPanel.js';
 import type { AgentStat } from '../hooks/useAgentStats.js';
 
@@ -29,8 +29,6 @@ function renderedAgentOrder(): string[] {
   const [, ...bodyRows] = screen.getAllByRole('row');
   return bodyRows.map(row => within(row).getAllByRole('cell')[0]?.textContent ?? '');
 }
-
-afterEach(cleanup);
 
 describe('AgentActivityPanel sorting', () => {
   it('lists agents by invocations, most first, on load', () => {

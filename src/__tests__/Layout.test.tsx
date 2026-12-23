@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { TEST_ACCESS_TOKEN, makeQueryWrapper, stubFetch } from './support/query-harness.js';
 import { SERVER_ERROR_BODY, SERVER_ERROR_STATUS } from './support/page-harness.js';
@@ -38,11 +38,6 @@ function gatedButton(): HTMLElement | null {
 }
 
 describe('Layout gated period', () => {
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
-  });
-
   it('hides the button and its shortcut while the period has no data', async () => {
     const fetchSpy = stubFetch({ error: WORKER_ERR_NO_DATA }, { status: HttpStatus.NotFound });
     const onPeriodChange = vi.fn();

@@ -9,7 +9,7 @@
  * superseded request ran to completion and was parsed anyway.
  */
 
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { useApiQuery } from '../hooks/useApiQuery.js';
 import { useTrace } from '../hooks/useTrace.js';
@@ -47,10 +47,6 @@ const HOOKS = [
   { name: 'useApiQuery', use: (id: string) => useApiQuery<unknown>(['item', id], () => `/api/item/${id}`) },
   { name: 'useTrace', use: (id: string) => useTrace(id) },
 ];
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe('query abort on key change', () => {
   it.each(HOOKS)('$name aborts the request for a key it has moved off', async ({ use }) => {

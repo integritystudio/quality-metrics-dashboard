@@ -3,7 +3,7 @@
  * answering `/api/org/privacy` as the Worker would: the synced status, or 404 before a sync.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { fireEvent, render, screen, cleanup } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { PrivacySettingsPage } from '../pages/PrivacySettingsPage.js';
 import { PRIVACY_API_PATH, PRIVACY_CATEGORY_API_PATH, type PrivacyStatus } from '../lib/validation/privacy-schemas.js';
 import { TEST_ACCESS_TOKEN, makeQueryWrapper } from './support/query-harness.js';
@@ -43,9 +43,7 @@ function renderPage() {
 }
 
 afterEach(() => {
-  cleanup();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 describe('PrivacySettingsPage', () => {

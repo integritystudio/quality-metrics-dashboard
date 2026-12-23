@@ -8,7 +8,7 @@
  * `useOrgOptional` returns null (pre-cutover / no active org path).
  */
 
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { useApiQuery } from '../hooks/useApiQuery.js';
 import { WORKER_ERR_NO_DATA } from '../lib/worker-contract.js';
@@ -38,10 +38,6 @@ function useTestQuery(
     { ...(onNotFound ? { onNotFound } : {}), retry: 0 },
   );
 }
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe('useApiQuery onNotFound', () => {
   it('resolves as data when onNotFound matches a 404 body', async () => {

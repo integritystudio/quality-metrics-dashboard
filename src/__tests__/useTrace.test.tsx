@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { useTrace } from '../hooks/useTrace.js';
 import { TEST_ACCESS_TOKEN, makeQueryWrapper, stubFetch } from './support/query-harness.js';
@@ -10,10 +10,6 @@ vi.mock('../contexts/AuthContext.js', () => ({
 }));
 
 const TRACE_ID = 'trace/1';
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe('useTrace', () => {
   it('requests the trace by its encoded id', async () => {

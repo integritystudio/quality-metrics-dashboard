@@ -8,7 +8,7 @@
  */
 
 import { Suspense } from 'react';
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { CHUNK_RELOAD_KEY, lazyWithReload, retryFailedLazyLoads, type ChunkReloadEnv } from '../lib/lazy-with-reload.js';
@@ -47,10 +47,6 @@ function renderPageLoad(load: () => Promise<{ default: typeof Page }>, env: Chun
     </ErrorBoundary>,
   );
 }
-
-afterEach(() => {
-  cleanup();
-});
 
 describe('lazyWithReload', () => {
   it('reloads once on a rejected import and keeps showing the loading state', async () => {

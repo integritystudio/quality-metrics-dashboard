@@ -3,8 +3,8 @@
  * stack, the real `PageShell` and `DetailPageHeader`, and a memory router.
  * `useAuth` and `fetch` are the substituted boundaries.
  */
-import { describe, it, expect, afterEach, vi } from 'vitest';
-import { screen, fireEvent, cleanup } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { screen, fireEvent } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import type { AgentWorkflowView } from '../components/AgentWorkflowView.js';
 import { TEST_ACCESS_TOKEN, headersOf, stubFetch } from './support/query-harness.js';
@@ -56,11 +56,6 @@ function graphResponse(graph: WorkflowGraph | null = makeGraph(), sessionId = SE
 function renderWorkflowPage(sessionId = SESSION_ID) {
   return renderPage(<WorkflowPage sessionId={sessionId} />, routes.workflow(sessionId)).location;
 }
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-});
 
 describe('WorkflowPage', () => {
   describe('when the session has a graph', () => {

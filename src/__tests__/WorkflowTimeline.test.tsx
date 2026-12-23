@@ -1,10 +1,9 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import type { WorkflowGraphView } from '../components/WorkflowGraph.js';
 
 afterEach(() => {
-  cleanup();
   vi.clearAllMocks();
 });
 

@@ -1,5 +1,5 @@
-import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import type * as XyFlow from '@xyflow/react';
 
@@ -73,8 +73,6 @@ import {
 } from '../components/WorkflowGraph.js';
 import { makeNode, makeEdge, makeGraph, makeChainGraph, makeClusteredGraph } from './workflow-fixtures.js';
 import { defined } from './support/defined.js';
-
-afterEach(cleanup);
 
 const LAYOUT_CHAIN_SIZE = 4;
 

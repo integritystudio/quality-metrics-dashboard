@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { QualityLiveIndicator } from '../components/QualityLiveIndicator.js';
 import { ConfidencePanel } from '../components/ConfidencePanel.js';
 import { CalibrationProvider } from '../contexts/CalibrationContext.js';
@@ -79,8 +79,6 @@ function renderCalibratedIndicator() {
 }
 
 afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
   const unrouted = unroutedPaths;
   unroutedPaths = [];
   expect(unrouted, 'fetch paths with no stubbed route').toEqual([]);

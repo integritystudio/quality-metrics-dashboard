@@ -3,8 +3,8 @@
  * → `useApiQuery` → `apiFetch`, the real `PageShell` and a memory router. Only
  * `useAuth` and `fetch` are substituted.
  */
-import { describe, it, expect, afterEach, vi } from 'vitest';
-import { screen, cleanup, within } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { screen, within } from '@testing-library/react';
 import type { Period } from '../types.js';
 import type { DegradationReport, DegradationSignalsResponse } from '../hooks/useDegradationSignals.js';
 import { DegradationSignalsPage } from '../pages/DegradationSignalsPage.js';
@@ -27,11 +27,6 @@ const DEFAULT_PERIOD: Period = '7d';
 const EMPTY_HEADING = 'No Degradation Data';
 const EWMA_DRIFT_COLUMN = 'EWMA Drift';
 const CONFIRMED_COLUMN = 'Confirmed';
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-});
 
 function makeSignal(overrides: Partial<DegradationReport['signal']> = {}): DegradationReport['signal'] {
   return {

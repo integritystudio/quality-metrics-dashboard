@@ -8,7 +8,7 @@
  * production code here.
  */
 
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { useQualityLive } from '../hooks/useQualityLive.js';
 import type { QualityLiveData } from '../types.js';
@@ -36,10 +36,6 @@ function makeQualityResponse(overrides: Partial<QualityLiveData> = {}): QualityL
     ...overrides,
   };
 }
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe('useQualityLive', () => {
   it('requests /api/quality/live', async () => {

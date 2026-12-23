@@ -6,8 +6,8 @@
  * every load. Now the no-organization page is shown and nothing else is requested.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, waitFor, cleanup, within, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, waitFor, within, fireEvent } from '@testing-library/react';
 import { useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Router } from 'wouter';
@@ -76,11 +76,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   sessionStorage.clear();
   mockLogout.mockImplementation(() => Promise.resolve());
-});
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
 });
 
 describe('a signed-in user with no organization', () => {
