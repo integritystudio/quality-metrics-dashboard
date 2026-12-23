@@ -470,3 +470,13 @@ describe('unregister', () => {
     expect(screen.getByTestId('count').textContent).toBe('0');
   });
 });
+
+describe('useKeyboardNav', () => {
+  it('throws outside provider', () => {
+    function Orphan() {
+      useKeyboardNav();
+      return null;
+    }
+    expect(() => render(<Orphan />)).toThrow('useKeyboardNav must be used within KeyboardNavProvider');
+  });
+});
