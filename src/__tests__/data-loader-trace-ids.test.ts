@@ -13,6 +13,7 @@
 import { describe, it, expect } from 'vitest';
 import { installFixtureServer, evalToWire } from './support/fixture-server.js';
 import { skipRetryBackoff } from './support/skip-retry-backoff.js';
+import { captureConsoleWarnings } from '../../worker/__tests__/support/console.js';
 import { loadEvaluationsByTraceIds } from '../api/data-loader.js';
 
 const EVALUATIONS_PATH = '/v1/evaluations';
@@ -92,10 +93,12 @@ describe('loadEvaluationsByTraceIds', () => {
   it('returns partial results when some per-traceId queries fail', async () => {
     serveEvals(['trace-ok', 'trace-bad', 'trace-also-ok'].map((traceId) => ({ traceId, evaluationName: 'relevance' })));
     skipRetryBackoff();
+    const warnings = captureConsoleWarnings();
     fixture.failQuery(EVALUATIONS_PATH, TRACE_ID_PARAM, 'trace-bad');
 
     const result = await loadEvaluationsByTraceIds(['trace-ok', 'trace-bad', 'trace-also-ok']);
 
     expect(result.map((e) => e.traceId).toSorted()).toEqual(['trace-also-ok', 'trace-ok']);
+    expect(warnings()).toContain(`request failed: GET ${EVALUATIONS_PATH}?${TRACE_ID_PARAM}=trace-bad`);
   });
 });

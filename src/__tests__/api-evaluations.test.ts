@@ -12,6 +12,7 @@ import { evaluationRoutes } from '../api/routes/evaluations.js';
 import type { TraceEvaluationsResponse } from './support/api-responses.js';
 import { makeEvaluation } from './support/fixtures.js';
 import { skipRetryBackoff } from './support/skip-retry-backoff.js';
+import { captureConsoleWarnings } from '../../worker/__tests__/support/console.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
 const fixture = installFixtureServer();
@@ -39,8 +40,10 @@ describe('GET /evaluations/trace/:traceId', () => {
 
   it('returns 500 when backend throws', async () => {
     skipRetryBackoff();
+    const warnings = captureConsoleWarnings();
     fixture.failPath('/v1/evaluations');
     const res = await evaluationRoutes.request('/evaluations/trace/abc-123');
     expect(res.status).toBe(HttpStatus.InternalServerError);
+    expect(warnings()).toContain('request failed: GET /v1/evaluations');
   });
 });

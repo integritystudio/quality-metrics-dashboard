@@ -12,6 +12,7 @@ import { trendRoutes } from '../api/routes/trends.js';
 import type { ErrorResponse, TrendDetailResponse } from './support/api-responses.js';
 import { recentEvalNanos } from './support/fixtures.js';
 import { skipRetryBackoff } from './support/skip-retry-backoff.js';
+import { captureConsoleWarnings } from '../../worker/__tests__/support/console.js';
 import { DEFAULT_TREND_BUCKETS, ErrorMessage, MAX_TREND_BUCKETS, MIN_TREND_BUCKETS } from '../lib/constants.js';
 import { HttpStatus } from '../lib/http-constants.js';
 import { INVALID_PERIOD_MESSAGE } from '../lib/periods.js';
@@ -144,8 +145,10 @@ describe('GET /trends/:name', () => {
 
   it('returns 500 when backend throws', async () => {
     skipRetryBackoff();
+    const warnings = captureConsoleWarnings();
     fixture.failPath('/v1/evaluations');
     const res = await trendRoutes.request(`/trends/${METRIC}?period=7d`);
     expect(res.status).toBe(HttpStatus.InternalServerError);
+    expect(warnings()).toContain('request failed: GET /v1/evaluations');
   });
 });

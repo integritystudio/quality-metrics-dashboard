@@ -12,6 +12,7 @@ import { pipelineRoutes } from '../api/routes/pipeline.js';
 import type { PipelineResult } from '../types.js';
 import { recentEvalNanos } from './support/fixtures.js';
 import { skipRetryBackoff } from './support/skip-retry-backoff.js';
+import { captureConsoleWarnings } from '../../worker/__tests__/support/console.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
 const fixture = installFixtureServer();
@@ -68,8 +69,10 @@ describe('GET /pipeline', () => {
 
   it('returns 500 when backend throws', async () => {
     skipRetryBackoff();
+    const warnings = captureConsoleWarnings();
     fixture.failPath('/v1/evaluations');
     const res = await pipelineRoutes.request('/pipeline?period=7d');
     expect(res.status).toBe(HttpStatus.InternalServerError);
+    expect(warnings()).toContain('request failed: GET /v1/evaluations');
   });
 });

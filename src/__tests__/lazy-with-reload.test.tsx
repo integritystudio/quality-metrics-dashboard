@@ -11,6 +11,7 @@ import { Suspense } from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { ErrorBoundary } from 'react-error-boundary';
+import { captureConsoleErrors } from '../../worker/__tests__/support/console.js';
 import { CHUNK_RELOAD_KEY, lazyWithReload, retryFailedLazyLoads, type ChunkReloadEnv } from '../lib/lazy-with-reload.js';
 
 const STALE_CHUNK = 'Failed to fetch dynamically imported module';
@@ -60,6 +61,7 @@ describe('lazyWithReload', () => {
   });
 
   it('shows the error fallback, without reloading again, when the import is rejected after the reload', async () => {
+    const errors = captureConsoleErrors();
     const env = { storage: memoryStorage(), reload: vi.fn() };
     renderPageLoad(rejectStale, env);
     await vi.waitFor(() => expect(env.reload).toHaveBeenCalledTimes(1));
@@ -68,10 +70,12 @@ describe('lazyWithReload', () => {
     renderPageLoad(rejectStale, env);
 
     expect(await screen.findByRole('alert')).toHaveTextContent(STALE_CHUNK);
+    expect(errors()).toContain(STALE_CHUNK);
     expect(env.reload).toHaveBeenCalledTimes(1);
   });
 
   it('imports again when the error boundary is reset after a failed load', async () => {
+    const errors = captureConsoleErrors();
     const env = { storage: memoryStorage(), reload: vi.fn() };
     env.storage.setItem(CHUNK_RELOAD_KEY, '1');
     const load = vi.fn<() => Promise<{ default: typeof Page }>>()
@@ -90,6 +94,7 @@ describe('lazyWithReload', () => {
 
     expect(await screen.findByText(PAGE_TEXT)).toBeInTheDocument();
     expect(load).toHaveBeenCalledTimes(2);
+    expect(errors()).toContain(STALE_CHUNK);
     expect(env.reload).not.toHaveBeenCalled();
   });
 
@@ -105,12 +110,14 @@ describe('lazyWithReload', () => {
   });
 
   it('shows the error fallback instead of reloading when storage refuses the guard', async () => {
+    const errors = captureConsoleErrors();
     const refusing = { ...memoryStorage(), setItem: () => { throw new DOMException('quota', 'QuotaExceededError'); } };
     const env = { storage: refusing, reload: vi.fn() };
 
     renderPageLoad(rejectStale, env);
 
     expect(await screen.findByRole('alert')).toHaveTextContent(STALE_CHUNK);
+    expect(errors()).toContain(STALE_CHUNK);
     expect(env.reload).not.toHaveBeenCalled();
   });
 
@@ -124,11 +131,13 @@ describe('lazyWithReload', () => {
   });
 
   it('shows the error fallback instead of reloading when storage is unavailable', async () => {
+    const errors = captureConsoleErrors();
     const env = { storage: undefined, reload: vi.fn() };
 
     renderPageLoad(rejectStale, env);
 
     expect(await screen.findByRole('alert')).toHaveTextContent(STALE_CHUNK);
+    expect(errors()).toContain(STALE_CHUNK);
     expect(env.reload).not.toHaveBeenCalled();
   });
 });

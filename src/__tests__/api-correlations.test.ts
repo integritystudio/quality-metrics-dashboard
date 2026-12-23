@@ -12,6 +12,7 @@ import { installFixtureServer, evalToWire } from './support/fixture-server.js';
 import { correlationRoutes } from '../api/routes/correlations.js';
 import { makeEvaluation } from './support/fixtures.js';
 import { skipRetryBackoff } from './support/skip-retry-backoff.js';
+import { captureConsoleWarnings } from '../../worker/__tests__/support/console.js';
 import type { CorrelationsResult } from '../api/aggregates/correlations.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
@@ -66,8 +67,10 @@ describe('GET /correlations', () => {
 
   it('returns 500 when backend throws', async () => {
     skipRetryBackoff();
+    const warnings = captureConsoleWarnings();
     fixture.failPath('/v1/evaluations');
     const res = await correlationRoutes.request('/correlations?period=7d');
     expect(res.status).toBe(HttpStatus.InternalServerError);
+    expect(warnings()).toContain('request failed: GET /v1/evaluations');
   });
 });

@@ -23,6 +23,7 @@ import { GENAI_AGENT_ATTRIBUTES, SESSION_ATTRIBUTES } from '../lib/otel-attribut
 import { AGENT_ATTRIBUTES, HOOK_ATTRIBUTES, TOOL_ATTRIBUTES } from '../lib/hook-attributes.js';
 import { defined } from './support/defined.js';
 import { skipRetryBackoff } from './support/skip-retry-backoff.js';
+import { captureConsoleWarnings } from '../../worker/__tests__/support/console.js';
 import { HttpStatus } from '../lib/http-constants.js';
 
 const ONE_SECOND_NANOS = 1_000_000_000n;
@@ -163,9 +164,11 @@ describe('GET /agents', () => {
 
   it('returns 500 when backend throws', async () => {
     skipRetryBackoff();
+    const warnings = captureConsoleWarnings();
     fixture.failPath('/v1/traces');
     const res = await agentRoutes.request('/agents?period=7d');
     expect(res.status).toBe(HttpStatus.InternalServerError);
+    expect(warnings()).toContain('request failed: GET /v1/traces');
   });
 });
 
@@ -189,9 +192,11 @@ describe('GET /agents/:sessionId', () => {
 
   it('returns 500 when backend throws', async () => {
     skipRetryBackoff();
+    const warnings = captureConsoleWarnings();
     fixture.failPath('/v1/traces');
     const res = await agentRoutes.request('/agents/sess-001');
     expect(res.status).toBe(HttpStatus.InternalServerError);
+    expect(warnings()).toContain('request failed: GET /v1/traces');
   });
 });
 
@@ -248,8 +253,10 @@ describe('GET /agents/:sessionId/graph', () => {
 
   it('returns 500 when backend throws', async () => {
     skipRetryBackoff();
+    const warnings = captureConsoleWarnings();
     fixture.failPath('/v1/traces');
     const res = await agentRoutes.request('/agents/sess-001/graph');
     expect(res.status).toBe(HttpStatus.InternalServerError);
+    expect(warnings()).toContain('request failed: GET /v1/traces');
   });
 });

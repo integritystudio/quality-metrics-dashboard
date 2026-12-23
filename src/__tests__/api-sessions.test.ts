@@ -15,6 +15,7 @@ import type { JsonSafe } from '../api/api-constants.js';
 import type { SessionDetailResponse } from '../hooks/useSessionDetail.js';
 import { makeEvaluation } from './support/fixtures.js';
 import { skipRetryBackoff } from './support/skip-retry-backoff.js';
+import { captureConsoleWarnings } from '../../worker/__tests__/support/console.js';
 import { ErrorMessage } from '../lib/constants.js';
 import { GENAI_AGENT_ATTRIBUTES, GENAI_TOOL_ATTRIBUTES, SESSION_ATTRIBUTES } from '../lib/otel-attributes.js';
 import { AGENT_ATTRIBUTES, HOOK_ATTRIBUTES, TOOL_ATTRIBUTES } from '../lib/hook-attributes.js';
@@ -231,9 +232,11 @@ describe('GET /sessions/:sessionId', () => {
 
   it('returns 500 when queryTraces throws', async () => {
     skipRetryBackoff();
+    const warnings = captureConsoleWarnings();
     fixture.failPath('/v1/traces');
     const res = await sessionRoutes.request('/sessions/sess-abc');
     expect(res.status).toBe(HttpStatus.InternalServerError);
+    expect(warnings()).toContain('request failed: GET /v1/traces');
   });
 
   // An unparseable bound used to reach BigInt(NaN) in the loaders and answer 500.
