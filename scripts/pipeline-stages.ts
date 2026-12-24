@@ -265,7 +265,7 @@ export const DRY_RUN_FLAG = '--dry-run';
  * derive-evaluations flag, forwarded by populate-dashboard.ts: also derive the
  * four rule metrics, calibration and the input-drift check. Off by default:
  * they are the parent's derive Workflow's (`services/dashboard-pipeline-workflow`),
- * and a run here overwrites its `meta:calibration` from this machine's state.
+ * the only writer of `meta:calibration`.
  */
 export const DERIVE_RULES_FLAG = '--derive-rules';
 /** The default since 2026-12-22; still accepted, since the parent's wrapper passes it. */

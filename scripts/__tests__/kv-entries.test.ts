@@ -1,11 +1,6 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { loadCalibrationEntry } from '../publish-calibration.js';
+import { describe, it, expect } from 'vitest';
 import { buildCalibrationEntry, calibrationEntries, META_CALIBRATION_KEY } from '../../src/api/aggregates/calibration-entry.js';
 import { buildTraceEntries } from '../../src/api/aggregates/trace-entries.js';
-import { saveCalibrationState } from '../../../src/lib/quality/qfe-percentiles.js';
 import type { CalibrationState } from '@parent/lib/quality/qfe-percentiles.js';
 import type { EvaluationResult, TraceSpan } from '../../../src/backends/index.js';
 import { KV_ENTRY_TTL_DAYS, KV_ENTRY_TTL_SECONDS, orgPrefixedKey, toKVValue } from '../../src/api/aggregates/kv-entry.js';
@@ -262,52 +257,6 @@ describe('buildTraceEntries with bigint timestamps (SYNC-KV-BIGINT)', () => {
 
   it('toKVValue keeps null, which is valid JSON', () => {
     expect(toKVValue(null)).toBe('null');
-  });
-});
-
-describe('loadCalibrationEntry', () => {
-  const DEFAULT_DIR_CALIBRATED_AT = '2026-10-01T06:00:00.000Z';
-  let dir: string | undefined;
-  afterEach(() => {
-    if (dir) rmSync(dir, { recursive: true, force: true });
-    dir = undefined;
-    vi.restoreAllMocks();
-    vi.unstubAllEnvs();
-  });
-
-  it("builds meta:calibration from the file derive's own writer produced", () => {
-    dir = mkdtempSync(join(tmpdir(), 'calibration-'));
-    saveCalibrationState(dir, makeCalibrationState({ lastCalibrated: '2026-09-29T00:01:18.387Z' }));
-
-    const entry = loadCalibrationEntry(dir);
-
-    expect(entry?.key).toBe('meta:calibration');
-    expect(JSON.parse(entry?.value ?? '{}')).toMatchObject({ lastCalibrated: '2026-09-29T00:01:18.387Z' });
-  });
-
-  it('warns and writes nothing when the file is missing, instead of failing silently', () => {
-    dir = mkdtempSync(join(tmpdir(), 'calibration-'));
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-
-    expect(loadCalibrationEntry(dir)).toBeNull();
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('.calibration-state.json'));
-  });
-
-  it('reads the directory derive writes to (getCalibrationStateDir()) by default', async () => {
-    dir = mkdtempSync(join(tmpdir(), 'telemetry-'));
-    vi.spyOn(console, 'log').mockImplementation(() => {});
-    // Imported before TELEMETRY_DIR is set: the directory is read at each call, not at load.
-    const { loadCalibrationEntry: loadFromDefaultDir } = await import('../publish-calibration.js');
-    const { getCalibrationStateDir } = await import('../evaluation-constants.js');
-    vi.stubEnv('TELEMETRY_DIR', dir);
-    const deriveDir = getCalibrationStateDir();
-    expect(deriveDir.startsWith(dir)).toBe(true);
-    mkdirSync(deriveDir, { recursive: true });
-    saveCalibrationState(deriveDir, makeCalibrationState({ lastCalibrated: DEFAULT_DIR_CALIBRATED_AT }));
-
-    const entry = loadFromDefaultDir();
-
-    expect(JSON.parse(entry?.value ?? '{}')).toMatchObject({ lastCalibrated: DEFAULT_DIR_CALIBRATED_AT });
   });
 });
 

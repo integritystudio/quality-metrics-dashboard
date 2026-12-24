@@ -1,4 +1,4 @@
-/** The `meta:calibration` KV entry derive publishes: the percentile distributions the dashboard reads. */
+/** The `meta:calibration` KV entry the parent's derive Workflow publishes: the percentile distributions the dashboard reads. */
 import type { CalibrationState } from '../parent/qfe-percentiles.js';
 import type { CalibrationResponse } from '../../lib/validation/dashboard-schemas.js';
 import { orgPrefixedKey, toKVValue, type KVEntry } from './kv-entry.js';

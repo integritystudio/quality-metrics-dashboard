@@ -38,7 +38,6 @@ import {
 import { getCalibrationStateDir } from './evaluation-constants.js';
 import { calibrationScores, decideCalibration } from './calibration-update.js';
 import { detectInputDrift } from './derive-input-drift.js';
-import { publishCalibration } from './publish-calibration.js';
 import { HOOK_NAME, HOOK_SPAN_PREFIX } from '../src/api/api-constants.js';
 import {
   attrString,
@@ -248,8 +247,8 @@ async function loadCalibrationScores(nowMs: number, env: NodeJS.ProcessEnv = pro
 
 /**
  * Compute per-metric percentile distributions over the calibration window and
- * persist them to `.calibration-state.json`, which `publishCalibration` puts
- * in KV as `meta:calibration`. Rewritten when a distribution drifts (PSI), a metric
+ * persist them to `.calibration-state.json`, which only later runs
+ * here read: the parent's derive Workflow publishes `meta:calibration`. Rewritten when a distribution drifts (PSI), a metric
  * first reaches the sample floor, or the state is past its maximum age; a dry
  * run says so instead. A failed read leaves the state as it was.
  */
@@ -332,7 +331,6 @@ async function main(): Promise<void> {
 
   if (deriveRules) {
     await updateCalibration(dryRun);
-    await publishCalibration(dryRun);
   }
 
   const byName = rollup(inScope, evs => evs.length, ev => ev.evaluationName);

@@ -13,9 +13,7 @@ export const HOME = process.env.HOME ?? '';
 // can be pointed at a scratch directory.
 export { getTelemetryDir };
 /**
- * Where `.calibration-state.json` lives: derive writes it, and publish-calibration.ts reads it
- * to build `meta:calibration`. One constant for both: when the reader and writer used different
- * directories, the reader found nothing and the dashboard served stale percentiles.
+ * Where `.calibration-state.json` lives: derive reads the last run's and writes its own.
  */
 export function getCalibrationStateDir(): string {
   return getTelemetryDir();

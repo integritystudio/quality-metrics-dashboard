@@ -27,7 +27,7 @@
  * Usage:
  *   npm run populate                          # hook gaps, agent heuristics, turn shipping; spends nothing
  *   npm run populate -- --judge               # and the local judge (needs LLM_JUDGE_ANTHROPIC_KEY or ANTHROPIC_API_KEY; exits 1 without one)
- *   npm run populate -- --derive-rules        # and derive's rule metrics; overwrites the Workflow's meta:calibration
+ *   npm run populate -- --derive-rules        # and derive's rule metrics, which the Workflow also posts
  *   npm run populate -- --dry-run             # preview only, no writes
  *   npm run populate -- --skip-judge          # derive only
  *   npm run populate -- --judge --limit 5     # judge at most 5 turns

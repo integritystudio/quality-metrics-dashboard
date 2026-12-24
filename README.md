@@ -103,7 +103,7 @@ parent's `kv-sync` Workflow builds those hourly from the cloud.
 
 The parent's `services/dashboard-pipeline-workflow` runs the four rule metrics, calibration, the
 input-drift check and the judge on a cron, so since 2026-12-22 both are opt-in here.
-`--derive-rules` overwrites the Workflow's `meta:calibration`; `--judge` pays to judge turns the
+`--derive-rules` never publishes `meta:calibration`, which is the Workflow's; `--judge` pays to judge turns the
 Workflow also covers. A judge option (`--batch`, `--limit`, …) without `--judge` is an error. The
 old opt-outs, `--skip-derive-rules` and `--skip-judge-scoring`, are still accepted.
 
