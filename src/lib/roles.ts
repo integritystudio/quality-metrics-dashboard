@@ -1,9 +1,2 @@
-import { z } from 'zod';
-
-/**
- * Dashboard RBAC roles. Worker-safe: this module has no `import.meta.env` access, so
- * it can be imported by `worker/` and API-server code alike.
- */
-export const RoleSchema = z.enum(['executive', 'operator', 'auditor']);
-export type Role = z.infer<typeof RoleSchema>;
-export const ROLES = RoleSchema.options;
+// Moved to the parent toolkit (src/lib/dashboard/roles.ts); this file only re-exports it.
+export * from '@parent/lib/dashboard/roles.js';

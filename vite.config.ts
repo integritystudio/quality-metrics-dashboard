@@ -59,6 +59,8 @@ export default defineConfig(({ command, mode }) => {
       },
     },
     resolve: {
+      // The modules re-exported from the parent's dist/ import these too; one copy, this package's.
+      dedupe: ['zod', 'date-fns', 'd3-array'],
       alias: {
         '@parent': fromHere('../dist'),
         'web-worker': fromHere('src/stubs/web-worker.ts'),

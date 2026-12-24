@@ -358,7 +358,7 @@ describe('MAX_EVALUATION_BYTES mirrored from the ingest worker', () => {
       resolve(__dirname, '../../../services/obtool-ingest/src/evaluations.ts'),
       'utf8',
     );
-    const delivery = readFileSync(resolve(__dirname, '../evaluation-delivery.ts'), 'utf8');
+    const delivery = readFileSync(resolve(__dirname, '../../../src/lib/dashboard/pipeline/evaluation-delivery.ts'), 'utf8');
 
     const pattern = /const MAX_EVALUATION_BYTES = ([0-9_]+)/;
     const fromSource = pattern.exec(source)?.[1];
@@ -371,7 +371,7 @@ describe('network failure handling', () => {
   // Guards three defects an earlier sender had: a thrown fetch escaped the
   // batch loop, no retry let one blip abort a long run, and no timeout let a
   // hung connection stall it.
-  const SCRIPT = readFileSync(resolve(__dirname, '../evaluation-delivery.ts'), 'utf8');
+  const SCRIPT = readFileSync(resolve(__dirname, '../../../src/lib/dashboard/pipeline/evaluation-delivery.ts'), 'utf8');
 
   it('never lets a transport error escape as an exception', () => {
     // postBatchOnce must convert a thrown fetch into a returned result.

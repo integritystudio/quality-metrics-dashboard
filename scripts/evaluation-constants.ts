@@ -1,20 +1,2 @@
-/**
- * Telemetry paths and evaluation markers shared by the pipeline stages.
- *
- * Kept apart from judge-evaluations.ts so a stage that needs only these
- * (trace-coverage) does not load the judge and its dependencies.
- */
-
-import { getTelemetryDir } from '../../src/lib/core/constants-telemetry.js';
-
-export const HOME = process.env.HOME ?? '';
-// The parent's getTelemetryDir() is the one reader of `TELEMETRY_DIR` (default
-// ~/.otel/telemetry, where the hooks write), read at each call so a run
-// can be pointed at a scratch directory.
-export { getTelemetryDir };
-/**
- * Where `.calibration-state.json` lives: derive reads the last run's and writes its own.
- */
-export function getCalibrationStateDir(): string {
-  return getTelemetryDir();
-}
+// Moved to the parent toolkit (src/lib/dashboard/pipeline/evaluation-constants.ts); this file only re-exports it.
+export * from '../../src/lib/dashboard/pipeline/evaluation-constants.js';
