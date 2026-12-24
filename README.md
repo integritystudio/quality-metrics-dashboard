@@ -176,7 +176,7 @@ Requires parent `dist/` — run `npm run build` in the parent observability-tool
 
 **No agent schedules `populate` as of 2026-12-11.** The judge is the parent's `JudgeWorkflow`
 (cron `0 2,14 * * *`, Haiku alone since `JUDGE_GPT_OSS = "off"` went live on 2026-12-11, up to
-75 turns from the last seven days), and the rule metrics are its derive Workflow's. What still
+125 turns per org from the last seven days, 125 since 2026-12-24, 75 before), and the rule metrics are its derive Workflow's. What still
 needs this machine is shipping turns and the agent heuristics. The launchd wrapper
 (`../scripts/launchd/`, agent `ai.integritystudio.dashboard-pipeline`, 06:00 and 18:00 local)
 is tracked with `SLIM_JOB=1`, so an installed copy runs hook-gap-check, derive and
