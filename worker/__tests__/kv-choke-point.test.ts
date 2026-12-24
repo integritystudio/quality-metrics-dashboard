@@ -29,7 +29,7 @@ const workerSource = workerModules
   .map((name) => readFileSync(join(workerDir, name), 'utf8'))
   .join('\n');
 /** Where `orgPrefixedKey` is defined, outside the scanned directory. */
-const contractSource = readFileSync(join(workerDir, '../../src/lib/dashboard/worker-contract.ts'), 'utf8');
+const contractSource = readFileSync(join(workerDir, '../../dist/lib/dashboard/worker-contract.js'), 'utf8');
 
 describe('KV choke point (worker module source scan)', () => {
   it('scans every worker module and no test file', () => {
