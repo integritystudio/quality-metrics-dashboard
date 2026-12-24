@@ -50,7 +50,7 @@ export const ERR_JUDGE_KEY_MISSING = 'No key is stored for this provider; enter 
 export const ERR_JUDGE_KEY_REJECTED = 'The provider refused this key, so it was not saved. Your stored keys and active judge are unchanged. Check that the whole key was copied, that it is still active and that it belongs to this provider, then paste it again.';
 export const ERR_JUDGE_CONFIG_CONFLICT = 'The judge changed while this was saving; reload and try again';
 export const ERR_JUDGE_CONFIG_UNAVAILABLE = 'Judge key storage is not configured';
-export const ERR_JUDGE_CONFIG_OWNER_OR_ADMIN = 'Only an org owner or admin may change the judge';
+export const ERR_JUDGE_CONFIG_OWNER = 'Only an org owner may change the judge';
 export const ERR_FETCH_JUDGE_SETTINGS = 'Failed to fetch the judge prompt setting';
 export const ERR_SAVE_JUDGE_SETTINGS = 'Failed to save the judge prompt setting';
 

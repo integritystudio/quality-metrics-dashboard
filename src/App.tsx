@@ -9,6 +9,7 @@ import { OrgProvider } from './contexts/OrgContext.js';
 import { OrgSwitcher } from './components/OrgSwitcher.js';
 import { Auth0Provider, useAuth0, AUTH0_DOMAIN, AUTH0_CLIENT_ID, AUTH0_AUDIENCE, AUTH0_CALLBACK_URI, AUTH0_LOGIN_PARAMS, safeReturnTo } from './lib/auth0.js';
 import { RequireAuth } from './components/RequireAuth.js';
+import { LinkedOrg } from './components/LinkedOrg.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { HealthOverview } from './components/HealthOverview.js';
 import { MetricGrid, MetricGridSkeleton } from './components/MetricGrid.js';
@@ -417,7 +418,7 @@ const APP_ROUTES = [
   appRoute(ROUTE_PATHS.routingTelemetry, (_params, period) => <RoutingTelemetryPage period={period} />),
   appRoute(ROUTE_PATHS.degradationSignals, (_params, period) => <DegradationSignalsPage period={period} />),
   appRoute(ROUTE_PATHS.admin, () => <AdminGuard><AdminPage /></AdminGuard>),
-  appRoute(ROUTE_PATHS.adminJudge, () => <AdminGuard><JudgeSettingsPage /></AdminGuard>, { lazy: 'md' }),
+  appRoute(ROUTE_PATHS.adminJudge, () => <LinkedOrg><AdminGuard><JudgeSettingsPage /></AdminGuard></LinkedOrg>, { lazy: 'md' }),
   appRoute(ROUTE_PATHS.adminPrivacy, () => <AdminGuard><PrivacySettingsPage /></AdminGuard>, { lazy: 'md' }),
   appRoute(ROUTE_PATHS.adminCustomers, () => <AdminCustomerHubPage />, { Frame: StaffRoute }),
   appRoute(ROUTE_PATTERNS.adminCustomerBilling, (params) => <AdminCustomerBillingPage orgId={params.orgId} />, { Frame: StaffRoute }),

@@ -4,6 +4,8 @@ const ADMIN_JUDGE_PATH = `${ADMIN_PATH}/judge` as const;
 const ADMIN_PRIVACY_PATH = `${ADMIN_PATH}/privacy` as const;
 /** The hub's query key for the org to reselect on return (Flutter's `DashboardArgs.initialOrgId`). */
 export const ADMIN_CUSTOMERS_ORG_PARAM = 'org';
+/** The judge page's query key for the org a change notice email is about (parent `services/api-provisioning-receiver/src/judge-notice-email.ts`). */
+export const LINKED_ORG_PARAM = 'org';
 /** The agent session page's query key for the agent to focus (a workflow graph node click). */
 export const AGENT_SESSION_AGENT_PARAM = 'agent';
 

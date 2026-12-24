@@ -5,9 +5,9 @@
  * refetch shows what the worker would.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { JudgeSettingsPage } from '../pages/JudgeSettingsPage.js';
-import { JUDGE_CONFIG_API_PATH, JUDGE_KEY_API_PATH, type JudgeConfigView } from '../lib/validation/judge-config-schemas.js';
+import { JUDGE_CONFIG_API_PATH, JUDGE_HISTORY_API_PATH, JUDGE_HISTORY_LIMIT, JUDGE_KEY_API_PATH, type JudgeConfigView, type JudgeHistoryEntry } from '../lib/validation/judge-config-schemas.js';
 import { TEST_ACCESS_TOKEN, jsonResponse, makeQueryWrapper } from './support/query-harness.js';
 import { HttpStatus } from '../lib/http-constants.js';
 import { MODEL_PRICING, MODEL_PRICING_METADATA } from 'observability-toolkit-model-catalog';
@@ -27,21 +27,24 @@ function escapeRegExp(text: string): string {
 
 const getAccessToken = () => Promise.resolve(TEST_ACCESS_TOKEN);
 
+const signedIn = vi.hoisted(() => ({ role: 'owner' }));
 vi.mock('../contexts/AuthContext.js', () => ({
-  useAuth: () => ({ session: null, getAccessToken }),
+  useAuth: () => ({ session: { role: signedIn.role }, getAccessToken }),
 }));
 
 const PROVIDER_KEY = 'sk-ant-org-provider-key';
 const KEY_PREVIEW = 'sk-...-key';
 const MODEL = 'claude-haiku-5-5';
 const UPDATED_AT = '2026-11-22T10:00:00.000000+00:00';
-const FORBIDDEN_MESSAGE = 'Only an org owner or admin may change the judge';
+const FORBIDDEN_MESSAGE = 'Only an org owner may change the judge';
 
 type Sent = { method: string; url: string; body: unknown };
 
 const UNCONFIGURED: JudgeConfigView = { active: null, keys: [] };
 
-function startFakeWorker({ initial = UNCONFIGURED, refuseWith }: { initial?: JudgeConfigView; refuseWith?: number } = {}) {
+type FakeWorkerOptions = { initial?: JudgeConfigView; refuseWith?: number; changes?: JudgeHistoryEntry[]; historyFails?: () => boolean };
+
+function startFakeWorker({ initial = UNCONFIGURED, refuseWith, changes = [], historyFails = () => false }: FakeWorkerOptions = {}) {
   let view: JudgeConfigView = initial;
   const sent: Sent[] = [];
 
@@ -91,6 +94,7 @@ function startFakeWorker({ initial = UNCONFIGURED, refuseWith }: { initial?: Jud
     const method = init?.method ?? 'GET';
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     if (method === 'GET' && url === JUDGE_CONFIG_API_PATH) return Promise.resolve(jsonResponse(view));
+    if (url === JUDGE_HISTORY_API_PATH) return Promise.resolve(historyFails() ? jsonResponse({ error: 'boom' }, HttpStatus.InternalServerError) : jsonResponse({ changes }));
     if (url.startsWith(`${JUDGE_KEY_API_PATH}/`)) return Promise.resolve(keyRoute(url, method, body));
     if (url === JUDGE_CONFIG_API_PATH) return Promise.resolve(configRoute(url, method, body));
     return Promise.resolve(jsonResponse({ error: 'not found' }, HttpStatus.NotFound));
@@ -522,5 +526,96 @@ describe('JudgeSettingsPage', () => {
 
     await waitFor(() => expect(screen.getByText('stored')).toBeInTheDocument());
     expect(sent).toEqual([]);
+  });
+});
+
+describe('JudgeSettingsPage for an admin who is not an owner', () => {
+  afterEach(() => { signedIn.role = 'owner'; });
+
+  it('shows the judge, its keys and its history, and offers no way to change them', async () => {
+    signedIn.role = 'admin';
+    startFakeWorker({ initial: STORED_XAI, changes: [change({ vendor: 'x_ai' })] });
+    renderPage();
+
+    expect(await screen.findByText('Only an organization owner can change the judge.')).toBeInTheDocument();
+    expect(screen.getByText('grok-4.6')).toBeInTheDocument();
+    expect(await screen.findByText('Replaced the xAI key')).toBeInTheDocument();
+    expect(screen.queryAllByRole('button')).toEqual([]);
+    expect(screen.queryByRole('form')).not.toBeInTheDocument();
+  });
+});
+
+const ACTOR = { id: 'user-1', email: 'dana@acme.example' };
+const REMOVED_AT = '2026-12-22T14:05:00.000000+00:00';
+
+function change(over: Partial<JudgeHistoryEntry> = {}): JudgeHistoryEntry {
+  return { action: 'key_replaced', vendor: 'openai', model: null, actor: ACTOR, changedAt: UPDATED_AT, ...over };
+}
+
+const ACTIVE_KEY_REMOVED = [
+  change({ action: 'model_cleared', model: 'gpt-5.1', changedAt: REMOVED_AT }),
+  change({ action: 'key_removed', changedAt: REMOVED_AT }),
+  change({ action: 'model_set', model: 'gpt-5.1' }),
+];
+
+describe('Recent changes', () => {
+  const changesTable = async () => within(await screen.findByRole('table'));
+
+  it('lists each change with who made it, a removed key and the judge it cleared as one', async () => {
+    startFakeWorker({ changes: [...ACTIVE_KEY_REMOVED, change({ action: 'key_stored', actor: null })] });
+    renderPage();
+
+    const rows = (await changesTable()).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell').slice(1).map((cell) => cell.textContent));
+    expect(rows).toEqual([
+      ['Removed the OpenAI key; active judge cleared', ACTOR.email],
+      ['Set the active judge to gpt-5.1 (OpenAI)', ACTOR.email],
+      ['Stored an OpenAI key', 'No name recorded'],
+    ]);
+  });
+
+  it('says who stopped judging, in place of the neutral note', async () => {
+    startFakeWorker({ changes: ACTIVE_KEY_REMOVED });
+    renderPage();
+
+    expect(await screen.findByText('Judging is stopped')).toBeInTheDocument();
+    expect(screen.getByText(/dana@acme\.example removed the OpenAI key on Dec 22, 2026\. New turns are not judged until an owner chooses a judge\./)).toBeInTheDocument();
+    expect(screen.queryByText('No active judge is set for this organization.')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['no judge was ever chosen', UNCONFIGURED, [change({ action: 'key_stored' })]],
+    ['a judge is active again', STORED_XAI, ACTIVE_KEY_REMOVED],
+  ])('does not say judging is stopped when %s', async (_when, initial, changes) => {
+    startFakeWorker({ initial, changes });
+    renderPage();
+
+    await changesTable();
+    expect(screen.queryByText('Judging is stopped')).not.toBeInTheDocument();
+  });
+
+  it('says there are no changes yet', async () => {
+    startFakeWorker();
+    renderPage();
+
+    expect(await screen.findByText('No changes yet. Key and model changes will appear here.')).toBeInTheDocument();
+  });
+
+  it('says a failed read failed, not that there are no changes, and reads again on request', async () => {
+    let failing = true;
+    startFakeWorker({ changes: [change()], historyFails: () => failing });
+    renderPage();
+
+    expect(await screen.findByText(/Could not load recent changes/)).toBeInTheDocument();
+    expect(screen.queryByText(/No changes yet/)).not.toBeInTheDocument();
+    failing = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Replaced the OpenAI key')).toBeInTheDocument();
+  });
+
+  it('says so when the list holds only the latest changes', async () => {
+    startFakeWorker({ changes: Array.from({ length: JUDGE_HISTORY_LIMIT }, (_, at) => change({ changedAt: new Date(Date.parse(UPDATED_AT) - at * MS_PER_DAY).toISOString() })) });
+    renderPage();
+
+    expect(await screen.findByText(`Showing the latest ${JUDGE_HISTORY_LIMIT} changes.`)).toBeInTheDocument();
   });
 });

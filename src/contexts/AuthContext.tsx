@@ -2,7 +2,7 @@ import { createContext, use, useCallback, useMemo, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query';
 import { useAuth0, AUTH0_AUDIENCE } from '../lib/auth0.js';
 import type { AppSession } from '../types/auth.js';
-import { MeResponseSchema } from '../lib/validation/auth-schemas.js';
+import { appSessionFrom } from '../lib/app-session.js';
 import { postActivityEvent } from '../lib/activity-logger.js';
 import { apiFetch } from '../lib/api-client.js';
 import { APP_SESSION_QUERY_KEY } from '../lib/query-keys.js';
@@ -58,19 +58,7 @@ async function fetchAppSession(jwt: string, signal: AbortSignal): Promise<Sessio
   try {
     const res = await apiFetch(`/api/me`, jwt, null, { method: 'GET', signal });
     if (!res.ok) return (await isNoOrgRefusal(res)) ? NO_ORG : null;
-    const data: unknown = await res.json();
-    const meResult = MeResponseSchema.safeParse(data);
-    if (!meResult.success) return null;
-    const me = meResult.data;
-    return {
-      email: me.email,
-      permissions: me.permissions,
-      allowedViews: me.allowedViews,
-      ...(me.activeOrg !== undefined && { activeOrgId: me.activeOrg }),
-      ...(me.memberships !== undefined && { memberships: me.memberships }),
-      ...(me.role !== undefined && { role: me.role }),
-      ...(me.isStaff !== undefined && { isStaff: me.isStaff }),
-    };
+    return appSessionFrom(await res.json());
   } catch {
     return null;
   }

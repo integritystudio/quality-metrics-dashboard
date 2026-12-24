@@ -9,12 +9,14 @@ import { useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from
 import { format } from 'date-fns';
 import { useApiMutation } from '../hooks/useApiMutation.js';
 import { useApiQuery } from '../hooks/useApiQuery.js';
+import { useAuth } from '../contexts/AuthContext.js';
 import { useOrgOptional } from '../contexts/OrgContext.js';
 import { DetailPageHeader } from '../components/DetailPageHeader.js';
 import { PageShell } from '../components/PageShell.js';
 import { SKELETON_HEIGHT_MD } from '../lib/constants.js';
 import { FieldList, FieldRow } from '../components/FieldList.js';
 import { IssueCallout } from '../components/IssueCallout.js';
+import { JudgeChanges } from '../components/JudgeChanges.js';
 import {
   batchesOnStoredKey,
   describeJudgeEstimateRequest,
@@ -25,25 +27,30 @@ import {
   listJudgeModelGroups,
   type JudgeModelOption,
 } from '../lib/judge-model-options.js';
+import { actorLabel, judgeEvents, judgingStoppedBy, VENDOR_LABELS, type JudgeEvent } from '../lib/judge-history.js';
 import { providerOfVendor, vendorOfProvider } from '../lib/judge-vendors.js';
+import { JUDGE_HISTORY_QUERY_KEY, JUDGE_QUERY_KEY } from '../lib/query-keys.js';
 import {
   JUDGE_CONFIG_API_PATH,
+  JUDGE_HISTORY_API_PATH,
+  JUDGE_HISTORY_LIMIT,
   JUDGE_KEY_API_PATH,
   JUDGE_PROVIDERS,
   JudgeConfigViewSchema,
+  JudgeHistoryViewSchema,
   MAX_JUDGE_API_KEY_LENGTH,
   SetJudgeConfigRequestSchema,
   SetJudgeKeyRequestSchema,
   type JudgeConfigView,
+  type JudgeHistoryView,
   type JudgeKeyRecord,
   type JudgeProvider,
   type JudgeVendorId,
   type SetJudgeConfigRequest,
 } from '../lib/validation/judge-config-schemas.js';
 
-const JUDGE_QUERY_KEY = ['admin', 'judge'] as const;
-
-const VENDOR_LABELS: Record<JudgeVendorId, string> = { anthropic: 'Anthropic', openai: 'OpenAI', x_ai: 'xAI' };
+const NOT_AN_OWNER = 'Only an organization owner can change the judge.';
+const SOMEONE = 'Someone whose name was not recorded';
 const MODEL_PLACEHOLDERS: Record<JudgeProvider, string> = { anthropic: 'claude-haiku-5-5', openai: 'gpt-5.1', grok: 'grok-4.6' };
 
 function providerLabel(provider: JudgeProvider): string {
@@ -166,8 +173,18 @@ function useJudgeMutation<T>(path: string, method: 'PUT' | 'DELETE', failureMess
   });
 }
 
-/** The active selection, or a note that no judge is configured. */
-function ActiveJudge({ active }: { active: JudgeConfigView['active'] }) {
+/** The change that left the org with no judge, until one is chosen again. */
+function JudgingStopped({ event: { action, vendor, actor, changedAt } }: { event: JudgeEvent }) {
+  return (
+    <IssueCallout severity="warning" title="Judging is stopped">
+      {actorLabel(actor, SOMEONE)} {action === 'key_removed' ? `removed the ${VENDOR_LABELS[vendor]} key` : 'cleared the active judge'} on {format(new Date(changedAt), 'PP')}. New turns are not judged until an owner chooses a judge.
+    </IssueCallout>
+  );
+}
+
+/** The active selection, what stopped judging, or a note that no judge is configured. */
+function ActiveJudge({ active, stoppedBy }: { active: JudgeConfigView['active']; stoppedBy: JudgeEvent | undefined }) {
+  if (stoppedBy) return <JudgingStopped event={stoppedBy} />;
   if (!active) {
     return <div className="card mb-4 text-secondary text-xs">No active judge is set for this organization.</div>;
   }
@@ -188,10 +205,11 @@ function ActiveJudge({ active }: { active: JudgeConfigView['active'] }) {
   );
 }
 
-/** One stored key row: vendor label, masked preview, updated date, and remove / replace buttons. */
-function StoredKeyRow({ keyRecord, isActive, saved, onActivate, onReplace, onStart }: {
+/** One stored key row: vendor label, masked preview, updated date, and, for an owner, remove / replace buttons. */
+function StoredKeyRow({ keyRecord, isActive, canEdit, saved, onActivate, onReplace, onStart }: {
   keyRecord: JudgeKeyRecord;
   isActive: boolean;
+  canEdit: boolean;
   onActivate: (vendor: JudgeVendorId) => void;
   saved: SavedMessage | null;
   onReplace: (vendor: JudgeVendorId) => void;
@@ -214,13 +232,13 @@ function StoredKeyRow({ keyRecord, isActive, saved, onActivate, onReplace, onSta
           <FieldRow label="Refused by provider">{format(new Date(keyRecord.lastRejectedAt), 'PPp')}; replace the key</FieldRow>
         )}
       </FieldList>
-      <div className="mt-2 flex gap-1">
+      {canEdit && <div className="mt-2 flex gap-1">
         {!isActive && (
           <button className="btn-sm" onClick={() => onActivate(keyRecord.vendor)} disabled={remove.isPending} aria-label={`Make ${VENDOR_LABELS[keyRecord.vendor]} the active provider`}>Make active</button>
         )}
         <button className="btn-sm" onClick={() => onReplace(keyRecord.vendor)} disabled={remove.isPending}>Replace key</button>
         <button className="btn-sm" onClick={handleRemove} disabled={remove.isPending}>Remove key</button>
-      </div>
+      </div>}
       <SaveStatus pending={null} failure={null} saved={saved} />
       {remove.error && <div className="text-xs text-critical mt-1" role="alert">{remove.error.message}</div>}
     </div>
@@ -296,9 +314,10 @@ function ReplaceKeyForm({ vendor, onClose, onStart, onSaved }: {
  * All the org's stored keys, with inline replace forms. When there are none, a note says so.
  * When `replacingVendor` is set, that vendor's row shows the replace form instead.
  */
-function StoredKeys({ keys, activeVendor, replacingVendor, saved, onActivate, onReplace, onCloseReplace, onStart, onSaved }: {
+function StoredKeys({ keys, activeVendor, canEdit, replacingVendor, saved, onActivate, onReplace, onCloseReplace, onStart, onSaved }: {
   keys: JudgeKeyRecord[];
   activeVendor: JudgeVendorId | undefined;
+  canEdit: boolean;
   replacingVendor: JudgeVendorId | undefined;
   onActivate: (vendor: JudgeVendorId) => void;
   onReplace: (vendor: JudgeVendorId) => void;
@@ -315,7 +334,7 @@ function StoredKeys({ keys, activeVendor, replacingVendor, saved, onActivate, on
       {keys.map((key) =>
         replacingVendor === key.vendor
           ? <ReplaceKeyForm key={key.vendor} vendor={key.vendor} onClose={onCloseReplace} onStart={onStart} onSaved={onSaved} />
-          : <StoredKeyRow key={key.vendor} keyRecord={key} isActive={activeVendor === key.vendor} onActivate={onActivate} saved={saved?.source === key.vendor ? saved : null} onReplace={onReplace} onStart={onStart} />,
+          : <StoredKeyRow key={key.vendor} keyRecord={key} isActive={activeVendor === key.vendor} canEdit={canEdit} onActivate={onActivate} saved={saved?.source === key.vendor ? saved : null} onReplace={onReplace} onStart={onStart} />,
       )}
     </div>
   );
@@ -507,8 +526,12 @@ function JudgeKeyForm({ storedVendors, activeVendor, activating, saved, onStart,
   );
 }
 
-/** The loaded page. Keyed by org, so a confirmation or an open form never carries over to another org. */
-function JudgeSettings({ view }: { view: JudgeConfigView }) {
+/** The loaded page. Keyed by org, so a confirmation or an open form never carries over to another org. Read-only unless `canEdit`. */
+function JudgeSettings({ view, canEdit }: { view: JudgeConfigView; canEdit: boolean }) {
+  const history = useApiQuery<unknown, JudgeHistoryView>(JUDGE_HISTORY_QUERY_KEY, () => JUDGE_HISTORY_API_PATH, {
+    select: (raw) => JudgeHistoryViewSchema.parse(raw),
+  });
+  const events = useMemo(() => history.data && judgeEvents(history.data.changes), [history.data]);
   const [replacingVendor, setReplacingVendor] = useState<JudgeVendorId | undefined>(undefined);
   const [saved, setSaved] = useState<SavedNotice | null>(null);
   const [activating, setActivating] = useState<ActivateRequest | null>(null);
@@ -523,10 +546,11 @@ function JudgeSettings({ view }: { view: JudgeConfigView }) {
 
   return (
     <>
-      <ActiveJudge active={view.active} />
+      <ActiveJudge active={view.active} stoppedBy={judgingStoppedBy(view.active, events ?? [])} />
       <StoredKeys
         keys={view.keys}
         activeVendor={activeVendor}
+        canEdit={canEdit}
         replacingVendor={replacingVendor}
         onActivate={activate}
         onReplace={setReplacingVendor}
@@ -535,7 +559,8 @@ function JudgeSettings({ view }: { view: JudgeConfigView }) {
         onStart={clearSaved}
         onSaved={showSaved}
       />
-      <JudgeKeyForm
+      {!canEdit && <p className="text-xs text-muted">{NOT_AN_OWNER}</p>}
+      {canEdit && <JudgeKeyForm
         key={`${storedVendors.join(',')}:${activating?.click ?? 0}`}
         storedVendors={storedVendors}
         activeVendor={activeVendor}
@@ -543,12 +568,19 @@ function JudgeSettings({ view }: { view: JudgeConfigView }) {
         saved={saved?.source === 'judge' ? saved : null}
         onStart={clearSaved}
         onSaved={showSaved}
+      />}
+      <JudgeChanges
+        events={events}
+        isTruncated={history.data?.changes.length === JUDGE_HISTORY_LIMIT}
+        isError={history.isError}
+        onRetry={() => void history.refetch()}
       />
     </>
   );
 }
 
 export function JudgeSettingsPage() {
+  const { session } = useAuth();
   const orgId = useOrgOptional()?.activeOrgId ?? null;
   const { data, isLoading, error } = useApiQuery<unknown, JudgeConfigView>(JUDGE_QUERY_KEY, () => JUDGE_CONFIG_API_PATH, {
     select: (raw) => JudgeConfigViewSchema.parse(raw),
@@ -557,7 +589,7 @@ export function JudgeSettingsPage() {
   return (
     <PageShell isLoading={isLoading} error={error} skeletonHeight={SKELETON_HEIGHT_MD}>
       <DetailPageHeader title="Judge Model" />
-      {data && <JudgeSettings key={orgId} view={data} />}
+      {data && <JudgeSettings key={orgId} view={data} canEdit={session?.role === 'owner'} />}
     </PageShell>
   );
 }

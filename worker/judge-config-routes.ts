@@ -7,31 +7,33 @@
  * request and is never stored, logged or echoed here.
  */
 import type { Hono } from 'hono';
+import { z } from 'zod';
 import { HttpStatus } from '../src/lib/http-constants.js';
 import {
   JUDGE_CONFIG_API_PATH,
   JUDGE_KEY_API_PATH,
   JUDGE_HISTORY_API_PATH,
+  JUDGE_HISTORY_LIMIT,
   JUDGE_VENDORS,
   JudgeConfigRowSchema,
+  JudgeHistoryRowSchema,
   JudgeKeyRowSchema,
   SetJudgeConfigRequestSchema,
   SetJudgeKeyRequestSchema,
   type JudgeConfigView,
-  type JudgeHistoryAction,
   type JudgeHistoryView,
   type JudgeVendorId,
 } from '../src/lib/validation/judge-config-schemas.js';
 import { vendorOfProvider } from '../src/lib/judge-vendors.js';
 import { requireOrgAdmin } from './admin-routes.js';
-import { internalError, parseRows, readJsonBody, unauthorized, type AppContext, type AppEnv } from './app-context.js';
+import { factory, internalError, parseRows, readJsonBody, unauthorized, type AppContext, type AppEnv } from './app-context.js';
 import { bearerToken } from './auth.js';
 import { CLIENT_IP_HEADER, postToReceiver, receiverAccess } from './receiver-client.js';
 import { db, logAuditEvent } from './supabase.js';
 import {
   ERR_FETCH_JUDGE_CONFIG,
   ERR_JUDGE_CONFIG_FAILED,
-  ERR_JUDGE_CONFIG_OWNER_OR_ADMIN,
+  ERR_JUDGE_CONFIG_OWNER,
   ERR_JUDGE_CONFIG_CONFLICT,
   ERR_JUDGE_CONFIG_UNAVAILABLE,
   ERR_JUDGE_KEY_MISSING,
@@ -42,8 +44,8 @@ import {
 const JUDGE_CONFIGS_TABLE = 'org_judge_configs';
 const JUDGE_KEYS_TABLE = 'org_judge_keys';
 const JUDGE_HISTORY_TABLE = 'org_judge_config_history';
-const JUDGE_HISTORY_LIMIT = 100;
 const USERS_TABLE = 'users';
+const ActorRowSchema = z.object({ id: z.string(), email: z.string().nullable() });
 
 const RECEIVER_ACTION = {
   SET: 'set_judge_config',
@@ -73,7 +75,7 @@ async function conflictMessage(res: Response): Promise<string | undefined> {
 
 /** The receiver refusals this worker passes on in its own words; undefined for any other answer. */
 async function passedThroughRefusal(c: AppContext, res: Response): Promise<Response | undefined> {
-  if (res.status === HttpStatus.Forbidden) return c.json({ error: ERR_JUDGE_CONFIG_OWNER_OR_ADMIN }, HttpStatus.Forbidden);
+  if (res.status === HttpStatus.Forbidden) return c.json({ error: ERR_JUDGE_CONFIG_OWNER }, HttpStatus.Forbidden);
   if (res.status === HttpStatus.ServiceUnavailable) return c.json({ error: ERR_JUDGE_CONFIG_UNAVAILABLE }, HttpStatus.ServiceUnavailable);
   const conflict = res.status === HttpStatus.Conflict ? await conflictMessage(res) : undefined;
   return conflict ? c.json({ error: conflict }, HttpStatus.Conflict) : undefined;
@@ -82,7 +84,7 @@ async function passedThroughRefusal(c: AppContext, res: Response): Promise<Respo
 type ReceiverOutcome = { ok: true; body: unknown } | { ok: false; response: Response };
 
 /**
- * Sends one judge action to the receiver and maps its answer: its 403 (not an owner or admin),
+ * Sends one judge action to the receiver and maps its answer: its 403 (not an owner),
  * 503 (gateway unconfigured) and the two 409s named above pass through with this worker's
  * wording; anything else that is not a 200 is a 502, never the receiver's body.
  */
@@ -132,41 +134,39 @@ async function readJudgeConfigView(c: AppContext): Promise<JudgeConfigView | nul
   };
 }
 
+/** The org's judge changes, newest first, each with its actor's email. Null when a read fails or a row is not a judge change. */
 async function readJudgeConfigHistory(c: AppContext): Promise<JudgeHistoryView | null> {
-  const orgId = c.get('orgId');
-  const historyResult = await db(c.env)
+  const history = await db(c.env)
     .from(JUDGE_HISTORY_TABLE)
     .select('action,provider,model,actor,changed_at')
-    .eq('organization_id', orgId)
+    .eq('organization_id', c.get('orgId'))
     .order('changed_at', { ascending: false })
     .order('id', { ascending: false })
     .limit(JUDGE_HISTORY_LIMIT);
-  if (historyResult.error) return null;
+  const rows = z.array(JudgeHistoryRowSchema).safeParse(history.data);
+  if (history.error || !rows.success) return null;
 
-  const rows = (historyResult.data ?? []) as Array<{
-    action: string; provider: string; model: string | null; actor: string | null; changed_at: string;
-  }>;
-
-  const actorIds = [...new Set(rows.flatMap(({ actor }) => (actor ? [actor] : [])))];
-  const emailMap = new Map<string, string | null>();
-  if (actorIds.length > 0) {
-    const usersResult = await db(c.env).from(USERS_TABLE).select('id,email').in('id', actorIds);
-    if (!usersResult.error) {
-      const users = (usersResult.data ?? []) as Array<{ id: string; email: string | null }>;
-      users.forEach(({ id, email }) => emailMap.set(id, email ?? null));
-    }
-  }
+  const actorIds = [...new Set(rows.data.flatMap(({ actor }) => actor ?? []))];
+  const users = actorIds.length === 0 ? { data: [], error: null } : await db(c.env).from(USERS_TABLE).select('id,email').in('id', actorIds);
+  if (users.error) return null;
+  const emails = new Map(parseRows(ActorRowSchema, users.data).map(({ id, email }) => [id, email]));
 
   return {
-    changes: rows.map(({ action, provider, model, actor, changed_at }) => ({
-      action: action as JudgeHistoryAction,
-      vendor: vendorOfProvider(provider as Parameters<typeof vendorOfProvider>[0]),
-      model: model ?? null,
-      actor: actor ? { id: actor, email: emailMap.get(actor) ?? null } : null,
-      changedAt: changed_at,
+    changes: rows.data.map(({ action, provider, model, actor, changed_at: changedAt }) => ({
+      action,
+      vendor: vendorOfProvider(provider),
+      model,
+      actor: actor === null ? null : { id: actor, email: emails.get(actor) ?? null },
+      changedAt,
     })),
   };
 }
+
+/** After `requireOrgAdmin`: an admin may read the judge's settings and history, only an owner (staff act as one) may change them. */
+const requireOrgOwner = factory.defineMiddleware(async (c, next) => {
+  if (c.get('session').role !== 'owner') return c.json({ error: ERR_JUDGE_CONFIG_OWNER }, HttpStatus.Forbidden);
+  return next();
+});
 
 export function registerJudgeConfigRoutes(app: Hono<AppEnv>): void {
   app.get(JUDGE_HISTORY_API_PATH, requireOrgAdmin, async (c) => {
@@ -179,7 +179,7 @@ export function registerJudgeConfigRoutes(app: Hono<AppEnv>): void {
     return view ? c.json(view) : internalError(c, ERR_FETCH_JUDGE_CONFIG);
   });
 
-  app.put(JUDGE_CONFIG_API_PATH, requireOrgAdmin, async (c) => {
+  app.put(JUDGE_CONFIG_API_PATH, requireOrgAdmin, requireOrgOwner, async (c) => {
     const { provider, model, apiKey } = await readJsonBody(c, SetJudgeConfigRequestSchema);
     const outcome = await forward(c, RECEIVER_ACTION.SET, { provider, model, ...(apiKey !== undefined && { api_key: apiKey }) });
     if (!outcome.ok) return outcome.response;
@@ -188,7 +188,7 @@ export function registerJudgeConfigRoutes(app: Hono<AppEnv>): void {
     return view ? c.json(view) : internalError(c, ERR_FETCH_JUDGE_CONFIG);
   });
 
-  app.delete(JUDGE_CONFIG_API_PATH, requireOrgAdmin, async (c) => {
+  app.delete(JUDGE_CONFIG_API_PATH, requireOrgAdmin, requireOrgOwner, async (c) => {
     const outcome = await forward(c, RECEIVER_ACTION.CLEAR, {});
     if (!outcome.ok) return outcome.response;
     logAuditEvent(c, 'judge_config.clear', c.get('session').appUserId, { organizationId: c.get('orgId') });
@@ -196,7 +196,7 @@ export function registerJudgeConfigRoutes(app: Hono<AppEnv>): void {
   });
 
   /** `PUT /api/admin/judge/keys/:vendor`: store or replace one vendor's key; active model unchanged. */
-  app.put(`${JUDGE_KEY_API_PATH}/:vendor`, requireOrgAdmin, async (c) => {
+  app.put(`${JUDGE_KEY_API_PATH}/:vendor`, requireOrgAdmin, requireOrgOwner, async (c) => {
     const vendor = c.req.param('vendor');
     if (!isJudgeVendorId(vendor)) {
       return c.json({ error: ERR_JUDGE_CONFIG_FAILED }, HttpStatus.BadRequest);
@@ -210,7 +210,7 @@ export function registerJudgeConfigRoutes(app: Hono<AppEnv>): void {
   });
 
   /** `DELETE /api/admin/judge/keys/:vendor`: remove one vendor's key; clears the active selection when it named this vendor. */
-  app.delete(`${JUDGE_KEY_API_PATH}/:vendor`, requireOrgAdmin, async (c) => {
+  app.delete(`${JUDGE_KEY_API_PATH}/:vendor`, requireOrgAdmin, requireOrgOwner, async (c) => {
     const vendor = c.req.param('vendor');
     if (!isJudgeVendorId(vendor)) {
       return c.json({ error: ERR_JUDGE_CONFIG_FAILED }, HttpStatus.BadRequest);

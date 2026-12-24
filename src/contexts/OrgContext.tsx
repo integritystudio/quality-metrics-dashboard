@@ -15,6 +15,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from './AuthContext.js';
 import { apiFetch, getStoredOrgId, setStoredOrgId } from '../lib/api-client.js';
 import { APP_SESSION_QUERY_KEY } from '../lib/query-keys.js';
+import { appSessionFrom } from '../lib/app-session.js';
 import type { OrgMembershipSummary } from '../types/auth.js';
 import { CONTENT_TYPE_HEADER, ContentType } from '../lib/http-constants.js';
 
@@ -58,6 +59,10 @@ export function OrgProvider({ children }: { children: ReactNode }) {
         body: JSON.stringify({ orgId }),
       });
       if (!res.ok) return false;
+      // The reply is the session under the new org. Guards read the role and permissions from it,
+      // which would otherwise stay the previous org's until a reload.
+      const switched = appSessionFrom(await res.json().catch(() => null));
+      if (switched) queryClient.setQueryData(APP_SESSION_QUERY_KEY, switched);
       setStoredOrgId(orgId);
       setChosenOrgId(orgId);
       // Drop every other org's cached queries — prior-org data must never render

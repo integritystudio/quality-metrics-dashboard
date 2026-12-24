@@ -6,7 +6,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import app from '../index.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../src/lib/http-constants.js';
-import { JUDGE_CONFIG_API_PATH, JUDGE_KEY_API_PATH } from '../../src/lib/validation/judge-config-schemas.js';
+import { JUDGE_CONFIG_API_PATH, JUDGE_HISTORY_API_PATH, JUDGE_HISTORY_LIMIT, JUDGE_KEY_API_PATH } from '../../src/lib/validation/judge-config-schemas.js';
 import { CLIENT_IP_HEADER, RECEIVER_HEADER, signReceiverMessage } from '../receiver-client.js';
 import { captureConsoleErrors } from './support/console.js';
 import { jsonResponse } from './support/http.js';
@@ -45,7 +45,7 @@ function receiverCall(url: string, init?: RequestInit): ReceiverCall {
  * Supabase as the auth middleware and the read routes see it, and the receiver answering
  * `receiverStatus`. `configRows` is `org_judge_configs`; `keyRows` is `org_judge_keys`.
  */
-function serve({ membershipRole = 'admin', configRows = [], keyRows = [], receiverStatus = HttpStatus.Ok, receiverBody = { ok: true } }: ServeOptions = {}): { receiverCalls: ReceiverCall[]; configReads: string[]; keyReads: string[] } {
+function serve({ membershipRole = 'owner', configRows = [], keyRows = [], receiverStatus = HttpStatus.Ok, receiverBody = { ok: true } }: ServeOptions = {}): { receiverCalls: ReceiverCall[]; configReads: string[]; keyReads: string[] } {
   const receiverCalls: ReceiverCall[] = [];
   const configReads: string[] = [];
   const keyReads: string[] = [];
@@ -300,6 +300,84 @@ describe(`PUT ${JUDGE_CONFIG_API_PATH}`, () => {
 
     expect((await request('PUT', JUDGE_CONFIG_API_PATH, SAVE)).status).toBe(HttpStatus.Forbidden);
     expect(receiverCalls).toEqual([]);
+  });
+});
+
+describe('an org admin who is not an owner', () => {
+  it.each([
+    ['PUT', JUDGE_CONFIG_API_PATH, SAVE],
+    ['DELETE', JUDGE_CONFIG_API_PATH, undefined],
+    ['PUT', `${JUDGE_KEY_API_PATH}/anthropic`, { apiKey: PROVIDER_KEY }],
+    ['DELETE', `${JUDGE_KEY_API_PATH}/anthropic`, undefined],
+  ])('may not %s %s, and the receiver is never asked', async (method, path, body) => {
+    const { receiverCalls } = serve({ membershipRole: 'admin' });
+
+    const res = await request(method, path, body);
+
+    expect(res.status).toBe(HttpStatus.Forbidden);
+    expect(await res.json()).toEqual({ error: 'Only an org owner may change the judge' });
+    expect(receiverCalls).toEqual([]);
+  });
+
+  it('may read the settings', async () => {
+    serve({ membershipRole: 'admin', configRows: [ACTIVE_ROW], keyRows: [KEY_ROW] });
+
+    expect((await request('GET', JUDGE_CONFIG_API_PATH)).status).toBe(HttpStatus.Ok);
+  });
+});
+
+describe(`GET ${JUDGE_HISTORY_API_PATH}`, () => {
+  const ACTOR_ID = 'a0000000-0000-4000-8000-0000000000d1';
+  const GONE_ID = 'a0000000-0000-4000-8000-0000000000d2';
+  const ACTOR_EMAIL = 'dana@acme.example';
+  const row = (over: Record<string, unknown> = {}) => ({ action: 'key_replaced', provider: 'grok', model: null, actor: ACTOR_ID, changed_at: UPDATED_AT, ...over });
+
+  /** `users` holds ACTOR_ID only; `failUsers` fails the read of actors, not the sign-in's own. */
+  function serveHistory(membershipRole: OrgMembershipRole, historyRows: unknown, { failUsers = false } = {}): string[] {
+    const reads: string[] = [];
+    const caller = { userId: APP_USER_ID, defaultOrgId: ORG_ID, memberships: membershipRows(membershipRole, ORG_ID) };
+    fetchMock.mockImplementation(withSupabaseAuth(caller, (requested) => {
+      const url = decodeURIComponent(requested);
+      reads.push(url);
+      if (url.includes('/rest/v1/org_judge_config_history')) return Promise.resolve(jsonResponse(historyRows));
+      if (failUsers) return Promise.resolve(jsonResponse({ message: 'boom' }, HttpStatus.InternalServerError));
+      return Promise.resolve(jsonResponse([{ id: ACTOR_ID, email: ACTOR_EMAIL }]));
+    }));
+    return reads;
+  }
+
+  it.each(['owner', 'admin'] as const)('answers an %s the active org\'s changes, newest first, with who made each', async (role) => {
+    const reads = serveHistory(role, [row(), row({ action: 'model_set', model: GROK_MODEL, actor: null }), row({ actor: GONE_ID })]);
+
+    const res = await request('GET', JUDGE_HISTORY_API_PATH);
+
+    expect(res.status).toBe(HttpStatus.Ok);
+    expect(await res.json()).toEqual({ changes: [
+      { action: 'key_replaced', vendor: 'x_ai', model: null, actor: { id: ACTOR_ID, email: ACTOR_EMAIL }, changedAt: UPDATED_AT },
+      { action: 'model_set', vendor: 'x_ai', model: GROK_MODEL, actor: null, changedAt: UPDATED_AT },
+      { action: 'key_replaced', vendor: 'x_ai', model: null, actor: { id: GONE_ID, email: null }, changedAt: UPDATED_AT },
+    ] });
+    const history = reads.find((url) => url.includes('org_judge_config_history'));
+    expect(history).toContain(`organization_id=eq.${ORG_ID}`);
+    expect(history).toContain('order=changed_at.desc,id.desc');
+    expect(history).toContain(`limit=${JUDGE_HISTORY_LIMIT}`);
+    expect(history).not.toContain('key_fingerprint');
+  });
+
+  it('refuses a member', async () => {
+    serveHistory('member', [row()]);
+
+    expect((await request('GET', JUDGE_HISTORY_API_PATH)).status).toBe(HttpStatus.Forbidden);
+  });
+
+  it.each([
+    ['a row that is not a judge change', [row({ action: 'renamed' })], {}],
+    ['a failed read of who made the changes', [row()], { failUsers: true }],
+  ])('answers 500 for %s, never a shorter or nameless list', async (_what, rows, options) => {
+    captureConsoleErrors();
+    serveHistory('owner', rows, options);
+
+    expect((await request('GET', JUDGE_HISTORY_API_PATH)).status).toBe(HttpStatus.InternalServerError);
   });
 });
 

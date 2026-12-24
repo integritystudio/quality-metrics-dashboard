@@ -112,7 +112,9 @@ A staff-only clone of the Flutter customer dashboard (IntegrityLandingPage `lib/
 
 `src/pages/JudgeSettingsPage.tsx` and `worker/judge-config-routes.ts`. An org stores one key per vendor and has one active provider and model.
 
-- **Saves go through the parent's api-provisioning-receiver**, which checks a new key with its vendor first (about 10 s). A 409 is an answer, not a fault: the key was refused, none is stored, or the judge changed meanwhile. The worker words each one (`RECEIVER_CONFLICT_MESSAGE`); 403 (not an owner or admin) and 503 (storage not configured) pass through too. Anything else, the receiver's 429 after 20 changes an hour included, is a generic 502.
+- **Saves go through the parent's api-provisioning-receiver**, which checks a new key with its vendor first (about 10 s). A 409 is an answer, not a fault: the key was refused, none is stored, or the judge changed meanwhile. The worker words each one (`RECEIVER_CONFLICT_MESSAGE`); 403 (not an owner) and 503 (storage not configured) pass through too. Anything else, the receiver's 429 after 20 changes an hour included, is a generic 502.
+- **Only an owner changes the judge**; an admin sees the same page read-only, with its change history (decided 2026-12-23). `requireOrgOwner` in the worker and `JUDGE_CHANGE_ROLES` in the receiver both hold it.
+- **Change emails link to `/admin/judge?org=<id>`**: `LinkedOrg` opens that org before `AdminGuard` reads the role, so keep it outside the guard.
 - **Never say a saved key was verified**: a save whose check was inconclusive also succeeds.
 - **The model form remounts when the stored keys change**, so the save confirmation lives in the parent component and is set by `useJudgeMutation`'s `onSaved`. Callbacks passed to `mutate` do not run after the remount.
 - 404s in the console for `/api/dashboard?period=90d` and, outside the home org, `/api/calibration` are no-data answers the app handles.

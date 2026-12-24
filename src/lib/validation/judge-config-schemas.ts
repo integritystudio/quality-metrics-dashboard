@@ -84,11 +84,22 @@ export const JudgeConfigViewSchema = z.object({
 });
 export type JudgeConfigView = z.infer<typeof JudgeConfigViewSchema>;
 
-/** `GET /api/admin/judge/history` — recent judge config changes for the active org. */
+/** The active org's judge changes, newest first. */
 export const JUDGE_HISTORY_API_PATH = `${JUDGE_CONFIG_API_PATH}/history`;
 
+/** The most changes one history read answers. */
+export const JUDGE_HISTORY_LIMIT = 100;
+
 export const JUDGE_HISTORY_ACTIONS = ['key_stored', 'key_replaced', 'key_removed', 'model_set', 'model_cleared'] as const;
-export type JudgeHistoryAction = (typeof JUDGE_HISTORY_ACTIONS)[number];
+
+/** One `org_judge_config_history` row as selected. */
+export const JudgeHistoryRowSchema = z.object({
+  action: z.enum(JUDGE_HISTORY_ACTIONS),
+  provider: JudgeProviderSchema,
+  model: z.string().nullable(),
+  actor: z.string().nullable(),
+  changed_at: SupabaseTimestampSchema,
+});
 
 export const JudgeHistoryEntrySchema = z.object({
   action: z.enum(JUDGE_HISTORY_ACTIONS),
