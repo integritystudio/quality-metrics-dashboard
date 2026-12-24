@@ -2,7 +2,7 @@ import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Readable } from 'node:stream';
 import type Anthropic from '@anthropic-ai/sdk';
-import { createBatchProvider, type BatchClient, type BatchLLMProvider } from '../judge-batch-provider.js';
+import { createBatchProvider, type BatchLLMProvider } from '../judge-batch-provider.js';
 import type { EvalRecord } from '../eval-record.js';
 import {
   evaluateTurnsConsolidatedBatched,
@@ -19,6 +19,7 @@ import { HAIKU_MODEL, JUDGE_EFFORT } from '../judge-criteria.js';
 import { type Turn } from '../judge-turns.js';
 import { G_EVAL_MIN_SCORE, G_EVAL_SCORE_RANGE } from '../../../src/lib/judge/llm-judge-constants.js';
 import { COST_CLOSE_TO_DIGITS, makeTurn as makeBaseTurn } from './support/fixtures.js';
+import { batchApi, type BatchClient } from './support/anthropic-batch-api.js';
 import { assertDefined, defined } from '../../src/__tests__/support/defined.js';
 
 type MessageBatch = Anthropic.Messages.MessageBatch;
@@ -100,7 +101,7 @@ async function judgeBatched(batch: BatchLLMProvider, turns: readonly Turn[], exi
 describe('evaluateTurnsConsolidatedBatched', () => {
   it('gives the verdict call the consolidated budget and schema, and a steps call the provider budget', async () => {
     const { client, submitted } = fakeClient();
-    await judgeBatched(await createBatchProvider({ ...BASE, client }), [makeTurn()]);
+    await judgeBatched(await createBatchProvider({ ...BASE, vendorClient: batchApi(client) }), [makeTurn()]);
     const [stepsRequest] = defined(submitted[0]);
     const [verdictRequest] = defined(submitted[1]);
     assertDefined(stepsRequest);
@@ -113,7 +114,7 @@ describe('evaluateTurnsConsolidatedBatched', () => {
 
   it('ships the steps in one round and every turn\'s verdict in the next', async () => {
     const { client, submitted } = fakeClient();
-    const batch = await createBatchProvider({ ...BASE, client });
+    const batch = await createBatchProvider({ ...BASE, vendorClient: batchApi(client) });
     const turns = [makeTurn(), makeTurn({ sessionId: 'def67890-session' })];
 
     const records = await judgeBatched(batch, turns);
@@ -132,7 +133,7 @@ describe('evaluateTurnsConsolidatedBatched', () => {
 
   it('records faithfulness and hallucination on a turn with tool results', async () => {
     const { client } = fakeClient();
-    const batch = await createBatchProvider({ ...BASE, client });
+    const batch = await createBatchProvider({ ...BASE, vendorClient: batchApi(client) });
 
     const [records] = await judgeBatched(batch, [makeTurn({ toolResults: ['config.yaml: port 8080'] })]);
 
@@ -143,7 +144,7 @@ describe('evaluateTurnsConsolidatedBatched', () => {
 
   it('skips criteria that already have a record', async () => {
     const { client, submitted } = fakeClient();
-    const batch = await createBatchProvider({ ...BASE, client });
+    const batch = await createBatchProvider({ ...BASE, vendorClient: batchApi(client) });
     const turn = makeTurn();
     const existing = new Set([turnJudgedKey(turn, JUDGE_METRIC_NAMES.RELEVANCE, HAIKU_MODEL)]);
 

@@ -10,7 +10,6 @@ import {
   BATCH_CANCEL_GRACE_MS,
   BATCH_POLL_INTERVAL_MS,
   BATCH_WALL_CLOCK_MS,
-  type BatchClient,
 } from '../judge-batch-provider.js';
 import {
   classifyJudgeFailure,
@@ -19,7 +18,7 @@ import {
   resetFailureTracking,
   summarizeJudgeRun,
 } from '../judge-failures.js';
-import { createUsageTotals } from '../judge-usage.js';
+import { createUsageTotals, type JudgeTokenUsage } from '../judge-usage.js';
 import { evaluateTurnsBatched, BATCH_MODE_JUDGE_TIMEOUT_MS, BATCH_MODE_MAX_RETRIES } from '../judge-evaluations.js';
 import { JUDGE_EFFORT, JUDGE_THINKING } from '../judge-criteria.js';
 import { type Turn } from '../judge-turns.js';
@@ -28,6 +27,7 @@ import { LLMJudge } from '../../../src/lib/judge/llm-judge-config.js';
 import { DEFAULT_API_KEY_ENV } from '../judge-credentials.js';
 import { JUDGE_EXIT_BATCH_WALL_CLOCK, SOFT_FAILURE_EXITS } from '../pipeline-stages.js';
 import { makeTurn as makeBaseTurn } from './support/fixtures.js';
+import { batchApi, type BatchClient } from './support/anthropic-batch-api.js';
 import { defined } from '../../src/__tests__/support/defined.js';
 
 type MessageBatch = Anthropic.Messages.MessageBatch;
@@ -40,11 +40,7 @@ const BATCH_ID = 'msgbatch_test';
 /** Real timers, kept short: the provider's intervals are injectable. */
 const FAST_MS = 5;
 const BASE = { model: MODEL, maxTokens: MAX_TOKENS, pollIntervalMs: FAST_MS, idleFlushMs: FAST_MS };
-/**
- * A 2xx whose body is no batch: the SDK resolves it, and the provider has
- * nothing to read a status from. The one thing the fake can hand back that
- * escapes every per-call catch, which is what breaks a run rather than a batch.
- */
+/** A 2xx whose body is no batch. */
 const NO_BATCH = null as unknown as MessageBatch;
 
 function makeBatch(status: MessageBatch['processing_status']): MessageBatch {
@@ -130,7 +126,7 @@ const echo = (requests: BatchRequests): ResultLine[] => requests.map(r => succee
 describe('createBatchProvider', () => {
   it('settles each generate() by custom_id when results arrive out of order', async () => {
     const { client, submitted } = fakeClient({ results: requests => echo([...requests].reverse()) });
-    const provider = await createBatchProvider({ ...BASE, client });
+    const provider = await createBatchProvider({ ...BASE, vendorClient: batchApi(client) });
 
     const alpha = provider.generate('alpha');
     const beta = provider.generate('beta', { temperature: 0.7 });
@@ -156,7 +152,7 @@ describe('createBatchProvider', () => {
   it('polls until the batch has ended and only then reads results', async () => {
     const polls: PollOutcome[] = ['in_progress', 'in_progress', 'ended'];
     const { client } = fakeClient({ statuses: polls, results: echo });
-    const provider = await createBatchProvider({ ...BASE, client });
+    const provider = await createBatchProvider({ ...BASE, vendorClient: batchApi(client) });
 
     const one = provider.generate('one');
     await provider.flush();
@@ -176,7 +172,7 @@ describe('createBatchProvider', () => {
         succeeded(defined(fourth).custom_id, 'fine'),
       ],
     });
-    const provider = await createBatchProvider({ ...BASE, client });
+    const provider = await createBatchProvider({ ...BASE, vendorClient: batchApi(client) });
 
     const billed = rejection(provider.generate('a'));
     const expired = rejection(provider.generate('b'));
@@ -196,7 +192,7 @@ describe('createBatchProvider', () => {
 
   it('rejects a request the results file never mentions instead of leaving it waiting', async () => {
     const { client } = fakeClient({ results: () => [] });
-    const provider = await createBatchProvider({ ...BASE, client });
+    const provider = await createBatchProvider({ ...BASE, vendorClient: batchApi(client) });
 
     const forgotten = rejection(provider.generate('forgotten'));
     await provider.flush();
@@ -206,7 +202,7 @@ describe('createBatchProvider', () => {
 
   it('ships the queue on its own after the idle window when nobody calls flush()', async () => {
     const { client } = fakeClient({ results: echo });
-    const provider = await createBatchProvider({ ...BASE, client });
+    const provider = await createBatchProvider({ ...BASE, vendorClient: batchApi(client) });
 
     expect(await provider.generate('solo')).toEqual({ text: 're:solo' });
     expect(client.create).toHaveBeenCalledTimes(1);
@@ -214,7 +210,7 @@ describe('createBatchProvider', () => {
 
   it('flush() keeps shipping rounds until a call issued after a result is answered too', async () => {
     const { client } = fakeClient({ results: echo });
-    const provider = await createBatchProvider({ ...BASE, client });
+    const provider = await createBatchProvider({ ...BASE, vendorClient: batchApi(client) });
 
     const chained = provider.generate('first').then(first => provider.generate(`${first.text}/second`));
     await provider.flush();
@@ -225,7 +221,7 @@ describe('createBatchProvider', () => {
 
   it('fails only that batch, with the API error, when the batch cannot be created', async () => {
     const { client } = fakeClient({ results: echo, create: () => Promise.reject(new Error('Connection error.')) });
-    const provider = await createBatchProvider({ ...BASE, client });
+    const provider = await createBatchProvider({ ...BASE, vendorClient: batchApi(client) });
 
     const lost = rejection(provider.generate('lost'));
     await provider.flush();
@@ -234,20 +230,33 @@ describe('createBatchProvider', () => {
     expect(provider.failure).toBeUndefined();
   });
 
-  it('records an error that escapes a batch as the failure, rejects every open call with it, and refuses every later call', async () => {
+  it('fails only that batch when the answer to its creation is not a batch', async () => {
     const { client } = fakeClient({ results: echo, create: () => Promise.resolve(NO_BATCH) });
-    const provider = await createBatchProvider({ ...BASE, client });
+    const provider = await createBatchProvider({ ...BASE, vendorClient: batchApi(client) });
 
     const lost = rejection(provider.generate('lost'));
-    const alsoLost = rejection(provider.generate('also lost'));
-    const failure = await rejection(provider.flush());
+    await provider.flush();
 
-    expect(await lost).toBe(failure);
-    expect(await alsoLost).toBe(failure);
-    expect(provider.failure).toBe(failure);
-    await expect(provider.generate('after')).rejects.toBe(failure);
-    await expect(provider.flush()).rejects.toBe(failure);
-    expect(client.create).toHaveBeenCalledTimes(1);
+    expect((await lost).message).toContain('not a batch');
+    expect(provider.failure).toBeUndefined();
+  });
+
+  it('hands on the text of a reply cut off at max_tokens, and bills it once', async () => {
+    const { client } = fakeClient({
+      results: ([first]) => {
+        const line = succeeded(defined(first).custom_id, '{"relevance');
+        if (line.result.type === 'succeeded') line.result.message.stop_reason = 'max_tokens';
+        return [line];
+      },
+    });
+    const usages: JudgeTokenUsage[] = [];
+    const provider = await createBatchProvider({ ...BASE, vendorClient: batchApi(client), onUsage: u => { usages.push(u); } });
+
+    const cut = provider.generate('q');
+    await provider.flush();
+
+    expect(await cut).toEqual({ text: '{"relevance' });
+    expect(usages).toEqual([{ inputTokens: 1, outputTokens: 1, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 }]);
   });
 
   it('maps a jsonSchema option onto output_config beside the judge settings', async () => {
@@ -259,7 +268,7 @@ describe('createBatchProvider', () => {
     expect(toRequestSettings({ temperature: 0 })).toEqual({ thinking: { type: JUDGE_THINKING }, output_config: { effort: JUDGE_EFFORT } });
 
     const { client, submitted } = fakeClient({ results: echo });
-    const provider = await createBatchProvider({ ...BASE, client });
+    const provider = await createBatchProvider({ ...BASE, vendorClient: batchApi(client) });
     const structured = provider.generate('structured', { jsonSchema: schema });
     await provider.flush();
     await structured;
@@ -269,7 +278,7 @@ describe('createBatchProvider', () => {
   it('rejects a succeeded request when the onUsage callback throws, instead of leaving it pending (JUDGE-BATCH-SETTLE-THROW-LEAVES-PENDING)', async () => {
     const callbackError = new Error('usage callback failed');
     const { client } = fakeClient({ results: echo });
-    const provider = await createBatchProvider({ ...BASE, client, onUsage: () => { throw callbackError; } });
+    const provider = await createBatchProvider({ ...BASE, vendorClient: batchApi(client), onUsage: () => { throw callbackError; } });
 
     const result = rejection(provider.generate('q'));
     await provider.flush();
@@ -341,7 +350,7 @@ describe('createBatchProvider at the wall clock', () => {
         { custom_id: defined(third).custom_id, result: { type: 'canceled' } },
       ],
     });
-    const provider = await createBatchProvider({ ...SHORT, client, onUsage });
+    const provider = await createBatchProvider({ ...SHORT, vendorClient: batchApi(client), onUsage });
 
     const kept = provider.generate('a');
     const refused = rejection(provider.generate('b'));
@@ -377,7 +386,7 @@ describe('createBatchProvider at the wall clock', () => {
         return Promise.resolve(makeBatch('canceling'));
       },
     });
-    const provider = await createBatchProvider({ ...PRODUCTION, client });
+    const provider = await createBatchProvider({ ...PRODUCTION, vendorClient: batchApi(client) });
     const startedAt = Date.now();
 
     const open = rejection(provider.generate('never'));
@@ -405,7 +414,7 @@ describe('createBatchProvider at the wall clock', () => {
         return Promise.reject(new Error('Connection error.'));
       },
     });
-    const provider = await createBatchProvider({ ...SHORT, client: fake.client });
+    const provider = await createBatchProvider({ ...SHORT, vendorClient: batchApi(fake.client) });
 
     const open = rejection(provider.generate('never'));
     await runClock(provider.flush());
@@ -422,7 +431,7 @@ describe('createBatchProvider at the wall clock', () => {
       afterCancel: ['ended'],
       results: ([first]) => [succeeded(defined(first).custom_id, 'first')],
     });
-    const provider = await createBatchProvider({ ...SHORT, client });
+    const provider = await createBatchProvider({ ...SHORT, vendorClient: batchApi(client) });
 
     const followUp = rejection(provider.generate('first').then(first => provider.generate(`${first.text}/second`)));
     await runClock(provider.flush());
@@ -444,7 +453,7 @@ describe('createBatchProvider at the wall clock', () => {
         { custom_id: defined(second).custom_id, result: { type: 'expired' } },
       ],
     });
-    const provider = await createBatchProvider({ ...SHORT, client });
+    const provider = await createBatchProvider({ ...SHORT, vendorClient: batchApi(client) });
 
     const kept = provider.generate('a');
     const expired = rejection(provider.generate('b'));
@@ -462,7 +471,7 @@ describe('createBatchProvider at the wall clock', () => {
       afterCancel: ['ended'],
       results: () => { throw new Error('Connection error.'); },
     });
-    const provider = await createBatchProvider({ ...SHORT, client });
+    const provider = await createBatchProvider({ ...SHORT, vendorClient: batchApi(client) });
 
     const first = rejection(provider.generate('a'));
     const second = rejection(provider.generate('b'));
@@ -472,7 +481,7 @@ describe('createBatchProvider at the wall clock', () => {
     expect(overrun).toBeInstanceOf(BatchWallClockExceededError);
     expect(await second).toBe(overrun);
     expect(overrun).toMatchObject({ abandoned: 2 });
-    expect(warn()).toHaveBeenCalledWith(expect.stringContaining('could not be read'));
+    expect(warn()).toHaveBeenCalledWith(expect.stringContaining('Connection error.'));
     expect(provider.failure).toBeUndefined();
   });
 
@@ -482,7 +491,7 @@ describe('createBatchProvider at the wall clock', () => {
       afterCancel: [POLL_LOST, 'ended'],
       results: ([first]) => [succeeded(defined(first).custom_id, 'kept')],
     });
-    const provider = await createBatchProvider({ ...SHORT, client });
+    const provider = await createBatchProvider({ ...SHORT, vendorClient: batchApi(client) });
 
     const kept = provider.generate('a');
     await runClock(provider.flush());
@@ -504,7 +513,7 @@ describe('createBatchProvider at the wall clock', () => {
         return Promise.resolve(makeBatch('canceling'));
       },
     });
-    const provider = await createBatchProvider({ ...SHORT, client });
+    const provider = await createBatchProvider({ ...SHORT, vendorClient: batchApi(client) });
 
     const open = rejection(provider.generate('never'));
     await runClock(provider.flush());
@@ -518,7 +527,7 @@ describe('createBatchProvider at the wall clock', () => {
   it('reads a batch that ends on the last poll inside the wall clock as before, without cancelling', async () => {
     const stillProcessing = Array<MessageBatch['processing_status']>(POLLS_TO_WALL_CLOCK - 1).fill('in_progress');
     const { client } = fakeClient({ statuses: [...stillProcessing, 'ended'], results: echo });
-    const provider = await createBatchProvider({ ...SHORT, client });
+    const provider = await createBatchProvider({ ...SHORT, vendorClient: batchApi(client) });
 
     const one = provider.generate('one');
     await runClock(provider.flush());
@@ -568,7 +577,7 @@ describe('a consolidated --batch run cut short by the wall clock', () => {
         return succeeded(request.custom_id, JSON.stringify(Object.fromEntries(criteria.map(name => [name, { reasoning: 'ok', score: VERDICT_SCORE }]))));
       }),
     });
-    const batch = await createBatchProvider({ ...SHORT, client });
+    const batch = await createBatchProvider({ ...SHORT, vendorClient: batchApi(client) });
     const turns = [
       makeTurn({ sessionId: 'scored00-session', userText: `Is this ${SCORED_MARKER}?` }),
       makeTurn({ sessionId: 'abandon0-session' }),
@@ -614,7 +623,7 @@ describe('a per-criterion --batch run cut short by the wall clock', () => {
         return succeeded(request.custom_id, VERDICT_TEXT);
       }),
     });
-    const batch = await createBatchProvider({ ...SHORT, client });
+    const batch = await createBatchProvider({ ...SHORT, vendorClient: batchApi(client) });
     const judge = new LLMJudge(batch, { timeoutMs: BATCH_MODE_JUDGE_TIMEOUT_MS, maxRetries: BATCH_MODE_MAX_RETRIES });
     const turns = [
       makeTurn({ sessionId: 'scored00-session', assistantText: `It is ${SCORED_MARKER}.` }),

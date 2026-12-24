@@ -3,7 +3,7 @@ import { evaluationIdOf, JUDGE_METHODS } from 'observability-toolkit-judge-provi
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Readable } from 'node:stream';
 import type Anthropic from '@anthropic-ai/sdk';
-import { createBatchProvider, type BatchClient } from '../judge-batch-provider.js';
+import { createBatchProvider } from '../judge-batch-provider.js';
 import { CONSOLIDATED_MAX_TOKENS } from '../judge-consolidated.js';
 import { createLLMJudge, estimateRun } from '../judge-evaluations.js';
 import type { LLMJudge } from '../../../src/lib/judge/llm-judge-config.js';
@@ -18,6 +18,7 @@ import { charsToTokens, estimateJudgeRunWithMetaEval, judgePricing, listCostUsd 
 import { DEFAULT_JUDGE_SPEC, withMethod, type JudgeSpec } from '../judge-spec.js';
 import { judgeRecord, type Turn } from '../judge-turns.js';
 import { COST_CLOSE_TO_DIGITS, makeToolTurn, makeTurn } from './support/fixtures.js';
+import { batchApi, type BatchClient } from './support/anthropic-batch-api.js';
 import { defined } from '../../src/__tests__/support/defined.js';
 
 const META = JUDGE_METRIC_NAMES.EXPLANATION_QUALITY;
@@ -199,7 +200,7 @@ describe('metaEvaluateRecordsBatched', () => {
   it('asks the steps and then every verdict by batch, and records each', async () => {
     const turn = makeTurn();
     const { client, submitted } = fakeBatchClient();
-    const batch = await createBatchProvider({ model: DEFAULT_JUDGE_SPEC.model, maxTokens: PROVIDER_MAX_TOKENS, pollIntervalMs: FAST_MS, idleFlushMs: FAST_MS, client });
+    const batch = await createBatchProvider({ model: DEFAULT_JUDGE_SPEC.model, maxTokens: PROVIDER_MAX_TOKENS, pollIntervalMs: FAST_MS, idleFlushMs: FAST_MS, vendorClient: batchApi(client) });
 
     const meta = await metaEvaluateRecordsBatched({ batch, judge: createLLMJudge(batch, true) }, originalsOf(turn), [turn], { judge: DEFAULT_JUDGE_SPEC, rate: ALL });
 
