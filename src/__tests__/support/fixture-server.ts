@@ -15,14 +15,15 @@
 
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 import { afterAll, beforeAll, beforeEach } from 'vitest';
-import type { EvaluationRow, LogRow, TraceSpan } from '@obtool-api/types';
+import type { TraceSpan } from '@obtool-api/types';
+import type { EvaluationRow, LogRow } from '../../types.js';
 import { SESSION_ATTRIBUTES } from '../../lib/otel-attributes.js';
 import { TIME_MS } from '../../lib/constants.js';
 import { listenLoopback, type LoopbackServer } from './listen-loopback.js';
 import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../../lib/http-constants.js';
 
 // ── Wire-format row types ─────────────────────────────────────────────────────
-// Typed off obtool-api's own response rows (type-only import, erased at runtime),
+// Typed off the rows obtool-api serves (type-only imports, erased at runtime),
 // so a column the API adds or retypes fails typecheck here instead of surfacing
 // as a 500 when CloudBackend's schema rejects the canned payload.
 
