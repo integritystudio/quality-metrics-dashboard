@@ -11,12 +11,15 @@ import { HttpStatus } from '../src/lib/http-constants.js';
 import {
   JUDGE_CONFIG_API_PATH,
   JUDGE_KEY_API_PATH,
+  JUDGE_HISTORY_API_PATH,
   JUDGE_VENDORS,
   JudgeConfigRowSchema,
   JudgeKeyRowSchema,
   SetJudgeConfigRequestSchema,
   SetJudgeKeyRequestSchema,
   type JudgeConfigView,
+  type JudgeHistoryAction,
+  type JudgeHistoryView,
   type JudgeVendorId,
 } from '../src/lib/validation/judge-config-schemas.js';
 import { vendorOfProvider } from '../src/lib/judge-vendors.js';
@@ -38,6 +41,9 @@ import {
 
 const JUDGE_CONFIGS_TABLE = 'org_judge_configs';
 const JUDGE_KEYS_TABLE = 'org_judge_keys';
+const JUDGE_HISTORY_TABLE = 'org_judge_config_history';
+const JUDGE_HISTORY_LIMIT = 100;
+const USERS_TABLE = 'users';
 
 const RECEIVER_ACTION = {
   SET: 'set_judge_config',
@@ -126,7 +132,48 @@ async function readJudgeConfigView(c: AppContext): Promise<JudgeConfigView | nul
   };
 }
 
+async function readJudgeConfigHistory(c: AppContext): Promise<JudgeHistoryView | null> {
+  const orgId = c.get('orgId');
+  const historyResult = await db(c.env)
+    .from(JUDGE_HISTORY_TABLE)
+    .select('action,provider,model,actor,changed_at')
+    .eq('organization_id', orgId)
+    .order('changed_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(JUDGE_HISTORY_LIMIT);
+  if (historyResult.error) return null;
+
+  const rows = (historyResult.data ?? []) as Array<{
+    action: string; provider: string; model: string | null; actor: string | null; changed_at: string;
+  }>;
+
+  const actorIds = [...new Set(rows.flatMap(({ actor }) => (actor ? [actor] : [])))];
+  const emailMap = new Map<string, string | null>();
+  if (actorIds.length > 0) {
+    const usersResult = await db(c.env).from(USERS_TABLE).select('id,email').in('id', actorIds);
+    if (!usersResult.error) {
+      const users = (usersResult.data ?? []) as Array<{ id: string; email: string | null }>;
+      users.forEach(({ id, email }) => emailMap.set(id, email ?? null));
+    }
+  }
+
+  return {
+    changes: rows.map(({ action, provider, model, actor, changed_at }) => ({
+      action: action as JudgeHistoryAction,
+      vendor: vendorOfProvider(provider as Parameters<typeof vendorOfProvider>[0]),
+      model: model ?? null,
+      actor: actor ? { id: actor, email: emailMap.get(actor) ?? null } : null,
+      changedAt: changed_at,
+    })),
+  };
+}
+
 export function registerJudgeConfigRoutes(app: Hono<AppEnv>): void {
+  app.get(JUDGE_HISTORY_API_PATH, requireOrgAdmin, async (c) => {
+    const view = await readJudgeConfigHistory(c);
+    return view ? c.json(view) : internalError(c, ERR_FETCH_JUDGE_CONFIG);
+  });
+
   app.get(JUDGE_CONFIG_API_PATH, requireOrgAdmin, async (c) => {
     const view = await readJudgeConfigView(c);
     return view ? c.json(view) : internalError(c, ERR_FETCH_JUDGE_CONFIG);

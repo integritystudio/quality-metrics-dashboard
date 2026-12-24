@@ -27,6 +27,8 @@ export const JUDGE_VENDORS = ['anthropic', 'openai', 'x_ai'] as const;
 export const JudgeVendorIdSchema = z.enum(JUDGE_VENDORS);
 export type JudgeVendorId = z.infer<typeof JudgeVendorIdSchema>;
 
+// Lowercase alphanumeric with dots, colons, hyphens; 1–128 chars. Match: "claude-3-5-sonnet-20241022". Reject: "Claude" (uppercase) or "" (empty).
+// https://regex101.com/r/kZbZp5/1
 export const JUDGE_MODEL_ID_PATTERN = /^[a-z0-9][a-z0-9.:-]{0,127}$/;
 export const MAX_JUDGE_API_KEY_LENGTH = 512;
 
@@ -81,3 +83,23 @@ export const JudgeConfigViewSchema = z.object({
   keys: z.array(JudgeKeyRecordSchema),
 });
 export type JudgeConfigView = z.infer<typeof JudgeConfigViewSchema>;
+
+/** `GET /api/admin/judge/history` — recent judge config changes for the active org. */
+export const JUDGE_HISTORY_API_PATH = `${JUDGE_CONFIG_API_PATH}/history`;
+
+export const JUDGE_HISTORY_ACTIONS = ['key_stored', 'key_replaced', 'key_removed', 'model_set', 'model_cleared'] as const;
+export type JudgeHistoryAction = (typeof JUDGE_HISTORY_ACTIONS)[number];
+
+export const JudgeHistoryEntrySchema = z.object({
+  action: z.enum(JUDGE_HISTORY_ACTIONS),
+  vendor: JudgeVendorIdSchema,
+  model: z.string().nullable(),
+  actor: z.object({ id: z.string(), email: z.string().nullable() }).nullable(),
+  changedAt: SupabaseTimestampSchema,
+});
+export type JudgeHistoryEntry = z.infer<typeof JudgeHistoryEntrySchema>;
+
+export const JudgeHistoryViewSchema = z.object({
+  changes: z.array(JudgeHistoryEntrySchema),
+});
+export type JudgeHistoryView = z.infer<typeof JudgeHistoryViewSchema>;
