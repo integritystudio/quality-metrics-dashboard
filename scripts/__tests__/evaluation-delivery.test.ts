@@ -6,7 +6,8 @@ import { resolve } from 'node:path';
 
 import { createHmac } from 'node:crypto';
 
-import { evaluationId, INGEST_URL_ENV, keyedRequest, mapRecord, resolveSendConfig, sendBatch, WEBHOOK_DESTINATION, webhookRequest, type EvaluationPayload } from '../evaluation-delivery.js';
+import { DEV_OBTOOL_INGEST_URL } from 'observability-toolkit-judge-provider/service-urls';
+import { evaluationId, INGEST_URL_ENV, keyedRequest, mapRecord, resolveIngestUrl, resolveSendConfig, sendBatch, WEBHOOK_DESTINATION, webhookRequest, type EvaluationPayload } from '../evaluation-delivery.js';
 import { EVALUATION_ID_LENGTH, EVALUATION_RESULT_EVENT, JUDGE_RECORD_ATTRS } from 'observability-toolkit-judge-provider/evaluation-record';
 import { toOTelRecord } from '../eval-record.js';
 import { GENAI_EVALUATION_ATTRIBUTES } from '../../../src/lib/otel/genai-attributes.js';
@@ -405,9 +406,15 @@ describe('the environment is a parameter, so a Worker can pass its bindings', ()
   const PAYLOAD: EvaluationPayload = { evaluationName: 'relevance', evaluator: 'rule', evaluatorType: 'rule', scoreValue: 0.9 };
 
   it('reads the ingest URL and the HMAC secret from the env it is given, an empty value reading as unset', () => {
-    expect(resolveSendConfig({ [INGEST_URL_ENV]: 'https://ingest.example', INJECT_HMAC_SECRET: 'hmac' }))
-      .toEqual({ baseUrl: 'https://ingest.example', secret: 'hmac' });
+    expect(resolveSendConfig({ [INGEST_URL_ENV]: DEV_OBTOOL_INGEST_URL, INJECT_HMAC_SECRET: 'hmac' }))
+      .toEqual({ baseUrl: DEV_OBTOOL_INGEST_URL, secret: 'hmac' });
     expect(resolveSendConfig({ [INGEST_URL_ENV]: '', INJECT_HMAC_SECRET: '' })).toEqual({ baseUrl: undefined, secret: undefined });
+  });
+
+  it('refuses an ingest URL on a host that is not an obtool service', () => {
+    const env = { [INGEST_URL_ENV]: 'https://ingest.example', INJECT_HMAC_SECRET: 'hmac' };
+    expect(resolveIngestUrl(env)).toEqual({ refusal: expect.stringContaining('does not name an obtool service host') as string });
+    expect(resolveSendConfig(env).baseUrl).toBeUndefined();
   });
 
   it('sends a keyed batch with the account key from the env it is given', async () => {

@@ -156,6 +156,16 @@ describe('postEvaluationRecords', () => {
     expect(ingest.requests).toHaveLength(0);
   });
 
+  it('fails without sending when OBTOOL_INGEST_URL names another host', async () => {
+    vi.stubEnv('OBTOOL_INGEST_URL', 'https://ingest.example');
+    const fetchStub = vi.fn<typeof fetch>();
+
+    const summary = await postRoutedRecords(routeEvaluationRecords([record({ identityKeyRef: KEY_REF })], emptyAccountIndex()), false, { fetch: fetchStub });
+
+    expect(summary).toMatchObject({ sent: 0, failureRetryable: false, failure: expect.stringContaining('does not name an obtool service host') as string });
+    expect(fetchStub).not.toHaveBeenCalled();
+  });
+
   it('still counts a dry run when OBTOOL_INGEST_URL is unset', async () => {
     vi.stubEnv('OBTOOL_INGEST_URL', '');
 

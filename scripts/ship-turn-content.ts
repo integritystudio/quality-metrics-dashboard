@@ -44,10 +44,9 @@ import { getAccountKey, getApiUrl } from '../../src/lib/core/constants.js';
 import { describeUnknown } from '../../src/lib/core/describe-unknown.js';
 import { toDateOnly } from '../src/api/api-constants.js';
 import { CONTENT_TYPE_HEADER, ContentType } from '../src/lib/http-constants.js';
-import { asString } from './account-index.js';
 import { dateScopeBounds, queryEachAccount } from './cloud-trace-source.js';
 import { readScope, resolveDateScope } from './derive-evaluations.js';
-import { formatCounts, INGEST_URL_ENV, INGEST_URL_NOT_SET_MESSAGE, INTER_BATCH_DELAY_MS, postBatch } from './evaluation-delivery.js';
+import { formatCounts, INTER_BATCH_DELAY_MS, postBatch, resolveIngestUrl } from './evaluation-delivery.js';
 import { discoverCloudSessions, spanScopeDates } from './judge-cloud-source.js';
 import { anchorTurns, turnKey, type Turn } from './judge-turns.js';
 import { withLocalStamps } from './local-stamps.js';
@@ -402,13 +401,13 @@ async function main(): Promise<void> {
   if (previewLimit !== undefined) printPreview(plan, previewLimit, statuses);
   if (dryRun) return;
 
-  const baseUrl = asString(env[INGEST_URL_ENV]);
-  if (baseUrl === undefined) {
-    console.error(`${CLI_PREFIX} ${INGEST_URL_NOT_SET_MESSAGE}`);
+  const ingest = resolveIngestUrl(env);
+  if ('refusal' in ingest) {
+    console.error(`${CLI_PREFIX} ${ingest.refusal}`);
     process.exitCode = SHIP_TURNS_EXIT_POST_FAILED;
     return;
   }
-  const summary = await sendPlan(plan, baseUrl, env);
+  const summary = await sendPlan(plan, ingest.baseUrl, env);
   const optedOut = summary.optedOut.length > 0 ? ` optedOut[${summary.optedOut.join(' ')}]` : '';
   console.log(`${CLI_PREFIX} sent=${summary.sent}${optedOut}`);
   if (summary.failure !== undefined) {

@@ -21,6 +21,7 @@
 import { createHmac } from 'node:crypto';
 
 import { EVALUATION_ID_PATTERN, EVALUATION_RESULT_EVENT, evaluationIdOf, JUDGE_RECORD_ATTRS } from 'observability-toolkit-judge-provider/evaluation-record';
+import { isTrustedServiceUrl } from 'observability-toolkit-judge-provider/service-urls';
 import { toOTelRecord, type EvalRecord } from './eval-record.js';
 import {
   IDENTITY_KEY_REF_FIELD,
@@ -47,6 +48,18 @@ import { CONTENT_TYPE_HEADER, ContentType, HttpStatus } from '../src/lib/http-co
 
 export const INGEST_URL_ENV = 'OBTOOL_INGEST_URL';
 export const INGEST_URL_NOT_SET_MESSAGE = `${INGEST_URL_ENV} is not set, so there is no ingest host to send to`;
+
+/**
+ * The ingest URL from `env`, or why nothing may be sent. Account keys and turn text go only to an
+ * obtool service host (`isTrustedServiceUrl`). Unset is a refusal too, never the parent's
+ * `getIngestUrl()` default of production.
+ */
+export function resolveIngestUrl(env: NodeJS.ProcessEnv = process.env): { baseUrl: string } | { refusal: string } {
+  const baseUrl = asString(env[INGEST_URL_ENV]);
+  if (baseUrl === undefined) return { refusal: INGEST_URL_NOT_SET_MESSAGE };
+  if (!isTrustedServiceUrl(baseUrl, env)) return { refusal: `${INGEST_URL_ENV} does not name an obtool service host, so nothing is sent to it` };
+  return { baseUrl };
+}
 
 /** The webhook's batch cap (`obtool-contract.ts`, shared with the ingest worker). */
 export const MAX_BATCH_SIZE = WEBHOOK_MAX_BATCH_SIZE;
@@ -443,11 +456,12 @@ export type SendConfig = {
 /**
  * Resolve the ingest base URL and HMAC secret from the environment. `asString`,
  * not `??`: an empty OBTOOL_INGEST_URL must read as unset, and `??` would keep
- * the empty string and POST to `/v1/...`.
+ * the empty string and POST to `/v1/...`. An untrusted URL is left out too.
  */
 export function resolveSendConfig(env: NodeJS.ProcessEnv = process.env): SendConfig {
+  const ingest = resolveIngestUrl(env);
   return {
-    baseUrl: asString(env[INGEST_URL_ENV]),
+    baseUrl: 'baseUrl' in ingest ? ingest.baseUrl : undefined,
     secret: asString(env.INJECT_HMAC_SECRET),
   };
 }

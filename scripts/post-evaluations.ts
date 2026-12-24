@@ -16,13 +16,13 @@
  */
 
 import {
-  INGEST_URL_NOT_SET_MESSAGE,
   INTER_BATCH_DELAY_MS,
   MAX_BATCH_SIZE,
   WEBHOOK_DESTINATION,
   deliveryFor,
   formatCounts,
   mapRecord,
+  resolveIngestUrl,
   resolveSendConfig,
   routeRecord,
   sendBatch,
@@ -114,9 +114,10 @@ export async function postEvaluationRecords(records: readonly unknown[], opts: P
 }
 
 /** Why nothing can be sent with these settings, when that is so. */
-function unsendableReason(batches: ReadonlyMap<string, unknown>, { baseUrl, secret }: SendConfig): string | undefined {
+function unsendableReason(batches: ReadonlyMap<string, unknown>, { secret }: SendConfig, env: NodeJS.ProcessEnv): string | undefined {
   if (batches.has(WEBHOOK_DESTINATION) && !secret) return 'INJECT_HMAC_SECRET is not set, so unstamped records cannot be signed';
-  return baseUrl ? undefined : INGEST_URL_NOT_SET_MESSAGE;
+  const ingest = resolveIngestUrl(env);
+  return 'refusal' in ingest ? ingest.refusal : undefined;
 }
 
 /**
@@ -137,7 +138,7 @@ export async function postRoutedRecords(routed: readonly RoutedRecord[], dryRun:
   const batches = batchRecords(routed, summary, env);
 
   const sendConfig = { ...resolveSendConfig(env), ...(target.fetch && { fetch: target.fetch }) };
-  const unsendable = dryRun ? undefined : unsendableReason(batches, sendConfig);
+  const unsendable = dryRun ? undefined : unsendableReason(batches, sendConfig, env);
   if (unsendable !== undefined) {
     summary.failure = unsendable;
     summary.failureRetryable = false;
