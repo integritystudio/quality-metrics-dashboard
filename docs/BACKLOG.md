@@ -194,6 +194,7 @@ No open items.
 |----|-------|----------|-------|
 | KV-KEY-BUILDERS-SHARED | Name every KV key once, for its writer and the Worker | P3 | `worker-contract.ts` holds only some of the key families. Source: /simplify src/api 2026-12-22 |
 | CORRELATION-RANKS-PER-PAIR | Rank each metric's scores once in the correlation matrix | P3 | The fix is in the parent's `qfe-correlation.ts`. Source: /simplify src/api 2026-12-22 |
+| SPAN-HELPER-TESTS-OBSOLETE | Decide whether the three script tests that use the parent's span helper are obsolete | P3 | Investigation. They are the only users of three parent exports that knip cannot see. Source: debugging session 2026-12-25 |
 
 **KV-KEY-BUILDERS-SHARED.** `src/lib/worker-contract.ts` holds the `metric:`, `trend:`, `meta:agents:` and
 degradation keys. The rest are typed out in both the writer (`src/api/aggregates/`) and `worker/index.ts`:
@@ -215,6 +216,23 @@ metrics mean 91 pairs and 182 sorts per period. `computeCorrelations` runs it ho
   keep the current path for shifted series.
 
 Acceptance: a measured saving, and the `correlations:` KV values unchanged byte for byte.
+
+**SPAN-HELPER-TESTS-OBSOLETE.** Three script tests import `taskSpan`, `SPAN_SESSION` and `SPAN_START_SEC` through
+`scripts/__tests__/support/spans.ts`, which re-exports the parent's `src/test-helpers/dashboard-spans.ts`:
+`derive-rule-metrics.test.ts`, `derive-evaluations.test.ts` and `pipeline-integration.test.ts`. Nothing else uses
+those three names, and the parent's knip does not scan this submodule: parent commit `98a94e68` removed them as
+unused, and six tests here failed with `taskSpan is not a function` until parent commit `d135d424` restored them.
+
+- **Question:** are these three test files, and the code they test, deprecated or obsolete? `scripts/derive-rule-metrics.ts`
+  is now only a re-export of the parent's `src/lib/dashboard/pipeline/derive-rule-metrics.ts`, which the parent's
+  `dashboard-pipeline-workflow` bundles and tests. Check the same for `derive-evaluations.ts`, `derive-input-drift.ts`,
+  `calibration-update.ts`, `judge-evaluations.ts` and `eval-record.ts`, and whether `npm run derive` still has a caller.
+- **If obsolete:** delete the tests and the code only they cover, then delete `taskSpan`, `SPAN_SESSION` and
+  `SPAN_START_SEC` again in the parent's `dashboard-spans.ts`.
+- **If not:** keep the exports and their `@public` tags, and close this.
+
+Acceptance: a written verdict for each of the three files and the modules it tests. If obsolete, the parent no longer
+exports the three names and both repos' test suites pass.
 
 Completed items are migrated to [docs/changelog/](changelog/) — most recently
 [v3.0.14](changelog/3.0.14/CHANGELOG.md) (2026-11-22).
