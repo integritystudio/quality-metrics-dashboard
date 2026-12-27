@@ -319,7 +319,7 @@ const EVAL_WIRE_DEFAULTS: EvalWireRow = {
   timestamp_ns: String(FIXTURE_TIMESTAMP_NS),
   evaluation_name: 'relevance',
   evaluator: ABSENT_EVAL_ID,
-  evaluator_type: 'seed',
+  evaluator_type: 'llm',
   score_value: 0.85,
   score_label: null,
   score_unit: null,

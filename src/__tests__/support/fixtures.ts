@@ -37,7 +37,7 @@ export function makeEvaluation(overrides: Partial<EvaluationResult> = {}): Evalu
     scoreValue: 0.85,
     timestamp: EVAL_NANOS,
     traceId: 'trace-001',
-    evaluatorType: 'seed',
+    evaluatorType: 'llm',
     scoreLabel: 'relevant',
     explanation: 'Response is relevant.',
     evaluator: 'seed-hash',
