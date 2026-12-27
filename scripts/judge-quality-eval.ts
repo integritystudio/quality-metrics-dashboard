@@ -47,7 +47,6 @@ export { turnKey };
 import { createLLMJudge, processBatch } from './judge-evaluations.js';
 import { JUDGE_SDK_MAX_RETRIES, judgeCallSlot, SLOTTED_JUDGE_TIMEOUT_MS } from './judge-call-slot.js';
 import { createRunSpendBudget, reserveCall, usageCents, type RunSpendBudget } from './judge-spend-budget.js';
-import { JudgeBusyError } from 'observability-toolkit-judge-provider/judge-slot';
 import {
   scoreCriterion,
   selectCriteria,
@@ -378,7 +377,8 @@ export async function createReferenceJudge(
         messages: [{ role: 'user', content: prompt }],
       }, { ...(signal && { signal }) }), signal);
       const response = await send().catch((error: unknown) => {
-        if (spend && error instanceof JudgeBusyError) spend.budget.release(reservedCents);
+        // By name: the slot throws the parent's copy of the class, which `instanceof` the npm copy never matches.
+        if (spend && error instanceof Error && error.name === 'JudgeBusyError') spend.budget.release(reservedCents);
         throw error;
       });
       const usage = toJudgeTokenUsage(response.usage);

@@ -30,8 +30,7 @@ jobs:
       # Several src tests import the parent observability-toolkit through `@parent/*`
       # (tsconfig: `../dist/*`), which a standalone checkout does not have. Without it
       # 72 of the src tests fail and deploy-worker never runs: every push from
-      # 2026-09-28 to 09-30 failed here. It runs before `npm ci`, which takes
-      # observability-toolkit-judge-provider from file:../packages/judge-provider.
+      # 2026-09-28 to 09-30 failed here.
       # The same step as ci.yml; keep the two in step.
       - name: Build parent observability-toolkit into ../dist and ../packages
         run: |
@@ -50,8 +49,8 @@ jobs:
           # resolves back into the parent checkout, exactly as on a dev machine
           # where ../dist sits inside the parent repo.
           ln -s "${RUNNER_TEMP}/parent/dist" "${GITHUB_WORKSPACE}/../dist"
-          # Without ../packages, `npm ci` leaves node_modules/observability-toolkit-judge-provider
-          # a dangling link.
+          # package.json takes the parent's packages from npm; ../packages is only for
+          # code that reads the parent's own copies by path.
           ln -s "${RUNNER_TEMP}/parent/packages" "${GITHUB_WORKSPACE}/../packages"
         env:
           DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}

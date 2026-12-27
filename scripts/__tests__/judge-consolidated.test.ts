@@ -24,7 +24,6 @@ import { evalFailures, failureClasses, PARSE_FAILURE_PATTERN, resetFailureTracki
 import { HAIKU_MODEL, JUDGE_MAX_TOKENS } from '../judge-criteria.js';
 import { createLLMJudge } from '../judge-evaluations.js';
 import { JUDGE_SLOT_QUEUE_LIMIT, judgeCallSlot } from '../judge-call-slot.js';
-import { JudgeBusyError } from 'observability-toolkit-judge-provider/judge-slot';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -817,7 +816,7 @@ describe('createAnthropicConsolidatedProvider', () => {
     const others = Array.from({ length: JUDGE_SLOT_QUEUE_LIMIT }, (_unused, index) => join(queue, `${EARLIER_TICKET}.${process.pid}.other-${index}`));
     for (const ticket of others) writeFileSync(ticket, '');
     try {
-      await expect((await slotted()).generate('prompt')).rejects.toBeInstanceOf(JudgeBusyError);
+      await expect((await slotted()).generate('prompt')).rejects.toMatchObject({ name: 'JudgeBusyError' });
     } finally {
       for (const ticket of others) rmSync(ticket, { force: true });
     }

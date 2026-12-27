@@ -26,9 +26,6 @@ jobs:
       # ERR_MODULE_NOT_FOUND so no spec runs. deploy.yml's check job builds it the same
       # way; keep the two in step. Clone shallow and WITHOUT submodules: the parent
       # tracks this repo as one, and recursing would check the dashboard out inside itself.
-      # It runs before `npm ci`: package.json takes observability-toolkit-judge-provider
-      # from file:../packages/judge-provider, which only the parent provides, and the
-      # parent build compiles that package's dist/.
       - name: Build parent observability-toolkit into ../dist and ../packages
         run: |
           GH_TOKEN=$(doppler secrets get GITHUB_TOKEN --project integrity-studio --config prd --plain)
@@ -46,8 +43,8 @@ jobs:
           # resolves back into the parent checkout, exactly as on a dev machine
           # where ../dist sits inside the parent repo.
           ln -s "${RUNNER_TEMP}/parent/dist" "${GITHUB_WORKSPACE}/../dist"
-          # Without ../packages, `npm ci` leaves node_modules/observability-toolkit-judge-provider
-          # a dangling link.
+          # package.json takes the parent's packages from npm; ../packages is only for
+          # code that reads the parent's own copies by path.
           ln -s "${RUNNER_TEMP}/parent/packages" "${GITHUB_WORKSPACE}/../packages"
           # tsconfig also maps @obtool-api/types to ../services/obtool-api/src/types.ts,
           # and that file imports the parent's ../src. Both are type-only, so the test
