@@ -268,7 +268,7 @@ function MetricDetailPage({ name, period }: { name: string; period: Period }) {
         </>}>
           <div className="card">
             <Suspense fallback={<Skeleton size="chart" />}>
-              <TrendSeries data={trendData.trendData} metricName={detail.displayName} />
+              <TrendSeries data={trendData.trendData} metricName={detail.displayName} judges={trendData.judges} />
             </Suspense>
           </div>
         </ViewSection>

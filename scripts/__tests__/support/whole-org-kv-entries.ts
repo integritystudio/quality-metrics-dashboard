@@ -13,7 +13,7 @@ import type { EvaluationResult, TraceSpan } from '../../../src/types.js';
 import { PERIOD_MS, TIME_MS, type Period } from '../../../src/lib/constants.js';
 import { PERIOD_KEYS } from '../../../src/lib/periods.js';
 import { pushTo } from '../../../src/lib/collections.js';
-import { extractFiniteScores, msToNs } from '../../../src/api/api-constants.js';
+import { msToNs } from '../../../src/api/api-constants.js';
 import { agentStatsWindow, isAgentFinalizeSpan } from '../../../src/api/aggregates/agent-stats.js';
 import { computePipeline } from '../../../src/api/aggregates/pipeline.js';
 import { computeAllDashboardEntries } from '../../../src/api/aggregates/dashboard-summary.js';
@@ -153,7 +153,7 @@ function computeMetricDetailEntries(
       const evals = current.get(name);
       if (!config || !evals) continue;
 
-      const detail = metricDetailEntry({ name, period }, evals, extractFiniteScores(previous.get(name) ?? []), config);
+      const detail = metricDetailEntry({ name, period }, evals, previous.get(name) ?? [], config);
       for (const traceId of detail.referencedTraceIds) referencedTraceIds.add(traceId);
       entries.push(detail.entry);
     }
