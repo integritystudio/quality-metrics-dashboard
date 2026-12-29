@@ -196,7 +196,6 @@ async function main(): Promise<void> {
 
   const totals = createCallUsageTotals();
   const provider = await createAnthropicConsolidatedJudge({ apiKey: credential.apiKey, model: judge.model, onUsage: u => addCallUsage(totals, u), reasoning });
-  const stepsCache = new Map<string, Promise<string>>();
   const scores = new Map<string, number>();
   const details: Record<string, unknown> = {};
   const failures: string[] = [];
@@ -205,9 +204,9 @@ async function main(): Promise<void> {
     const key = turnKey(turn);
     try {
       if (method === 'isolated') {
-        scores.set(key, 1 - await scoreCriterion(provider, turn, HALLUCINATION_CRITERIA, stepsCache));
+        scores.set(key, 1 - await scoreCriterion(provider, turn, HALLUCINATION_CRITERIA));
       } else if (method === 'consolidated') {
-        const records = await evaluateTurnConsolidated(provider, turn, new Set(), { stepsCache, criteria: { judge } });
+        const records = await evaluateTurnConsolidated(provider, turn, new Set(), { judge });
         const record = records.find(r => r.evaluationName === JUDGE_METRIC_NAMES.HALLUCINATION);
         if (!record) throw new Error('the consolidated call returned no hallucination verdict');
         scores.set(key, record.scoreValue);

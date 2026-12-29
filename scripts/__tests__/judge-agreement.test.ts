@@ -160,24 +160,16 @@ describe('estimateSpend call and token counts', () => {
     });
   });
 
-  it('sends the consolidated judge each turn\'s content once, with one steps call per criterion', () => {
+  it('sends the consolidated judge each turn\'s content once, in one call', () => {
     expect(estimateSpend([plainTurn], TEST_PRICING)).toMatchObject({
       consolidatedInputTokens: estimateTurnTokens(plainTurn),
-      consolidatedCalls: 1 + criteriaOf(plainTurn).length,
+      consolidatedCalls: 1,
     });
-  });
-
-  it('counts each consolidated steps call once across the run, not once per turn', () => {
-    const plainCriteria = criteriaOf(plainTurn);
-    const toolCriteria = criteriaOf(toolTurn);
-    expect(toolCriteria).toEqual(expect.arrayContaining(plainCriteria));
-    expect(estimateSpend([plainTurn, plainTurn], TEST_PRICING).consolidatedCalls).toBe(2 + plainCriteria.length);
-    expect(estimateSpend([plainTurn, toolTurn], TEST_PRICING).consolidatedCalls).toBe(2 + toolCriteria.length);
+    expect(estimateSpend([plainTurn, toolTurn], TEST_PRICING).consolidatedCalls).toBe(2);
   });
 
   it('prices each side at list rates, a consolidated reply at one verdict per criterion, and totals the two', () => {
-    // Each turn's verdicts, then one steps reply per criterion: the tool turn's criteria include the plain turn's.
-    const consolidatedReplies = criteriaOf(plainTurn).length + 2 * criteriaOf(toolTurn).length;
+    const consolidatedReplies = criteriaOf(plainTurn).length + criteriaOf(toolTurn).length;
     const estimate = estimateSpend([plainTurn, toolTurn], TEST_PRICING);
     expect(estimate.perCriterionUsd).toBeCloseTo(
       listCostUsd(estimate.perCriterionInputTokens, estimate.perCriterionCalls * EST_OUTPUT_TOKENS_PER_EVAL, TEST_PRICING), COST_CLOSE_TO_DIGITS);

@@ -43,7 +43,6 @@ import { resolveJudgeSpec, type JudgeSpec } from './judge-spec.js';
 import {
   evaluateTurnConsolidated,
   scoreCriterion,
-  type EvaluationStepsCache,
 } from './judge-consolidated.js';
 import { estimateSpend } from './judge-agreement.js';
 import {
@@ -216,9 +215,8 @@ export function closestConfiguration(
 async function scoreReferenceHallucination(
   reference: LLMJudge,
   turn: Turn,
-  stepsCache: EvaluationStepsCache,
 ): Promise<number> {
-  return 1 - await scoreCriterion(reference, turn, HALLUCINATION_CRITERIA, stepsCache);
+  return 1 - await scoreCriterion(reference, turn, HALLUCINATION_CRITERIA);
 }
 
 // ---------------------------------------------------------------------------
@@ -286,11 +284,6 @@ async function main(): Promise<void> {
   const consolidated = await createAnthropicConsolidatedJudge({ apiKey: credential.apiKey, model, onUsage: u => addCallUsage(totals.consolidated, u) });
   const direct = await createAnthropicConsolidatedJudge({ apiKey: credential.apiKey, model, onUsage: u => addCallUsage(totals.consolidatedDirect, u) });
   const reference = await createReferenceJudge(credential.apiKey, u => addCallUsage(totals.reference, u));
-  const caches: Record<'consolidated' | 'consolidatedDirect' | 'reference', EvaluationStepsCache> = {
-    consolidated: new Map(),
-    consolidatedDirect: new Map(),
-    reference: new Map(),
-  };
 
   const spentUsd = (): number => sum(CONFIGURATIONS, c => tokenUsageCostUsd(totals[c], judgeModelPricing))
     + tokenUsageCostUsd(totals.reference, referencePricing);
@@ -318,13 +311,13 @@ async function main(): Promise<void> {
       try {
         outcome.perCriterion = perCriterionScoresByCriterion(await evaluateTurn(judge, turn, new Set(), { judge: judgeSpec }));
         outcome.consolidated = scoresByName(
-          await evaluateTurnConsolidated(consolidated, turn, new Set(), { stepsCache: caches.consolidated, criteria: { judge: judgeSpec } }),
+          await evaluateTurnConsolidated(consolidated, turn, new Set(), { judge: judgeSpec }),
         );
         outcome.consolidatedDirect = scoresByName(
-          await evaluateTurnConsolidated(direct, turn, new Set(), { stepsCache: caches.consolidatedDirect, criteria: { judge: judgeSpec } }),
+          await evaluateTurnConsolidated(direct, turn, new Set(), { judge: judgeSpec }),
         );
         if (turn.toolResults.length > 0 && canSpend()) {
-          const hallucination = await scoreReferenceHallucination(reference, turn, caches.reference);
+          const hallucination = await scoreReferenceHallucination(reference, turn);
           outcome.reference = mergeReference(priorTurn.reference, hallucination);
         }
       } catch (err) {

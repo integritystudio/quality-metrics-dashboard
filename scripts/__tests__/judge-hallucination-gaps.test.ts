@@ -21,18 +21,16 @@ import { makeTurn } from './support/fixtures.js';
 const ACCOUNT_REF = 'OBTOOL_API_KEY_TEST';
 const NOW = new Date('2026-11-22T06:30:00.000Z');
 const VERDICT_SCORE = 4;
-const STEPS_TEXT = '1. Read the input.\n2. Read the output.\n3. Compare them.';
 const MS_PER_SECOND = 1000;
 
 const toolTurn = (overrides: Partial<Turn> = {}): Turn =>
   makeTurn({ toolResults: ['config.ts: export const PORT = 3001'], identityKeyRef: ACCOUNT_REF, ...overrides });
 
-/** Answers steps calls with text and verdict calls with a verdict for every required criterion not in `omit`. */
+/** Answers with a verdict for every required criterion not in `omit`. */
 function providerOmitting(omit: readonly string[]): LLMProvider {
   return {
     generate: (_prompt, options) => {
-      const required = (options?.jsonSchema as { required?: string[] } | undefined)?.required;
-      if (!required) return Promise.resolve({ text: STEPS_TEXT });
+      const { required } = options?.jsonSchema as { required: string[] };
       const verdicts = required.filter(name => !omit.includes(name)).map(name => [name, { reasoning: 'ok', score: VERDICT_SCORE }]);
       return Promise.resolve({ text: JSON.stringify(Object.fromEntries(verdicts)) });
     },
@@ -42,7 +40,7 @@ function providerOmitting(omit: readonly string[]): LLMProvider {
 async function gapsFor(omit: readonly string[], turn: Turn = toolTurn()): Promise<Turn[]> {
   const gaps: Turn[] = [];
   await evaluateTurnConsolidated(createLLMJudge(providerOmitting(omit)), turn, new Set(), {
-    criteria: { onHallucinationGap: gapTurn => gaps.push(gapTurn) },
+    onHallucinationGap: gapTurn => gaps.push(gapTurn),
   });
   return gaps;
 }

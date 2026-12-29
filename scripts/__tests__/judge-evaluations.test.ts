@@ -789,16 +789,16 @@ describe('estimateJudgeRun', () => {
   const SIZED_TURN_TOKENS = 300;
   // A 400-char tool result adds to the same turn what the judge is sent of it.
   const SIZED_TOOL_RESULT_CHARS = 400;
-  /** Relevance and coherence, two G-Eval calls each (evaluation steps, then the verdict). */
-  const CALLS_PER_PLAIN_TURN = 2 * 2;
+  /** Relevance and coherence, one G-Eval call each. */
+  const CALLS_PER_PLAIN_TURN = 2;
   /** Content-bearing calls on a plain turn: each criterion's verdict. */
   const CONTENT_CALLS_PER_PLAIN_TURN = 2;
   /** QAG's estimated statements: half of MAX_STATEMENTS (20). */
   const QAG_STATEMENTS = 10;
   /** Relevance, coherence, tool_correctness and its three sub-criteria. */
   const GEVAL_CRITERIA_PER_TOOL_TURN = 6;
-  /** Each G-Eval criterion's two calls, plus one QAG sweep for faithfulness and hallucination: an extraction call and two per statement. */
-  const CALLS_PER_TOOL_TURN = GEVAL_CRITERIA_PER_TOOL_TURN * 2 + 1 + QAG_STATEMENTS * 2;
+  /** Each G-Eval criterion's call, plus one QAG sweep for faithfulness and hallucination: an extraction call and two per statement. */
+  const CALLS_PER_TOOL_TURN = GEVAL_CRITERIA_PER_TOOL_TURN + 1 + QAG_STATEMENTS * 2;
   /** Each verdict, the extraction call and one answer per statement carry the turn. */
   const CONTENT_CALLS_PER_TOOL_TURN = GEVAL_CRITERIA_PER_TOOL_TURN + 1 + QAG_STATEMENTS;
 

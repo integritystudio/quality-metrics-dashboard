@@ -24,8 +24,6 @@ import { defined } from '../../src/__tests__/support/defined.js';
 const META = JUDGE_METRIC_NAMES.EXPLANATION_QUALITY;
 const ALL = 1;
 const NONE = 0;
-const STEPS_TEXT = '1. Read the explanation.\n2. Find its evidence.\n3. Judge its specificity.';
-const STEPS_PROMPT_MARKER = 'Generate detailed evaluation steps';
 const META_SCORE = 2;
 /** A 2 on the 1 to 5 scale, normalised. */
 const META_SCORE_NORMALIZED = 0.25;
@@ -52,7 +50,7 @@ const originalsOf = (turn: Turn): MetaEvalOriginal[] => baseRecords(turn).map(re
 
 type Call = { prompt: string; options: GenerateOptions | undefined };
 
-/** A judge over a provider that answers steps prompts with steps and every other call with `reply`. */
+/** A judge over a provider that answers every call with `reply`. */
 function fakeJudge(reply: string = verdict): { judge: LLMJudge; calls: Call[] } {
   const calls: Call[] = [];
   return {
@@ -60,7 +58,7 @@ function fakeJudge(reply: string = verdict): { judge: LLMJudge; calls: Call[] } 
     judge: createLLMJudge({
       generate: async (prompt, options) => {
         calls.push({ prompt, options });
-        return Promise.resolve({ text: prompt.includes(STEPS_PROMPT_MARKER) ? STEPS_TEXT : reply });
+        return Promise.resolve({ text: reply });
       },
     }),
   };
@@ -101,19 +99,18 @@ describe('metaEvalSample', () => {
 });
 
 describe('metaEvaluateRecords', () => {
-  it('judges each sampled explanation against its score and the turn\'s input, with steps generated once', async () => {
+  it('judges each sampled explanation against its score and the turn\'s input, by the fixed steps', async () => {
     const turn = makeToolTurn();
     const { judge, calls } = fakeJudge();
 
     const meta = await metaEvaluateRecords(judge, originalsOf(turn), [turn], { judge: DEFAULT_JUDGE_SPEC, rate: ALL });
 
-    const [steps, ...verdicts] = calls;
-    expect(steps?.prompt).toContain(EXPLANATION_QUALITY_CRITERIA.criteria);
-    expect(verdicts).toHaveLength(2);
-    for (const { options } of verdicts) expect(options).toMatchObject({ jsonSchema: G_EVAL_SCORE_SCHEMA, maxTokens: CONSOLIDATED_MAX_TOKENS });
-    expect(verdicts[0]?.prompt).toContain(`Evaluation: ${JUDGE_METRIC_NAMES.RELEVANCE} (score: ${RELEVANCE_SCORE})\nOriginal input: ${turn.userText}`);
+    expect(calls).toHaveLength(2);
+    for (const { prompt } of calls) expect(prompt).toContain(EXPLANATION_QUALITY_CRITERIA.steps);
+    for (const { options } of calls) expect(options).toMatchObject({ jsonSchema: G_EVAL_SCORE_SCHEMA, maxTokens: CONSOLIDATED_MAX_TOKENS });
+    expect(calls[0]?.prompt).toContain(`Evaluation: ${JUDGE_METRIC_NAMES.RELEVANCE} (score: ${RELEVANCE_SCORE})\nOriginal input: ${turn.userText}`);
     // Every meta-eval prompt fences its parts (judge-provider `metaEvalTestCase`): the explanation sits between its own tags.
-    expect(verdicts[0]?.prompt).toContain(`Output:\n<output>\n${RELEVANCE_EXPLANATION}\n</output>`);
+    expect(calls[0]?.prompt).toContain(`Output:\n<output>\n${RELEVANCE_EXPLANATION}\n</output>`);
     expect(meta.map(record => record.metaOriginalEvaluation)).toEqual([JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE]);
   });
 
@@ -176,13 +173,11 @@ function batchOf(status: MessageBatch['processing_status']): MessageBatch {
   };
 }
 
-/** Message Batches that answer a steps prompt with steps and anything else with the meta verdict. */
+/** Message Batches that answer every prompt with the meta verdict. */
 function fakeBatchClient(): { client: BatchClient; submitted: BatchRequests[] } {
   const submitted: BatchRequests[] = [];
   const reply = (request: BatchRequests[number]): Anthropic.Messages.MessageBatchIndividualResponse => {
-    const content = request.params.messages[0]?.content;
-    const text = typeof content === 'string' && content.includes(STEPS_PROMPT_MARKER) ? STEPS_TEXT : verdict;
-    return { custom_id: request.custom_id, result: { type: 'succeeded', message: { content: [{ type: 'text', text }] } as unknown as Anthropic.Messages.Message } };
+    return { custom_id: request.custom_id, result: { type: 'succeeded', message: { content: [{ type: 'text', text: verdict }] } as unknown as Anthropic.Messages.Message } };
   };
   const client = {
     create: vi.fn((params: { requests: BatchRequests }) => {
@@ -197,14 +192,14 @@ function fakeBatchClient(): { client: BatchClient; submitted: BatchRequests[] } 
 }
 
 describe('metaEvaluateRecordsBatched', () => {
-  it('asks the steps and then every verdict by batch, and records each', async () => {
+  it('asks every verdict in one batch, and records each', async () => {
     const turn = makeTurn();
     const { client, submitted } = fakeBatchClient();
     const batch = await createBatchProvider({ model: DEFAULT_JUDGE_SPEC.model, maxTokens: PROVIDER_MAX_TOKENS, pollIntervalMs: FAST_MS, idleFlushMs: FAST_MS, vendorClient: batchApi(client) });
 
     const meta = await metaEvaluateRecordsBatched({ batch, judge: createLLMJudge(batch, true) }, originalsOf(turn), [turn], { judge: DEFAULT_JUDGE_SPEC, rate: ALL });
 
-    expect(submitted.map(requests => requests.length)).toEqual([1, 2]);
+    expect(submitted.map(requests => requests.length)).toEqual([2]);
     expect(meta.map(record => [record.evaluationName, record.scoreValue])).toEqual([[META, META_SCORE_NORMALIZED], [META, META_SCORE_NORMALIZED]]);
   });
 });
@@ -260,7 +255,7 @@ describe('a meta-evaluation re-derived from stored rows', () => {
       const backlog = backlogOf();
       const { judge, calls } = fakeJudge();
       await metaEvaluateRecords(judge, backlog, turns, { judge: DEFAULT_JUDGE_SPEC });
-      const verdictCalls = calls.filter(({ prompt }) => !prompt.includes(STEPS_PROMPT_MARKER)).length;
+      const verdictCalls = calls.length;
 
       const estimate = estimateMetaEvalBacklog(backlog, turns, DEFAULT_JUDGE_SPEC);
 

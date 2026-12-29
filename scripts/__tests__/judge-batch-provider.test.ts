@@ -548,11 +548,10 @@ describe('BATCH_MODE_JUDGE_TIMEOUT_MS', () => {
   });
 });
 
-const STEPS_TEXT = '1. Read the input.\n2. Read the output.\n3. Compare them.';
 const VERDICT_SCORE = 4;
 const SCORED_MARKER = 'scored-before-the-wall-clock';
 
-/** The criterion names a consolidated verdict request's schema requires; none on an evaluation-steps request. */
+/** The criterion names a consolidated verdict request's schema requires. */
 function requiredCriteria(request: BatchRequests[number]): string[] {
   const format = request.params.output_config?.format as { schema?: { required?: string[] } } | undefined;
   return format?.schema?.required ?? [];
@@ -565,14 +564,12 @@ describe('a consolidated --batch run cut short by the wall clock', () => {
   resetFailureTrackingAroundEach();
 
   it('keeps the turn the cancelled batch had scored, counts the other as wall-clock, and exits soft so upload and sync still run', async () => {
-    // The evaluation-steps batch ends on its first poll; the verdict batch is
-    // still processing at the wall clock, with one of its two turns answered.
+    // The batch is still processing at the wall clock, with one of its two turns answered.
     const { client, submitted } = fakeClient({
-      statuses: ['ended', 'in_progress'],
+      statuses: ['in_progress'],
       afterCancel: ['ended'],
       results: requests => requests.map((request): ResultLine => {
         const criteria = requiredCriteria(request);
-        if (criteria.length === 0) return succeeded(request.custom_id, STEPS_TEXT);
         if (!promptOf(request).includes(SCORED_MARKER)) return { custom_id: request.custom_id, result: { type: 'canceled' } };
         return succeeded(request.custom_id, JSON.stringify(Object.fromEntries(criteria.map(name => [name, { reasoning: 'ok', score: VERDICT_SCORE }]))));
       }),
@@ -585,7 +582,7 @@ describe('a consolidated --batch run cut short by the wall clock', () => {
 
     const perTurn = await runClock(evaluateTurnsConsolidatedBatched({ batch, judge: new LLMJudge(batch, { timeoutMs: BATCH_MODE_JUDGE_TIMEOUT_MS, maxRetries: BATCH_MODE_MAX_RETRIES }) }, turns, new Set()));
 
-    expect(submitted).toHaveLength(2);
+    expect(submitted).toHaveLength(1);
     expect(client.cancel).toHaveBeenCalledTimes(1);
     expect(perTurn.map(records => records.map(r => r.evaluationName))).toEqual([[JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE], []]);
     expect(failureClasses).toMatchObject({ 'wall-clock': 2, other: 0 });
@@ -609,16 +606,13 @@ describe('a per-criterion --batch run cut short by the wall clock', () => {
   resetFailureTrackingAroundEach();
 
   it('keeps each turn\'s scored criteria, counts the rest as wall-clock, and resolves rather than throwing', async () => {
-    // Each criterion is two calls: evaluation steps, then a schema-bound score.
-    // The steps batch ends on its first poll; the score batch is still
-    // processing at the wall clock, with one turn's scores answered. The marker
-    // sits in the assistant's text: coherence judges the output alone, so that
+    // The batch is still processing at the wall clock, with one turn's scores
+    // answered. The marker sits in the assistant's text: coherence judges the output alone, so that
     // is the one field every criterion's score prompt carries.
     const { client, submitted } = fakeClient({
-      statuses: ['ended', 'in_progress'],
+      statuses: ['in_progress'],
       afterCancel: ['ended'],
       results: requests => requests.map((request): ResultLine => {
-        if (!request.params.output_config?.format) return succeeded(request.custom_id, STEPS_TEXT);
         if (!promptOf(request).includes(SCORED_MARKER)) return { custom_id: request.custom_id, result: { type: 'canceled' } };
         return succeeded(request.custom_id, VERDICT_TEXT);
       }),
@@ -632,7 +626,7 @@ describe('a per-criterion --batch run cut short by the wall clock', () => {
 
     const perTurn = await runClock(evaluateTurnsBatched(batch, judge, turns, { existingKeys: new Set() }));
 
-    expect(submitted).toHaveLength(2);
+    expect(submitted).toHaveLength(1);
     expect(client.cancel).toHaveBeenCalledTimes(1);
     expect(perTurn.map(records => records.map(r => r.evaluationName).toSorted())).toEqual([[JUDGE_METRIC_NAMES.COHERENCE, JUDGE_METRIC_NAMES.RELEVANCE], []]);
     expect(failureClasses).toMatchObject({ 'wall-clock': 2, other: 0 });

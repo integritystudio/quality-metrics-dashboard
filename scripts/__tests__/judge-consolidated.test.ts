@@ -8,17 +8,14 @@ import {
   selectCriteria,
   buildConsolidatedSchema,
   buildConsolidatedPrompt,
-  buildStepsPrompt,
   parseConsolidatedResponse,
   toFivePointScale,
   toNormalizedScore,
   evaluateTurnConsolidated,
-  cachedEvaluationSteps,
   REASONING_KEY,
   SCORE_KEY,
   VerdictParseError,
   TruncatedReplyError,
-  type EvaluationStepsCache,
 } from '../judge-consolidated.js';
 import { evalFailures, failureClasses, PARSE_FAILURE_PATTERN, resetFailureTracking } from '../judge-failures.js';
 import { HAIKU_MODEL, JUDGE_MAX_TOKENS } from '../judge-criteria.js';
@@ -43,7 +40,6 @@ import { defined } from '../../src/__tests__/support/defined.js';
 const USER_TEXT = 'Fix the login bug in auth.ts';
 const ASSISTANT_TEXT = 'I found the null check missing in auth.ts and fixed it.';
 const TOOL_RESULT = 'export function login() { /* … */ }';
-const FAKE_STEPS = '1. Read the input\n2. Compare with the output\n3. Check every claim';
 const DEFAULT_RAW_SCORE = 4;
 const DEFAULT_SCORE_NORMALIZED = 0.75;
 const LOW_SCORE = 2;
@@ -65,7 +61,7 @@ type RecordedCall = {
   options: GenerateOptions | undefined;
 }
 
-/** Answers steps prompts with a numbered list and schema calls with one verdict per required key. */
+/** Answers each call with one verdict per required key. */
 function createFakeProvider(
   scores: Record<string, unknown> = {},
   calls: RecordedCall[] = [],
@@ -74,7 +70,6 @@ function createFakeProvider(
   return {
     generate(prompt, options) {
       calls.push({ prompt, options });
-      if (!options?.jsonSchema) return Promise.resolve({ text: FAKE_STEPS });
       if (verdictText !== undefined) return Promise.resolve({ text: verdictText });
       const body = Object.fromEntries(requiredOf(options).map(name => [
         name,
@@ -186,39 +181,35 @@ describe('buildConsolidatedSchema', () => {
 });
 
 describe('buildConsolidatedPrompt', () => {
-  const prepared = [
-    { config: RELEVANCE_CRITERIA, steps: FAKE_STEPS },
-    { config: COHERENCE_CRITERIA, steps: FAKE_STEPS },
-  ];
+  const criteria = [RELEVANCE_CRITERIA, COHERENCE_CRITERIA];
 
   it('includes the turn content once and every criterion with its text and steps', () => {
-    const prompt = buildConsolidatedPrompt(makeTurn(), [], prepared);
+    const prompt = buildConsolidatedPrompt(makeTurn(), [], criteria);
     expect(occurrences(prompt, USER_TEXT)).toBe(1);
     expect(occurrences(prompt, ASSISTANT_TEXT)).toBe(1);
     expect(prompt).toContain(`Criterion: ${JUDGE_METRIC_NAMES.RELEVANCE}`);
     expect(prompt).toContain(`Criterion: ${JUDGE_METRIC_NAMES.COHERENCE}`);
     expect(prompt).toContain(`Criteria: ${RELEVANCE_CRITERIA.criteria}`);
     expect(prompt).toContain(`Criteria: ${COHERENCE_CRITERIA.criteria}`);
-    expect(occurrences(prompt, FAKE_STEPS)).toBe(prepared.length);
+    for (const { steps } of criteria) expect(occurrences(prompt, `Evaluation Steps:\n${steps}\n`)).toBe(1);
     expect(prompt).toContain('Score anchoring:');
     expect(prompt).toContain(`${G_EVAL_MIN_SCORE}-${G_EVAL_MAX_SCORE}`);
   });
 
   it('says which parts each criterion applies to, under that criterion', () => {
-    const prompt = buildConsolidatedPrompt(makeTurn(), [], prepared);
+    const prompt = buildConsolidatedPrompt(makeTurn(), [], criteria);
     expect(prompt).toContain(`Criterion: ${JUDGE_METRIC_NAMES.RELEVANCE}\nApplies to: Input, Output, Context\n`);
     expect(prompt).toContain(`Criterion: ${JUDGE_METRIC_NAMES.COHERENCE}\nApplies to: Output\n`);
   });
 
   it('omits the context block when there are no tool results and includes it otherwise', () => {
-    expect(buildConsolidatedPrompt(makeTurn(), [], prepared)).not.toContain('Context:');
-    const withContext = buildConsolidatedPrompt(makeTurn(), [TOOL_RESULT], prepared);
+    expect(buildConsolidatedPrompt(makeTurn(), [], criteria)).not.toContain('Context:');
+    const withContext = buildConsolidatedPrompt(makeTurn(), [TOOL_RESULT], criteria);
     expect(withContext).toContain('Context:');
     expect(withContext).toContain(TOOL_RESULT);
   });
 
   it('shows a turn\'s tool calls in order, each with its name, arguments and result, in place of the bare results', () => {
-    const withContext = [{ config: TOOL_CORRECTNESS_CRITERIA, steps: FAKE_STEPS }];
     const turn = makeTurn({
       toolResults: ['bare result'],
       toolParts: [
@@ -230,7 +221,7 @@ describe('buildConsolidatedPrompt', () => {
       ],
     });
 
-    const prompt = buildConsolidatedPrompt(turn, ['bare result'], withContext);
+    const prompt = buildConsolidatedPrompt(turn, ['bare result'], [TOOL_CORRECTNESS_CRITERIA]);
 
     expect(prompt).toContain([
       "Tool calls (the assistant's own calls this turn, in order, each with its result):",
@@ -244,28 +235,20 @@ describe('buildConsolidatedPrompt', () => {
   });
 
   it('shows the bare results of a turn shipped without tool parts', () => {
-    const prompt = buildConsolidatedPrompt(makeTurn({ toolResults: ['bare result'] }), ['bare result'], [{ config: TOOL_CORRECTNESS_CRITERIA, steps: FAKE_STEPS }]);
+    const prompt = buildConsolidatedPrompt(makeTurn({ toolResults: ['bare result'] }), ['bare result'], [TOOL_CORRECTNESS_CRITERIA]);
 
     expect(prompt).toContain('Context: bare result');
   });
 
   it('names the exact JSON keys expected', () => {
-    const prompt = buildConsolidatedPrompt(makeTurn(), [], prepared);
+    const prompt = buildConsolidatedPrompt(makeTurn(), [], criteria);
     expect(prompt).toContain(`keys are exactly: ${JUDGE_METRIC_NAMES.RELEVANCE}, ${JUDGE_METRIC_NAMES.COHERENCE}.`);
   });
 
   it('says what each key\'s value must be, for a judge that is sent no schema, and ends on the key list', () => {
-    const prompt = buildConsolidatedPrompt(makeTurn(), [], prepared);
+    const prompt = buildConsolidatedPrompt(makeTurn(), [], criteria);
     expect(prompt).toContain(`{"${REASONING_KEY}": "<your ${REASONING_KEY}>", "${SCORE_KEY}": <integer>}, never a bare number or a string`);
     expect(prompt.endsWith(`keys are exactly: ${JUDGE_METRIC_NAMES.RELEVANCE}, ${JUDGE_METRIC_NAMES.COHERENCE}.`)).toBe(true);
-  });
-});
-
-describe('buildStepsPrompt', () => {
-  it('asks for evaluation steps for the given criteria, as the per-criterion path does', () => {
-    const prompt = buildStepsPrompt(RELEVANCE_CRITERIA.criteria);
-    expect(prompt).toContain(`Given the criteria: ${RELEVANCE_CRITERIA.criteria}`);
-    expect(prompt).toContain('Generate detailed evaluation steps');
   });
 });
 
@@ -528,7 +511,7 @@ describe('evaluateTurnConsolidated', () => {
     const turn = makeTurn();
     const criteria = { judge: { ...DEFAULT_JUDGE_SPEC, model: OTHER_JUDGE_MODEL } };
 
-    const records = await evaluateTurnConsolidated(judgeOver(createFakeProvider({})), turn, new Set(), { criteria });
+    const records = await evaluateTurnConsolidated(judgeOver(createFakeProvider({})), turn, new Set(), criteria);
 
     expect(records.map(r => r.judgeModel)).toEqual(PLAIN_CRITERIA.map(() => OTHER_JUDGE_MODEL));
     const judged = new Set(records.map(r => turnJudgedKey(turn, r.evaluationName, defined(r.judgeModel))));
@@ -641,8 +624,7 @@ describe('evaluateTurnConsolidated', () => {
     let verdictCalls = 0;
     const cut = `{"${JUDGE_METRIC_NAMES.RELEVANCE}":{"${REASONING_KEY}":"on topic","${SCORE_KEY}":4},"${JUDGE_METRIC_NAMES.COHERENCE}":{"${REASONING_KEY}":"fl`;
     const provider: LLMProvider = {
-      generate(_prompt, options) {
-        if (!options?.jsonSchema) return Promise.resolve({ text: FAKE_STEPS });
+      generate() {
         verdictCalls++;
         return Promise.reject(new TruncatedReplyError('Could not parse consolidated verdict: response truncated at max_tokens', cut));
       },
@@ -658,8 +640,7 @@ describe('evaluateTurnConsolidated', () => {
   it('does not ask again when a reply cut off at max_tokens completed no verdict', async () => {
     let verdictCalls = 0;
     const provider: LLMProvider = {
-      generate(_prompt, options) {
-        if (!options?.jsonSchema) return Promise.resolve({ text: FAKE_STEPS });
+      generate() {
         verdictCalls++;
         return Promise.reject(new TruncatedReplyError('Could not parse consolidated verdict: response truncated at max_tokens', `{"${JUDGE_METRIC_NAMES.RELEVANCE}":{"${REASONING_KEY}":"cut`));
       },
@@ -675,8 +656,7 @@ describe('evaluateTurnConsolidated', () => {
   it('does not retry a provider error', async () => {
     let verdictCalls = 0;
     const provider: LLMProvider = {
-      generate(_prompt, options) {
-        if (!options?.jsonSchema) return Promise.resolve({ text: FAKE_STEPS });
+      generate() {
         verdictCalls++;
         return Promise.reject(new Error('Connection error.'));
       },
@@ -688,13 +668,11 @@ describe('evaluateTurnConsolidated', () => {
     expect(verdictCalls).toBe(1);
   });
 
-  it('asks each verdict with the consolidated output budget, and the steps with the provider\'s', async () => {
+  it('asks once per turn, with the consolidated output budget', async () => {
     const calls: RecordedCall[] = [];
     await evaluateTurnConsolidated(judgeOver(createFakeProvider({}, calls)), makeTurn(), new Set());
 
-    const [steps, verdict] = [calls.filter(c => !c.options?.jsonSchema), calls.filter(c => c.options?.jsonSchema)];
-    expect(steps.every(c => c.options?.maxTokens === undefined)).toBe(true);
-    expect(verdict.map(c => c.options?.maxTokens)).toEqual([CONSOLIDATED_MAX_TOKENS]);
+    expect(calls.map(c => c.options?.maxTokens)).toEqual([CONSOLIDATED_MAX_TOKENS]);
   });
 
   it('retries a rate-limited verdict call through the judge', async () => {
@@ -715,35 +693,6 @@ describe('evaluateTurnConsolidated', () => {
 
     expect(records.map(r => r.evaluationName)).toEqual(PLAIN_CRITERIA);
     expect(evalFailures).toEqual({});
-  });
-
-  it('generates evaluation steps once per criterion across turns', async () => {
-    const calls: RecordedCall[] = [];
-    const provider = createFakeProvider({}, calls);
-    const cache: EvaluationStepsCache = new Map();
-
-    await evaluateTurnConsolidated(judgeOver(provider), makeTurn(), new Set(), { stepsCache: cache });
-    await evaluateTurnConsolidated(judgeOver(provider), makeTurn({ timestamp: '2026-02-09T02:00:00.000Z' }), new Set(), { stepsCache: cache });
-
-    expect(calls.filter(c => !c.options?.jsonSchema)).toHaveLength(PLAIN_CRITERIA.length);
-    expect(schemaCallKeys(calls)).toHaveLength(2);
-  });
-
-  it('retries steps generation after a failure instead of caching it', async () => {
-    let failOnce = true;
-    const provider: LLMProvider = {
-      generate() {
-        if (failOnce) {
-          failOnce = false;
-          return Promise.reject(new Error('Connection error.'));
-        }
-        return Promise.resolve({ text: FAKE_STEPS });
-      },
-    };
-    const cache: EvaluationStepsCache = new Map();
-    await expect(cachedEvaluationSteps(judgeOver(provider), RELEVANCE_CRITERIA, cache)).rejects.toThrow('Connection error.');
-    expect(cache.has(RELEVANCE_CRITERIA.name)).toBe(false);
-    await expect(cachedEvaluationSteps(judgeOver(provider), RELEVANCE_CRITERIA, cache)).resolves.toBe(FAKE_STEPS);
   });
 });
 

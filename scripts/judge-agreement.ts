@@ -37,7 +37,6 @@ import {
   evaluateTurnConsolidated,
   selectCriteria,
   toFivePointScale,
-  type EvaluationStepsCache,
 } from './judge-consolidated.js';
 import { CliArgError, positiveIntArg } from './cli-args.js';
 import { runIfMain } from './cli-main.js';
@@ -200,7 +199,7 @@ async function sampleTurns(transcripts: readonly TranscriptInfo[], limit: number
 /**
  * Rough, documented up-front estimate. Per criterion: `estimatePerCriterionTurn`, the count the
  * judge's --dry-run uses. Consolidated: the content once per turn, answered with every criterion's
- * verdict, plus one steps call per criterion. Output is EST_OUTPUT_TOKENS_PER_EVAL per verdict or steps call.
+ * verdict. Output is EST_OUTPUT_TOKENS_PER_EVAL per verdict.
  */
 export function estimateSpend(turns: readonly Turn[], pricing: PricingEntry): SpendEstimate {
   let perCriterionInputTokens = 0;
@@ -208,7 +207,6 @@ export function estimateSpend(turns: readonly Turn[], pricing: PricingEntry): Sp
   let consolidatedInputTokens = 0;
   let consolidatedCalls = 0;
   let consolidatedOutputTokens = 0;
-  const stepsGenerated = new Set<string>();
 
   for (const turn of turns) {
     const perCriterion = estimatePerCriterionTurn(turn);
@@ -219,12 +217,6 @@ export function estimateSpend(turns: readonly Turn[], pricing: PricingEntry): Sp
     consolidatedInputTokens += estimateTurnTokens(turn);
     consolidatedCalls += 1;
     consolidatedOutputTokens += criteria.length * EST_OUTPUT_TOKENS_PER_EVAL;
-    for (const config of criteria) {
-      if (stepsGenerated.has(config.name)) continue;
-      stepsGenerated.add(config.name);
-      consolidatedCalls += 1;
-      consolidatedOutputTokens += EST_OUTPUT_TOKENS_PER_EVAL;
-    }
   }
 
   const perCriterionUsd = listCostUsd(perCriterionInputTokens, perCriterionCalls * EST_OUTPUT_TOKENS_PER_EVAL, pricing);
@@ -395,7 +387,6 @@ async function main(): Promise<void> {
     model: judgeSpec.model,
     onUsage: usage => addCallUsage(consolidatedTotals, usage),
   });
-  const stepsCache: EvaluationStepsCache = new Map();
   resetFailureTracking();
 
   const progress = turnProgress(LOG_PREFIX, sample.turns.length);
@@ -410,7 +401,7 @@ async function main(): Promise<void> {
     };
     try {
       outcome.perCriterion = perCriterionScoresByCriterion(await evaluateTurn(judge, turn, new Set(), { judge: judgeSpec }));
-      outcome.consolidated = scoresByName(await evaluateTurnConsolidated(consolidatedJudge, turn, new Set(), { stepsCache, criteria: { judge: judgeSpec } }));
+      outcome.consolidated = scoresByName(await evaluateTurnConsolidated(consolidatedJudge, turn, new Set(), { judge: judgeSpec }));
     } catch (err) {
       outcome.error = describeUnknown(err);
     }

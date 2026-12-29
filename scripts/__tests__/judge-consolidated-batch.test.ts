@@ -35,8 +35,6 @@ const VERDICT_SCORE = 4;
 const VERDICT_FAITHFULNESS = (VERDICT_SCORE - G_EVAL_MIN_SCORE) / G_EVAL_SCORE_RANGE;
 /** Large enough that resending the content per criterion outweighs the consolidated reply's extra verdicts. */
 const TOOL_RESULT_CHARS = 20_000;
-const STEPS_TEXT = '1. Read the input.\n2. Read the output.\n3. Compare them.';
-const STEPS_PROMPT_MARKER = 'Generate detailed evaluation steps';
 
 function makeBatch(status: MessageBatch['processing_status']): MessageBatch {
   return {
@@ -53,22 +51,15 @@ function makeBatch(status: MessageBatch['processing_status']): MessageBatch {
   };
 }
 
-function promptOf(request: BatchRequest): string {
-  const content = request.params.messages[0]?.content;
-  return typeof content === 'string' ? content : '';
-}
-
 /** The criterion names a verdict request's schema requires. */
 function schemaKeys(request: BatchRequest): string[] {
   const format = request.params.output_config?.format as { schema?: { required?: string[] } } | undefined;
   return format?.schema?.required ?? [];
 }
 
-/** Steps requests get a numbered list; verdict requests get one JSON verdict per required criterion. */
+/** One JSON verdict per required criterion. */
 function answer(request: BatchRequest): ResultLine {
-  const text = promptOf(request).includes(STEPS_PROMPT_MARKER)
-    ? STEPS_TEXT
-    : JSON.stringify(Object.fromEntries(schemaKeys(request).map(name => [name, { reasoning: 'ok', score: VERDICT_SCORE }])));
+  const text = JSON.stringify(Object.fromEntries(schemaKeys(request).map(name => [name, { reasoning: 'ok', score: VERDICT_SCORE }])));
   const message = { content: [{ type: 'text', text }] } as unknown as Anthropic.Messages.Message;
   return { custom_id: request.custom_id, result: { type: 'succeeded', message } };
 }
@@ -99,32 +90,25 @@ async function judgeBatched(batch: BatchLLMProvider, turns: readonly Turn[], exi
 }
 
 describe('evaluateTurnsConsolidatedBatched', () => {
-  it('gives the verdict call the consolidated budget and schema, and a steps call the provider budget', async () => {
+  it('gives the verdict call the consolidated budget and schema', async () => {
     const { client, submitted } = fakeClient();
     await judgeBatched(await createBatchProvider({ ...BASE, vendorClient: batchApi(client) }), [makeTurn()]);
-    const [stepsRequest] = defined(submitted[0]);
-    const [verdictRequest] = defined(submitted[1]);
-    assertDefined(stepsRequest);
+    const [verdictRequest] = defined(submitted[0]);
     assertDefined(verdictRequest);
-    expect(stepsRequest.params.max_tokens).toBe(PROVIDER_MAX_TOKENS);
-    expect(stepsRequest.params.output_config).toEqual({ effort: JUDGE_EFFORT });
     expect(verdictRequest.params.max_tokens).toBe(CONSOLIDATED_MAX_TOKENS);
     expect(verdictRequest.params.output_config).toMatchObject({ effort: JUDGE_EFFORT, format: { type: 'json_schema' } });
   });
 
-  it('ships the steps in one round and every turn\'s verdict in the next', async () => {
+  it('ships every turn\'s verdict in one round', async () => {
     const { client, submitted } = fakeClient();
     const batch = await createBatchProvider({ ...BASE, vendorClient: batchApi(client) });
     const turns = [makeTurn(), makeTurn({ sessionId: 'def67890-session' })];
 
     const records = await judgeBatched(batch, turns);
 
-    expect(submitted).toHaveLength(2);
-    // Two criteria without tool results; steps are shared across turns through the cache.
-    expect(defined(submitted[0]).map(request => promptOf(request)).every(p => p.includes(STEPS_PROMPT_MARKER))).toBe(true);
-    expect(submitted[0]).toHaveLength(2);
+    expect(submitted).toHaveLength(1);
     // One verdict call per turn, not one per criterion.
-    expect(submitted[1]).toHaveLength(turns.length);
+    expect(submitted[0]).toHaveLength(turns.length);
     expect(records.map(perTurn => perTurn.map(r => r.evaluationName))).toEqual([
       [JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE],
       [JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE],
@@ -151,7 +135,7 @@ describe('evaluateTurnsConsolidatedBatched', () => {
     const [records] = await judgeBatched(batch, [turn], existing);
 
     expect(defined(records).map(r => r.evaluationName)).toEqual([JUDGE_METRIC_NAMES.COHERENCE]);
-    expect(schemaKeys(defined(defined(submitted[1])[0]))).toEqual([JUDGE_METRIC_NAMES.COHERENCE]);
+    expect(schemaKeys(defined(defined(submitted[0])[0]))).toEqual([JUDGE_METRIC_NAMES.COHERENCE]);
   });
 });
 
