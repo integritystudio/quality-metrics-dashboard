@@ -35,12 +35,20 @@ describe('extractGitCommit', () => {
   });
 
   describe('structured attrs path (hooks ≥ 2.11.0)', () => {
-    it('uses COMMIT_SUBJECT and COMMIT_FILES when both present, body is empty', () => {
+    it('uses COMMIT_SUBJECT and COMMIT_FILES when both present', () => {
       const span = spanWithStructuredAttrs({
         [GIT_ATTRIBUTES.COMMIT_SUBJECT]: 'feat: add thing',
         [GIT_ATTRIBUTES.COMMIT_FILES]: JSON.stringify(['src/a.ts', 'src/b.ts']),
       });
       expect(extractGitCommit(span)).toEqual({ subject: 'feat: add thing', body: '', files: 'src/a.ts src/b.ts' });
+    });
+
+    it('reads the body from COMMIT_BODY', () => {
+      const span = spanWithStructuredAttrs({
+        [GIT_ATTRIBUTES.COMMIT_SUBJECT]: 'feat: add thing',
+        [GIT_ATTRIBUTES.COMMIT_BODY]: 'why it was added',
+      });
+      expect(extractGitCommit(span)).toEqual({ subject: 'feat: add thing', body: 'why it was added', files: '' });
     });
 
     it('uses COMMIT_SUBJECT alone when COMMIT_FILES is absent', () => {
