@@ -33,8 +33,8 @@ const RECORD_HEAD = '{"timestamp":"2026-11-20T10:00:00.000Z","evaluationName":"r
 const CONTENT_HASH = evaluationContentHash({ score: 0.75, label: 'partial', explanation: 'why' });
 const recordJudge = (method: string, version: string, key: string): string =>
   `"evaluatorType":"llm","evaluatorKind":"llm","cohort":"normal","judgeModel":"${HAIKU_MODEL}","judgeProvider":"anthropic","judgeTier":"specified","judgeMethod":"${method}","judgePromptVersion":"${version}","judgeMode":"sync","judgeCompletedAt":"${JUDGED_AT}","contentHash":"${CONTENT_HASH}","writerVersion":"${JUDGE_PROVIDER_VERSION}","stableEvaluationKey":"${key}","traceId":"t-1","sessionId":"s-1"`;
-const CONSOLIDATED_JUDGE = recordJudge('consolidated', '4', `v2:s-1:relevance:2026-11-20T10:00:00@${HAIKU_MODEL}#consolidated/4`);
-const PER_CRITERION_JUDGE = recordJudge('per_criterion', '5', `v2:s-1:relevance:2026-11-20T10:00:00@${HAIKU_MODEL}#per_criterion/5`);
+const CONSOLIDATED_JUDGE = recordJudge('consolidated', '6', `v2:s-1:relevance:2026-11-20T10:00:00@${HAIKU_MODEL}#consolidated/6`);
+const PER_CRITERION_JUDGE = recordJudge('per_criterion', '7', `v2:s-1:relevance:2026-11-20T10:00:00@${HAIKU_MODEL}#per_criterion/7`);
 
 describe('judgeRecord', () => {
   it('writes the per-criterion record under its own method and version', () => {
@@ -140,7 +140,7 @@ describe('evaluation ids', () => {
 
     expect(new Set(metas.map(meta => recordEvaluationId(meta))).size).toBe(originals.length);
     expect(metas.map(meta => meta.stableEvaluationKey)).toEqual(originals.map(original =>
-      `v2:${TURN.sessionId}:explanation_quality/${recordEvaluationId(original)}:2026-12-13T09:14:27@${HAIKU_MODEL}#per_criterion/5`));
+      `v2:${TURN.sessionId}:explanation_quality/${recordEvaluationId(original)}:2026-12-13T09:14:27@${HAIKU_MODEL}#per_criterion/7`));
   });
 
   it('is the same for a turn judged again with another score', () => {

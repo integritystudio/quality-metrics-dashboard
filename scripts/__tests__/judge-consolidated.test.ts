@@ -233,7 +233,7 @@ describe('buildConsolidatedPrompt', () => {
     const prompt = buildConsolidatedPrompt(turn, ['bare result'], withContext);
 
     expect(prompt).toContain([
-      "Context (the turn's tool calls, in order, each with its result):",
+      "Tool calls (the assistant's own calls this turn, in order, each with its result):",
       '   result of an earlier call: from before the kept calls',
       '1. Read {"file_path":"config.ts"}',
       '   result of call 1: export const PORT = 3001',
