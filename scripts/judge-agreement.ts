@@ -174,7 +174,8 @@ const { refuse, begin } = runGuard;
 // Sampling and estimate
 // ---------------------------------------------------------------------------
 
-async function sampleTurns(transcripts: readonly TranscriptInfo[], limit: number): Promise<SampleSummary> {
+/** Up to `limit` turns a judge would score (`promptSkipReason`), at most TURNS_PER_TRANSCRIPT_CAP a session, none oversize. */
+export async function sampleTurns(transcripts: readonly TranscriptInfo[], limit: number): Promise<SampleSummary> {
   const turns: Turn[] = [];
   let transcriptsScanned = 0;
   let skippedOversize = 0;
@@ -185,6 +186,7 @@ async function sampleTurns(transcripts: readonly TranscriptInfo[], limit: number
     // eslint-disable-next-line no-await-in-loop -- the sample limit breaks out, so later transcripts are never parsed
     for (const turn of await extractTurns(info)) {
       if (taken >= TURNS_PER_TRANSCRIPT_CAP || turns.length >= limit) break;
+      if (turn.skipReason) continue;
       if (estimateTurnTokens(turn) > MAX_SAMPLE_TURN_TOKENS) {
         skippedOversize++;
         continue;

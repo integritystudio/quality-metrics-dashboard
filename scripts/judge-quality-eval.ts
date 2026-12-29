@@ -33,9 +33,8 @@
 
 import { JUDGE_METRIC_NAMES, type GenerateOptions, type GenerateResult } from 'observability-toolkit-judge-provider';
 import type Anthropic from '@anthropic-ai/sdk';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { GEvalConfig } from '../../src/lib/judge/llm-as-judge.js';
 import type { PricingEntry } from '../../src/lib/cost/pricing-cache.js';
 import { turnKey, type Turn } from './judge-turns.js';
@@ -64,7 +63,8 @@ import { getOrThrow, incrementIn } from './collections.js';
 import {
   DOCS_DIR,
   EXIT_REFUSED,
-  JSON_INDENT,
+  LOCAL_DIR,
+  loadOrFreezeTurns,
   NO_BATCH_DELAY_MS,
   admitOneShot,
   createRunGuard,
@@ -124,7 +124,7 @@ export const AGREEMENT_FLAG = '--agreement';
 export const REFERENCE_MODEL_FLAG = '--reference-model';
 export const MARKER_FILENAME = '.judge-quality.started';
 export const RESULTS_PREFIX = 'judge-quality-';
-export const FROZEN_TURNS_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', 'local', 'judge-quality-turns.json');
+export const FROZEN_TURNS_PATH = join(LOCAL_DIR, 'judge-quality-turns.json');
 
 const REFUSAL_STOP_REASON = 'refusal';
 const TABLE_CELL_WIDTH = 11;
@@ -226,19 +226,6 @@ async function locateTurns(wanted: readonly AgreementTurn[]): Promise<Turn[]> {
     }
   }
   return found;
-}
-
-async function loadOrFreezeTurns(wanted: readonly AgreementTurn[]): Promise<Turn[]> {
-  if (existsSync(FROZEN_TURNS_PATH)) {
-    console.log(`[quality] frozen turns read from ${FROZEN_TURNS_PATH}`);
-    return JSON.parse(readFileSync(FROZEN_TURNS_PATH, 'utf8')) as Turn[];
-  }
-  console.log('[quality] locating the agreement run\'s turns through the pipeline…');
-  const turns = await locateTurns(wanted);
-  mkdirSync(dirname(FROZEN_TURNS_PATH), { recursive: true });
-  writeFileSync(FROZEN_TURNS_PATH, `${JSON.stringify(turns, null, JSON_INDENT)}\n`);
-  console.log(`[quality] ${turns.length} turns frozen to ${FROZEN_TURNS_PATH}`);
-  return turns;
 }
 
 // ---------------------------------------------------------------------------
@@ -507,7 +494,7 @@ async function main(): Promise<void> {
   const agreementTurns = readAgreementTurns(agreementPath);
   console.log(`[quality] ${agreementTurns.length} scored turns from ${agreementPath}`);
 
-  const turns = await loadOrFreezeTurns(agreementTurns);
+  const turns = await loadOrFreezeTurns(FROZEN_TURNS_PATH, '[quality]', async () => locateTurns(agreementTurns));
   const byKey = new Map(turns.map(t => [turnKey(t), t]));
   const matched = agreementTurns.filter(t => byKey.has(turnKey(t)));
   const unmatched = agreementTurns.length - matched.length;

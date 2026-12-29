@@ -4,7 +4,7 @@
  * runs once, and refuses a second start.
  */
 
-import { closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { LLMProvider } from 'observability-toolkit-judge-provider';
@@ -12,6 +12,7 @@ import { toDateOnly } from '../src/api/api-constants.js';
 import { CliArgError, parseCli, type CliArgs, type CliSpec } from './cli-args.js';
 import { resolveJudgeApiKey, JUDGE_API_KEY_ENV, DEFAULT_API_KEY_ENV, type JudgeApiKey } from './judge-credentials.js';
 import type { EvalRecord } from './eval-record.js';
+import type { Turn } from './judge-turns.js';
 import { createAnthropicProvider } from './judge-evaluations.js';
 import { criterionOfPerCriterionRecord } from './judge-criteria.js';
 import { createUsageTotals, type JudgeTokenUsage } from './judge-usage.js';
@@ -24,6 +25,8 @@ export const NO_BATCH_DELAY_MS = 0;
 export const USD_DECIMALS = 4;
 export const TABLE_NAME_WIDTH = 18;
 export const EXIT_REFUSED = 1;
+/** Gitignored: frozen turns hold transcript text. */
+export const LOCAL_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'local');
 /** Where every one-shot eval writes its marker and results. */
 export const DOCS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'docs');
 const PERCENT = 100;
@@ -166,6 +169,19 @@ export function writeResults(guard: RunGuard, startedAt: Date, results: object):
   const outPath = guard.resultsFilePath(DOCS_DIR, startedAt);
   writeFileSync(outPath, `${JSON.stringify(results, null, JSON_INDENT)}\n`);
   return outPath;
+}
+
+/** The turns frozen at `path` by an earlier start, else `locate`'s, frozen there. `path` belongs in `local/`: it holds transcript text. */
+export async function loadOrFreezeTurns(path: string, logPrefix: string, locate: () => Promise<Turn[]>): Promise<Turn[]> {
+  if (existsSync(path)) {
+    console.log(`${logPrefix} frozen turns read from ${path}`);
+    return JSON.parse(readFileSync(path, 'utf8')) as Turn[];
+  }
+  const turns = await locate();
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${JSON.stringify(turns, null, JSON_INDENT)}\n`);
+  console.log(`${logPrefix} ${turns.length} turns frozen to ${path}`);
+  return turns;
 }
 
 export function turnProgress(logPrefix: string, total: number): (detail?: string) => void {
