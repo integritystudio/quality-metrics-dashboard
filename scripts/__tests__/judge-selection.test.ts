@@ -77,6 +77,13 @@ describe('selectTurns', () => {
 });
 
 describe('turnSkip', () => {
+  it('leaves out a turn no judge should score, unless it was judged already', () => {
+    const t = turn('1', { skipReason: 'slash_command' });
+    expect(turnSkip(t, new Set(), opts)).toBe('unjudgeable');
+    expect(selectTurns([t], new Set(), opts)).toMatchObject({ selected: [], unjudgeable: 1, pending: 0 });
+    expect(turnSkip(t, judged(t), opts)).toBe('judged');
+  });
+
   it('withholds a turn stamped for an unmapped account', () => {
     expect(turnSkip(turn('1', { identityKeyRef: null }), new Set(), opts)).toBe('withheld');
   });
