@@ -1,18 +1,12 @@
-import { computeRollingDegradationSignals } from '../parent/qfe-backtest.js';
-import { DEFAULT_BIN_COUNT } from '../parent/quality-constants.js';
-import {
-  buildEvenBucketBoundaries,
-  getEvenBucketIndex,
-} from '../parent/bucket-utils.js';
+import { finishDegradationSignals } from '../parent/qfe-backtest.js';
+import { getQualityMetric } from '../parent/quality-metrics.js';
 import { loadEvaluationsByMetric } from '../data-loader.js';
-import { LIVE_WINDOW_MS, computePeriodDates } from '../../lib/constants.js';
-import { timestampToMs } from '../../lib/timestamps.js';
+import { LIVE_WINDOW_MS, PERIOD_MS } from '../../lib/constants.js';
 import { summarizeQualityLive } from '../../lib/quality-live.js';
 import { PeriodQuery } from '../../lib/query-schemas.js';
 import { validQuery, createRouter } from '../route-errors.js';
-import { statelessDegradation } from '../aggregates/evaluation-entries.js';
+import { statelessDegradation, trendEntry } from '../aggregates/evaluation-entries.js';
 import { newestFirst } from '../aggregates/evaluation-rows.js';
-import type { ScoredBucket } from '../aggregates/trend.js';
 
 export const qualityRoutes = createRouter();
 
@@ -51,33 +45,17 @@ qualityRoutes.get('/quality/live', async (c) => {
 qualityRoutes.get('/degradation-signals', validQuery(PeriodQuery), async (c) => {
   const { period } = c.req.valid('query');
 
-  const { start: startDate, end: endDate } = computePeriodDates(period);
-  const startMs = new Date(startDate).getTime();
-  const endMs = new Date(endDate).getTime();
-  const bucketMs = (endMs - startMs) / DEFAULT_BIN_COUNT;
-  const boundaries = buildEvenBucketBoundaries(startMs, endMs, DEFAULT_BIN_COUNT);
+  const now = new Date();
+  const window = { startDate: new Date(now.getTime() - PERIOD_MS[period]).toISOString(), endDate: now.toISOString() };
+  const evaluationsByMetric = await loadEvaluationsByMetric(window.startDate, window.endDate);
 
-  const evaluationsByMetric = await loadEvaluationsByMetric(startDate, endDate);
-  const metricNames = [...evaluationsByMetric.keys()];
-  const bucketLabels = boundaries.map(b => ({
-    startTime: new Date(b.start).toISOString(),
-    endTime: new Date(b.end).toISOString(),
-  }));
-  const timeBuckets: Record<string, ScoredBucket[]> = {};
+  // The sync's own steps, so both paths judge a metric on the same scores.
+  const prepared = [...evaluationsByMetric].flatMap(([name, evaluations]) => {
+    const config = getQualityMetric(name);
+    const input = config && trendEntry({ name, period }, evaluations, config, now).degradation;
+    return input ? [input] : [];
+  });
+  const reports = finishDegradationSignals(prepared, statelessDegradation(), window);
 
-  for (const [name, evals] of evaluationsByMetric) {
-    const buckets = bucketLabels.map(b => ({ ...b, scores: [] as number[] }));
-    for (const ev of evals) {
-      if (ev.scoreValue == null) continue;
-      const ts = timestampToMs(ev.timestamp);
-      const idx = getEvenBucketIndex(ts, startMs, bucketMs, DEFAULT_BIN_COUNT);
-      if (idx !== null) buckets[idx]?.scores.push(ev.scoreValue);
-    }
-    timeBuckets[name] = buckets;
-  }
-
-  const window = { startDate, endDate };
-  const reports = computeRollingDegradationSignals(timeBuckets, metricNames, statelessDegradation(), window);
-
-  return c.json({ period, reports, computedAt: new Date().toISOString() });
+  return c.json({ period, reports, computedAt: now.toISOString() });
 });

@@ -206,3 +206,19 @@ describe('GET /quality/live', () => {
     expect(warnings()).toContain('request failed: GET /v1/evaluations');
   });
 });
+
+describe('GET /degradation-signals', () => {
+  const DAY_MS = 86_400_000;
+  const DAYS = 6;
+
+  it('reports each metric on the headline judge\'s scores alone', async () => {
+    const daily = (evaluator: string, score: number, firstId: number): Array<ReturnType<typeof evalToWire>> =>
+      Array.from({ length: DAYS }, (_, day) => evalToWire({ ...makeMockEval('relevance', score, recentEvalNanos((day + 1 / 2) * DAY_MS)), evaluator }, firstId + day));
+    fixture.setEvals([...daily('dashboard:judge-consolidated', RELEVANCE_SCORE, 1), ...daily('hook:stop-quality-evaluation', 0, 1 + DAYS)]);
+
+    const res = await qualityRoutes.request('/degradation-signals?period=7d');
+
+    expect(res.status).toBe(HttpStatus.Ok);
+    expect(await res.json()).toMatchObject({ period: '7d', reports: [{ metricName: 'relevance', evaluationCount: DAYS, signal: { ewmaDriftDetected: false } }] });
+  });
+});
