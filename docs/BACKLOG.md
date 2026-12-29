@@ -226,7 +226,7 @@ unused, and six tests here failed with `taskSpan is not a function` until parent
 - **Question:** are these three test files, and the code they test, deprecated or obsolete? `scripts/derive-rule-metrics.ts`
   is now only a re-export of the parent's `src/lib/dashboard/pipeline/derive-rule-metrics.ts`, which the parent's
   `dashboard-pipeline-workflow` bundles and tests. Check the same for `derive-evaluations.ts`, `derive-input-drift.ts`,
-  `calibration-update.ts`, `judge-evaluations.ts` and `eval-record.ts`, and whether `npm run derive` still has a caller.
+  `calibration-update.ts` and `eval-record.ts`, and whether `npm run derive` still has a caller.
 - **If obsolete:** delete the tests and the code only they cover, then delete `taskSpan`, `SPAN_SESSION` and
   `SPAN_START_SEC` again in the parent's `dashboard-spans.ts`.
 - **If not:** keep the exports and their `@public` tags, and close this.
