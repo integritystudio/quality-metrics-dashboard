@@ -5,8 +5,7 @@ import { selectTurns, turnSkip, WEBHOOK_SECRET_ENV } from '../judge-selection.js
 import { turnKeyOf } from 'observability-toolkit-judge-provider/evaluation-record';
 import { type Turn } from '../judge-turns.js';
 import { DEFAULT_JUDGE_SPEC } from '../judge-spec.js';
-import { perCriterionRecordName } from '../judge-criteria.js';
-import { judgedKeys, makeToolTurn, makeTurn, PER_CRITERION_TOOL_TURN_RECORDS } from './support/fixtures.js';
+import { judgedKeys, makeTurn } from './support/fixtures.js';
 
 const KEY_REF = 'OBTOOL_API_KEY_TEST';
 const ENV = { [KEY_REF]: 'k', [WEBHOOK_SECRET_ENV]: 's' };
@@ -52,14 +51,6 @@ describe('selectTurns', () => {
     const t = turn('1');
 
     expect(selectTurns([t], judgedKeys(t, [JUDGE_METRIC_NAMES.RELEVANCE]), opts).selected).toEqual([t]);
-  });
-
-  it('counts a turn the per-criterion path judged as judged for that path only', () => {
-    const t = makeToolTurn({ identityKeyRef: KEY_REF });
-    const perCriterionJudged = judgedKeys(t, PER_CRITERION_TOOL_TURN_RECORDS);
-
-    expect(selectTurns([t], perCriterionJudged, { ...opts, recordNameOf: perCriterionRecordName }).selected).toEqual([]);
-    expect(selectTurns([t], perCriterionJudged, opts).selected).toEqual([t]);
   });
 
   it('takes the oldest pending turns, whatever order they were discovered in', () => {

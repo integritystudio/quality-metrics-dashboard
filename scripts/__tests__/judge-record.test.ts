@@ -13,10 +13,11 @@ import {
 import { describe, it, expect } from 'vitest';
 import { WEBHOOK_MAX_EXPLANATION_LENGTH } from '../../../src/lib/core/obtool-contract.js';
 import { defined } from '../../src/__tests__/support/defined.js';
+import { metaEvalOriginal } from './support/fixtures.js';
 import { toOTelRecord, type EvalRecord } from '../eval-record.js';
 import { EVALUATION_SERVICE_NAME, recordEvaluationId, type EvaluationPayload } from '../evaluation-delivery.js';
 import { verdictRecords } from '../judge-consolidated.js';
-import { metaEvalOriginal, metaEvalRecord } from '../judge-meta-eval.js';
+import { metaEvalRecord } from '../judge-meta-eval.js';
 import { emptyAccountIndex, routeEvaluationRecords } from '../post-evaluations.js';
 import { judgeRecord, type ScoredCriterion, type Turn } from '../judge-turns.js';
 import { HAIKU_MODEL } from '../judge-criteria.js';

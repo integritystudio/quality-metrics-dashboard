@@ -81,7 +81,7 @@ export function parseProbeArgs(argv: readonly string[], env: NodeJS.ProcessEnv =
     method,
     labelsPath: cli.value(LABELS_FLAG) ?? DEFAULT_LABELS_PATH,
     reasoning: { ...(thinking && { thinking }), ...(effort && { effort }) },
-    judge: resolveJudgeSpec({ cli: {}, env, batch: false }),
+    judge: resolveJudgeSpec({ cli: {}, env }),
   };
 }
 

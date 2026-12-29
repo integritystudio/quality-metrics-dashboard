@@ -157,7 +157,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   return parseOneShotArgs<{ limit: number; judge?: JudgeSpec }>(argv, { values: [LIMIT_FLAG, JUDGE_MODEL_FLAG] }, { limit: DEFAULT_LIMIT }, cli => {
     const limit = positiveIntArg(LIMIT_FLAG, cli.value(LIMIT_FLAG)) ?? DEFAULT_LIMIT;
     if (limit > MAX_LIMIT) throw new CliArgError(`${LIMIT_FLAG} ${limit} exceeds the hard maximum of ${MAX_LIMIT}`);
-    return { limit, judge: resolveJudgeSpec({ cli: { model: cli.value(JUDGE_MODEL_FLAG) }, batch: false }) };
+    return { limit, judge: resolveJudgeSpec({ cli: { model: cli.value(JUDGE_MODEL_FLAG) } }) };
   });
 }
 
@@ -349,7 +349,7 @@ async function main(): Promise<void> {
   const credential = admitOneShot(runGuard, args);
   if (!credential) return;
 
-  const judgeSpec = args.judge ?? resolveJudgeSpec({ cli: {}, batch: false });
+  const judgeSpec = args.judge ?? resolveJudgeSpec({ cli: {} });
   const pricing = judgePricing(judgeSpec.model);
 
   console.log(`[agreement] discovering the last ${JUDGE_DEFAULT_DAYS} days' sessions from the cloud…`);

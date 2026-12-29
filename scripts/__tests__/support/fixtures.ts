@@ -1,6 +1,9 @@
 import { JUDGE_METRIC_NAMES, TOOL_ARGUMENTS_CRITERIA, TOOL_CORRECTNESS_CRITERIA, TOOL_INTEGRATION_CRITERIA, TOOL_SELECTION_CRITERIA } from 'observability-toolkit-judge-provider';
 import type { ModelPricingEntry } from '../../../../src/lib/core/constants-models.js';
-import { HAIKU_MODEL, perCriterionRecordName } from '../../judge-criteria.js';
+import { HAIKU_MODEL, QAG_MODE_RECORDS } from '../../judge-criteria.js';
+import type { EvalRecord } from '../../eval-record.js';
+import { recordEvaluationId } from '../../evaluation-delivery.js';
+import type { MetaEvalOriginal } from '../../judge-meta-eval.js';
 import { turnJudgedKey } from 'observability-toolkit-judge-provider/evaluation-record';
 import type { Turn } from '../../judge-turns.js';
 
@@ -23,7 +26,7 @@ export const TOOL_TURN_RECORDS = [
 ];
 
 /** What the per-criterion path writes for the same turn: its QAG rows carry their own names. */
-export const PER_CRITERION_TOOL_TURN_RECORDS = TOOL_TURN_RECORDS.map(name => perCriterionRecordName(name));
+export const PER_CRITERION_TOOL_TURN_RECORDS = TOOL_TURN_RECORDS.map(name => Object.values(QAG_MODE_RECORDS).find(({ criterion }) => criterion === name)?.evalName ?? name);
 
 /** A short, tool-free turn; each test overrides what it exercises. */
 export function makeTurn(overrides: Partial<Turn> = {}): Turn {
@@ -54,4 +57,9 @@ export const SIZED_TURN_CHARS = { user: 400, assistant: 800 } as const;
 /** A turn with SIZED_TURN_CHARS-long texts. */
 export function makeSizedTurn(overrides: Partial<Turn> = {}): Turn {
   return makeTurn({ userText: 'u'.repeat(SIZED_TURN_CHARS.user), assistantText: 'a'.repeat(SIZED_TURN_CHARS.assistant), ...overrides });
+}
+
+/** A record as its meta-evaluation reads it, under the id it is stored by. */
+export function metaEvalOriginal(record: EvalRecord): MetaEvalOriginal {
+  return { ...record, evaluationId: recordEvaluationId(record) };
 }

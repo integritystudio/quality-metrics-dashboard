@@ -378,7 +378,7 @@ export async function createReferenceJudge(
       const text = responseText(response.content);
       return { text, usage };
     },
-  }, false, { timeoutMs: SLOTTED_JUDGE_TIMEOUT_MS, maxRetries: 0 });
+  }, { timeoutMs: SLOTTED_JUDGE_TIMEOUT_MS, maxRetries: 0 });
 }
 
 /** The reference judge itself: built once, reused for every turn. */

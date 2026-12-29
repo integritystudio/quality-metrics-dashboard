@@ -17,7 +17,7 @@ import {
   VerdictParseError,
   TruncatedReplyError,
 } from '../judge-consolidated.js';
-import { evalFailures, failureClasses, PARSE_FAILURE_PATTERN, resetFailureTracking } from '../judge-failures.js';
+import { evalFailures, resetFailureTracking } from '../judge-failures.js';
 import { HAIKU_MODEL, JUDGE_MAX_TOKENS } from '../judge-criteria.js';
 import { createLLMJudge } from '../judge-evaluations.js';
 import { JUDGE_SLOT_QUEUE_LIMIT, judgeCallSlot } from '../judge-call-slot.js';
@@ -37,6 +37,7 @@ import { G_EVAL_MAX_SCORE, G_EVAL_MIN_SCORE } from '../../../src/lib/judge/llm-j
 import { judgedKeys, makeTurn as makeBaseTurn, PER_CRITERION_TOOL_TURN_RECORDS, TOOL_TURN_RECORDS } from './support/fixtures.js';
 import { defined } from '../../src/__tests__/support/defined.js';
 
+const PARSE_FAILURE_PATTERN = /not valid JSON|Unexpected token|Could not parse/i;
 const USER_TEXT = 'Fix the login bug in auth.ts';
 const ASSISTANT_TEXT = 'I found the null check missing in auth.ts and fixed it.';
 const TOOL_RESULT = 'export function login() { /* … */ }';
@@ -577,7 +578,6 @@ describe('evaluateTurnConsolidated', () => {
 
     expect(records.map(r => r.evaluationName)).toEqual([JUDGE_METRIC_NAMES.COHERENCE]);
     expect(evalFailures).toEqual({ [JUDGE_METRIC_NAMES.RELEVANCE]: 1 });
-    expect(failureClasses.parse).toBe(1);
   });
 
   it('fails every selected metric when the response is not JSON, after asking once more', async () => {
@@ -588,7 +588,6 @@ describe('evaluateTurnConsolidated', () => {
     expect(records).toEqual([]);
     expect(schemaCallKeys(calls)).toEqual([PLAIN_CRITERIA, PLAIN_CRITERIA]);
     expect(evalFailures).toEqual({ [JUDGE_METRIC_NAMES.RELEVANCE]: 1, [JUDGE_METRIC_NAMES.COHERENCE]: 1 });
-    expect(failureClasses.parse).toBe(PLAIN_CRITERIA.length);
   });
 
   it('records the verdicts of the retry when the first reply is not one', async () => {
@@ -650,7 +649,7 @@ describe('evaluateTurnConsolidated', () => {
 
     expect(records).toEqual([]);
     expect(verdictCalls).toBe(1);
-    expect(failureClasses.parse).toBe(PLAIN_CRITERIA.length);
+    expect(evalFailures).toEqual({ [JUDGE_METRIC_NAMES.RELEVANCE]: 1, [JUDGE_METRIC_NAMES.COHERENCE]: 1 });
   });
 
   it('does not retry a provider error', async () => {

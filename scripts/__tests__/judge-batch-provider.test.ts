@@ -1,4 +1,3 @@
-import { JUDGE_METRIC_NAMES } from 'observability-toolkit-judge-provider';
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
 import { Readable } from 'node:stream';
 import type Anthropic from '@anthropic-ai/sdk';
@@ -11,22 +10,8 @@ import {
   BATCH_POLL_INTERVAL_MS,
   BATCH_WALL_CLOCK_MS,
 } from '../judge-batch-provider.js';
-import {
-  classifyJudgeFailure,
-  evalFailures,
-  failureClasses,
-  resetFailureTracking,
-  summarizeJudgeRun,
-} from '../judge-failures.js';
-import { createUsageTotals, type JudgeTokenUsage } from '../judge-usage.js';
-import { evaluateTurnsBatched, BATCH_MODE_JUDGE_TIMEOUT_MS, BATCH_MODE_MAX_RETRIES } from '../judge-evaluations.js';
+import { type JudgeTokenUsage } from '../judge-usage.js';
 import { JUDGE_EFFORT, JUDGE_THINKING } from '../judge-criteria.js';
-import { type Turn } from '../judge-turns.js';
-import { evaluateTurnsConsolidatedBatched } from '../judge-consolidated.js';
-import { LLMJudge } from '../../../src/lib/judge/llm-judge-config.js';
-import { DEFAULT_API_KEY_ENV } from '../judge-credentials.js';
-import { JUDGE_EXIT_BATCH_WALL_CLOCK, SOFT_FAILURE_EXITS } from '../pipeline-stages.js';
-import { makeTurn as makeBaseTurn } from './support/fixtures.js';
 import { batchApi, type BatchClient } from './support/anthropic-batch-api.js';
 import { defined } from '../../src/__tests__/support/defined.js';
 
@@ -183,7 +168,7 @@ describe('createBatchProvider', () => {
     const billedError = await billed;
     expect(billedError).toBeInstanceOf(BatchRequestFailedError);
     expect(billedError).toMatchObject({ kind: 'errored' });
-    expect(classifyJudgeFailure(billedError.message)).toBe('billing');
+    expect(billedError.message).toMatch(/credit balance/i);
     expect(await expired).toMatchObject({ name: 'BatchRequestFailedError', kind: 'expired' });
     expect(await canceled).toMatchObject({ name: 'BatchRequestFailedError', kind: 'canceled' });
     expect(await fine).toEqual({ text: 'fine' });
@@ -226,7 +211,7 @@ describe('createBatchProvider', () => {
     const lost = rejection(provider.generate('lost'));
     await provider.flush();
 
-    expect(classifyJudgeFailure((await lost).message)).toBe('network');
+    expect((await lost).message).toContain('Connection error.');
     expect(provider.failure).toBeUndefined();
   });
 
@@ -330,11 +315,6 @@ function silenceWarnUnderFakeTimers(): () => MockInstance<typeof console.warn> {
   return () => defined(warn);
 }
 
-function resetFailureTrackingAroundEach(): void {
-  beforeEach(() => resetFailureTracking());
-  afterEach(() => resetFailureTracking());
-}
-
 describe('createBatchProvider at the wall clock', () => {
   const warn = silenceWarnUnderFakeTimers();
 
@@ -365,7 +345,6 @@ describe('createBatchProvider at the wall clock', () => {
     expect(overrun).toBeInstanceOf(BatchWallClockExceededError);
     expect(await unmentioned).toBe(overrun);
     expect(overrun).toMatchObject({ batchId: BATCH_ID, abandoned: 2 });
-    expect(classifyJudgeFailure(overrun.message)).toBe('wall-clock');
     expect(flushResult).toMatchObject({ settled: 2, abandoned: 2 });
     expect(flushResult.overrun).toBe(overrun);
     expect(client.cancel).toHaveBeenCalledTimes(1);
@@ -539,99 +518,3 @@ describe('createBatchProvider at the wall clock', () => {
     expect(provider.failure).toBeUndefined();
   });
 });
-
-describe('BATCH_MODE_JUDGE_TIMEOUT_MS', () => {
-  // Otherwise a result the provider settles inside the grace is already a
-  // per-call timeout at the judge: the discard the wall-clock change ended.
-  it('outlasts the wall clock, the grace a cancelled batch gets, and the poll that sees it end', () => {
-    expect(BATCH_MODE_JUDGE_TIMEOUT_MS).toBeGreaterThanOrEqual(BATCH_WALL_CLOCK_MS + BATCH_CANCEL_GRACE_MS + BATCH_POLL_INTERVAL_MS);
-  });
-});
-
-const VERDICT_SCORE = 4;
-const SCORED_MARKER = 'scored-before-the-wall-clock';
-
-/** The criterion names a consolidated verdict request's schema requires. */
-function requiredCriteria(request: BatchRequests[number]): string[] {
-  const format = request.params.output_config?.format as { schema?: { required?: string[] } } | undefined;
-  return format?.schema?.required ?? [];
-}
-
-const makeTurn = (overrides: Partial<Turn> = {}): Turn => makeBaseTurn({ timestamp: '2026-09-29T12:00:00.000Z', userText: 'What does this function do?', assistantText: 'It parses the config file.', ...overrides });
-
-describe('a consolidated --batch run cut short by the wall clock', () => {
-  silenceWarnUnderFakeTimers();
-  resetFailureTrackingAroundEach();
-
-  it('keeps the turn the cancelled batch had scored, counts the other as wall-clock, and exits soft so upload and sync still run', async () => {
-    // The batch is still processing at the wall clock, with one of its two turns answered.
-    const { client, submitted } = fakeClient({
-      statuses: ['in_progress'],
-      afterCancel: ['ended'],
-      results: requests => requests.map((request): ResultLine => {
-        const criteria = requiredCriteria(request);
-        if (!promptOf(request).includes(SCORED_MARKER)) return { custom_id: request.custom_id, result: { type: 'canceled' } };
-        return succeeded(request.custom_id, JSON.stringify(Object.fromEntries(criteria.map(name => [name, { reasoning: 'ok', score: VERDICT_SCORE }]))));
-      }),
-    });
-    const batch = await createBatchProvider({ ...SHORT, vendorClient: batchApi(client) });
-    const turns = [
-      makeTurn({ sessionId: 'scored00-session', userText: `Is this ${SCORED_MARKER}?` }),
-      makeTurn({ sessionId: 'abandon0-session' }),
-    ];
-
-    const perTurn = await runClock(evaluateTurnsConsolidatedBatched({ batch, judge: new LLMJudge(batch, { timeoutMs: BATCH_MODE_JUDGE_TIMEOUT_MS, maxRetries: BATCH_MODE_MAX_RETRIES }) }, turns, new Set()));
-
-    expect(submitted).toHaveLength(1);
-    expect(client.cancel).toHaveBeenCalledTimes(1);
-    expect(perTurn.map(records => records.map(r => r.evaluationName))).toEqual([[JUDGE_METRIC_NAMES.RELEVANCE, JUDGE_METRIC_NAMES.COHERENCE], []]);
-    expect(failureClasses).toMatchObject({ 'wall-clock': 2, other: 0 });
-
-    const summary = summarizeJudgeRun(
-      perTurn.flat().length,
-      { byMetric: evalFailures, byClass: failureClasses },
-      { usage: createUsageTotals(), estimatedUsd: 0, keySource: DEFAULT_API_KEY_ENV },
-    );
-    expect(summary.exitCode).toBe(JUDGE_EXIT_BATCH_WALL_CLOCK);
-    expect(SOFT_FAILURE_EXITS.judge.has(summary.exitCode)).toBe(true);
-    expect(summary.line).toContain('attempted=4 succeeded=2 failed=2 classes: wall-clock=2');
-  });
-});
-
-/** A G-Eval verdict as the score schema asks for it. */
-const VERDICT_TEXT = JSON.stringify({ reasoning: 'ok', score: VERDICT_SCORE });
-
-describe('a per-criterion --batch run cut short by the wall clock', () => {
-  silenceWarnUnderFakeTimers();
-  resetFailureTrackingAroundEach();
-
-  it('keeps each turn\'s scored criteria, counts the rest as wall-clock, and resolves rather than throwing', async () => {
-    // The batch is still processing at the wall clock, with one turn's scores
-    // answered. The marker sits in the assistant's text: coherence judges the output alone, so that
-    // is the one field every criterion's score prompt carries.
-    const { client, submitted } = fakeClient({
-      statuses: ['in_progress'],
-      afterCancel: ['ended'],
-      results: requests => requests.map((request): ResultLine => {
-        if (!promptOf(request).includes(SCORED_MARKER)) return { custom_id: request.custom_id, result: { type: 'canceled' } };
-        return succeeded(request.custom_id, VERDICT_TEXT);
-      }),
-    });
-    const batch = await createBatchProvider({ ...SHORT, vendorClient: batchApi(client) });
-    const judge = new LLMJudge(batch, { timeoutMs: BATCH_MODE_JUDGE_TIMEOUT_MS, maxRetries: BATCH_MODE_MAX_RETRIES });
-    const turns = [
-      makeTurn({ sessionId: 'scored00-session', assistantText: `It is ${SCORED_MARKER}.` }),
-      makeTurn({ sessionId: 'abandon0-session' }),
-    ];
-
-    const perTurn = await runClock(evaluateTurnsBatched(batch, judge, turns, { existingKeys: new Set() }));
-
-    expect(submitted).toHaveLength(1);
-    expect(client.cancel).toHaveBeenCalledTimes(1);
-    expect(perTurn.map(records => records.map(r => r.evaluationName).toSorted())).toEqual([[JUDGE_METRIC_NAMES.COHERENCE, JUDGE_METRIC_NAMES.RELEVANCE], []]);
-    expect(failureClasses).toMatchObject({ 'wall-clock': 2, other: 0 });
-    expect(evalFailures).toEqual({ [JUDGE_METRIC_NAMES.RELEVANCE]: 1, [JUDGE_METRIC_NAMES.COHERENCE]: 1 });
-    expect(batch.failure).toBeUndefined();
-  });
-});
-

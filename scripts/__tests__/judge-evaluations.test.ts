@@ -1,17 +1,14 @@
 import { JUDGE_METRIC_NAMES, JUDGE_PRODUCERS } from 'observability-toolkit-judge-provider';
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { writeFileSync, readFileSync, readdirSync, utimesSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Turn } from '../judge-turns.js';
 import { extractTurns } from '../transcript-turns.js';
 import {
   evaluateTurn,
-  evaluateTurnsBatched,
   processBatch,
   anthropicProviderFor,
   createAnthropicProvider,
-  acquireLock,
   type JudgeMessagesClient,
 } from '../judge-evaluations.js';
 import { JUDGE_RECORD_ATTRS } from 'observability-toolkit-judge-provider/evaluation-record';
@@ -19,29 +16,17 @@ import { INTEGRITYSTUDIO_EVALUATION_ATTRIBUTES } from '../../../src/lib/core/sha
 import {
   normalizeScore,
   toOTelRecord,
-  EVAL_SCORE_PRECISION,
   legacyEvaluatorTypeField,
   type EvalRecord,
 } from '../eval-record.js';
 import { HAIKU_MODEL, JUDGE_EFFORT, JUDGE_THINKING, JUDGE_MAX_TOKENS, QAG_MODE_RECORDS } from '../judge-criteria.js';
+import { evalFailures, resetFailureTracking } from '../judge-failures.js';
 import {
-  evalFailures,
-  classifyJudgeFailure,
-  summarizeJudgeRun,
-  resetFailureTracking,
-  readRunState,
-  writeRunState,
-  type JudgeSpend,
-  type JudgeFailureClass,
-} from '../judge-failures.js';
-import {
-  addUsage,
   createUsageTotals,
   estimateJudgeRun,
   estimateTurnTokens,
   judgePricing,
   listCostUsd,
-  type JudgeTokenUsage,
 } from '../judge-usage.js';
 import { EST_OUTPUT_TOKENS_PER_EVAL } from '../../src/lib/judge-estimate-constants.js';
 import { batchMultiplierFor } from '../../../src/lib/core/constants-models.js';
@@ -49,15 +34,12 @@ import { batchMultiplierFor } from '../../../src/lib/core/constants-models.js';
 /** Haiku's catalog batch multiplier, the default judge's. */
 const BATCH_PRICE_RATIO = batchMultiplierFor(judgePricing(), 'batch');
 import type { LLMProvider } from '../../../src/lib/judge/llm-as-judge.js';
-import type { BatchLLMProvider } from '../judge-batch-provider.js';
 import { MAX_TEXT_LENGTH } from '../../../src/lib/judge/llm-judge-constants.js';
-import { JUDGE_EXIT_BILLING, JUDGE_EXIT_NO_SCORES, JUDGE_EXIT_HIGH_FAILURE_RATE, JUDGE_EXIT_BATCH_WALL_CLOCK } from '../pipeline-stages.js';
-import { JUDGE_API_KEY_ENV, DEFAULT_API_KEY_ENV } from '../judge-credentials.js';
 import { TIME_MS } from '../../../src/lib/core/units.js';
 import { GENAI_EVALUATION_ATTRIBUTES } from '../../../src/lib/otel/genai-attributes.js';
 import { SESSION_ATTRIBUTES } from '../../../src/lib/otel/constants-otel.js';
 import { defined } from '../../src/__tests__/support/defined.js';
-import { judgedKeys, makeSizedTurn, makeToolTurn, makeTurn, PER_CRITERION_TOOL_TURN_RECORDS } from './support/fixtures.js';
+import { COST_CLOSE_TO_DIGITS, judgedKeys, makeSizedTurn, makeToolTurn, makeTurn, PER_CRITERION_TOOL_TURN_RECORDS } from './support/fixtures.js';
 import { createMockLLM, judgeOver, mockResponse } from './support/mock-judge.js';
 import { useTempDir } from './support/temp-dir.js';
 import { transcriptMessage, writeJsonl } from './support/transcripts.js';
@@ -622,168 +604,6 @@ describe('fitContextForJudge', () => {
   });
 });
 
-describe('classifyJudgeFailure', () => {
-  it.each<[JudgeFailureClass, string]>([
-    ['billing', '400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}'],
-    // A QAG sweep reports its own summary; the provider's text has to survive
-    // inside it, or a billing refusal mid-sweep is counted as `other` and the
-    // run-level escalation never fires.
-    ['billing', 'QAG evaluation failed: no verification questions generated (400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}})'],
-    ['network', 'Connection error.'],
-    ['network', 'getaddrinfo ENOTFOUND api.anthropic.com'],
-    ['network', 'connect EHOSTUNREACH 160.79.104.10:443'],
-    ['network', 'connect ENETUNREACH 160.79.104.10:443'],
-    ['network', 'UND_ERR_CONNECT_TIMEOUT'],
-    ['network', 'Request timed out.'],
-    ['schema-rejection', '400 {"type":"error","error":{"type":"invalid_request_error","message":"output_config.format.schema is invalid: minimum is not a supported keyword"}}'],
-    ['schema-rejection', 'Request failed: output_config validation failed'],
-    ['parse', 'Generated evaluation steps below minimum (got 0, require 3)'],
-    ['parse', "Unexpected token '`', \"```json\" is not valid JSON"],
-    ['invalid-input', 'Invalid TestCase: [ { "code": "too_big" } ]'],
-    // The batch provider's BatchWallClockExceededError, as the 09-29 and 09-30 06:00 runs logged it.
-    ['wall-clock', 'Message batch msgbatch_01HkcTjaV5uDC8jWR4ZsDV8d still processing at the 10800000ms wall clock; cancelled'],
-    ['other', 'something nobody anticipated'],
-  ])('classifies as %s: %s', (expected, message) => {
-    expect(classifyJudgeFailure(message)).toBe(expected);
-  });
-
-  it('does not classify billing errors as schema-rejection even if they share keywords', () => {
-    expect(classifyJudgeFailure('credit balance is too low; output_config ignored')).toBe('billing');
-  });
-
-  it('does not read a reply that merely mentions a wall clock as an overrun', () => {
-    expect(classifyJudgeFailure('Could not parse verdict for coherence: "the wall clock time was not measured"')).toBe('parse');
-  });
-});
-
-describe('summarizeJudgeRun', () => {
-  const noFailures: Record<JudgeFailureClass, number> = { billing: 0, network: 0, 'schema-rejection': 0, parse: 0, 'invalid-input': 0, 'wall-clock': 0, other: 0 };
-  const noSpend: JudgeSpend = { usage: createUsageTotals(), estimatedUsd: 0, keySource: DEFAULT_API_KEY_ENV };
-
-  type Run = {
-    succeeded: number;
-    failed?: number;
-    byClass?: Partial<Record<JudgeFailureClass, number>>;
-    previous?: { succeeded: number; attempted: number };
-  };
-
-  function summarize({ succeeded, failed = 0, byClass = {}, previous }: Run, spend: JudgeSpend = noSpend): ReturnType<typeof summarizeJudgeRun> {
-    const byMetric = failed > 0 ? { [JUDGE_METRIC_NAMES.COHERENCE]: failed } : {};
-    return summarizeJudgeRun(succeeded, { byMetric, byClass: { ...noFailures, ...byClass } }, spend, previous);
-  }
-
-  const PREVIOUS_FULL_RUN = { succeeded: 536, attempted: 536 };
-
-  /**
-   * [case, run, exit code, fragments the summary line must contain]. The failure-rate
-   * alarm fires above 50% failed; the drop alarm above a 25-point fall in success
-   * rate, compared only when both runs attempted enough. Precedence: billing, then
-   * wall clock, then no scores, then rate, then drop.
-   */
-  const RUN_OUTCOMES: Array<[string, Run, number, string[]]> = [
-    ['a run whose failures stay under half', { succeeded: 200, failed: 40, byClass: { parse: 40 } }, 0, ['attempted=240 succeeded=200 failed=40', 'parse=40']],
-    ['a run that attempted nothing', { succeeded: 0 }, 0, []],
-    ['a run where every attempt failed', { succeeded: 0, failed: 200, byClass: { parse: 200 } }, JUDGE_EXIT_NO_SCORES, ['NO SCORES PRODUCED']],
-    ['a run at 100% failure, before the rate check', { succeeded: 0, failed: 100 }, JUDGE_EXIT_NO_SCORES, []],
-    ['a billing refusal, even beside scores', { succeeded: 3, failed: 10, byClass: { billing: 10 } }, JUDGE_EXIT_BILLING, ['BILLING REFUSED']],
-    ['a billing refusal beside a wall-clock overrun', { succeeded: 3, failed: 20, byClass: { billing: 10, 'wall-clock': 10 } }, JUDGE_EXIT_BILLING, []],
-    // JUDGE-BATCH-WALLCLOCK-ABORTS-RUN: an overrun once threw out of main and cost the 09-29 and 09-30 runs their sync.
-    ['a wall-clock overrun that abandoned most evaluations', { succeeded: 40, failed: 60, byClass: { 'wall-clock': 60 } }, JUDGE_EXIT_BATCH_WALL_CLOCK,
-      ['BATCH WALL CLOCK EXCEEDED — 60 evaluations were abandoned', 'the 40 scored before it are kept', 'wall-clock=60']],
-    ['a wall-clock overrun that abandoned every evaluation', { succeeded: 0, failed: 100, byClass: { 'wall-clock': 100 } }, JUDGE_EXIT_BATCH_WALL_CLOCK, []],
-    ['91% failing (the 09-22 collapse)', { succeeded: 46, failed: 490, byClass: { 'schema-rejection': 490 } }, JUDGE_EXIT_HIGH_FAILURE_RATE, ['HIGH FAILURE RATE', '490 of 536']],
-    ['49.7% failing', { succeeded: 100, failed: 99 }, 0, []],
-    ['exactly 50% failing, which is not above half', { succeeded: 100, failed: 100 }, 0, []],
-    ['50.25% failing', { succeeded: 100, failed: 101 }, JUDGE_EXIT_HIGH_FAILURE_RATE, []],
-    ['a 40-point fall in success rate with only 40% failing', { succeeded: 300, failed: 200, previous: PREVIOUS_FULL_RUN }, JUDGE_EXIT_HIGH_FAILURE_RATE,
-      ['SUCCESS RATE DROP', '60.0% of 500', '100.0% of 536']],
-    ['a 21.8-point fall', { succeeded: 419, failed: 117, previous: PREVIOUS_FULL_RUN }, 0, []],
-    ['exactly a 25-point fall, which is not above the threshold', { succeeded: 75, failed: 25, previous: { succeeded: 100, attempted: 100 } }, 0, []],
-    ['a fall measured over exactly the minimum attempts on both runs', { succeeded: 30, failed: 20, previous: { succeeded: 50, attempted: 50 } }, JUDGE_EXIT_HIGH_FAILURE_RATE,
-      ['SUCCESS RATE DROP']],
-    ['a smaller run with no failures, however far its count falls', { succeeded: 60, previous: PREVIOUS_FULL_RUN }, 0, []],
-    ['a fall measured over too few attempts this run', { succeeded: 6, failed: 4, previous: PREVIOUS_FULL_RUN }, 0, []],
-    ['a fall against too small a previous run', { succeeded: 300, failed: 200, previous: { succeeded: 10, attempted: 10 } }, 0, []],
-    ['no previous run to compare', { succeeded: 300, failed: 200 }, 0, []],
-    ['a run that trips both alarms, as the rate alarm', { succeeded: 10, failed: 200, previous: { succeeded: 500, attempted: 500 } }, JUDGE_EXIT_HIGH_FAILURE_RATE, ['HIGH FAILURE RATE']],
-  ];
-
-  it.each(RUN_OUTCOMES)('exits for %s with %i', (_case, run, exitCode, fragments) => {
-    const summary = summarize(run);
-
-    expect(summary.exitCode).toBe(exitCode);
-    expect(fragments.filter(fragment => !summary.line.includes(fragment))).toEqual([]);
-  });
-
-  it('carries the usage totals, both cost figures and the key source name on the line', () => {
-    const usage: JudgeTokenUsage = { inputTokens: 5_000_000, outputTokens: 1_000_000, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 };
-    const estimatedUsd = 1.8;
-    const succeeded = 5;
-
-    // Judge list rates: 5M input at $0.10/M plus 1M output at $0.50/M.
-    const actualUsd = 1;
-
-    const summary = summarize({ succeeded }, { usage, estimatedUsd, keySource: JUDGE_API_KEY_ENV });
-
-    expect(summary).toMatchObject({ usage, estimatedUsd, actualUsd, keySource: JUDGE_API_KEY_ENV });
-    expect(summary.line).toContain(
-      `usage: in=5000000 out=1000000 cache_read=0 cache_creation=0 est=$${estimatedUsd.toFixed(EVAL_SCORE_PRECISION)} actual=$${actualUsd.toFixed(EVAL_SCORE_PRECISION)} key=LLM_JUDGE_ANTHROPIC_KEY`,
-    );
-  });
-
-  it('prices a batched run at the batch rate, as Message Batches bill it', () => {
-    const usage: JudgeTokenUsage = { inputTokens: 5_000_000, outputTokens: 1_000_000, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 };
-    const spend: JudgeSpend = { usage, estimatedUsd: 0, keySource: JUDGE_API_KEY_ENV };
-
-    const sync = summarize({ succeeded: 1 }, spend);
-    const batched = summarize({ succeeded: 1 }, { ...spend, batch: true });
-
-    expect(batched.actualUsd).toBeCloseTo(sync.actualUsd * BATCH_PRICE_RATIO);
-  });
-
-  it('copies the totals rather than sharing the accumulator', () => {
-    const usage = createUsageTotals();
-    const summary = summarize({ succeeded: 0 }, { ...noSpend, usage });
-
-    addUsage(usage, { inputTokens: 1, outputTokens: 1, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 });
-
-    expect(summary.usage.inputTokens).toBe(0);
-  });
-});
-
-describe('readRunState / writeRunState', () => {
-  // A temp path, never the default: that is the live file the
-  // scheduled pipeline's drop check reads.
-  const dir = useTempDir('judge-run-state-');
-  const stateFile = (): string => join(dir(), 'state.json');
-
-  it('returns undefined when no state file exists', () => {
-    expect(readRunState(stateFile())).toBeUndefined();
-  });
-
-  it('round-trips the succeeded and attempted counts', () => {
-    const succeeded = 420;
-    const attempted = 536;
-
-    writeRunState(succeeded, attempted, stateFile());
-
-    const state = readRunState(stateFile());
-    expect(state).toMatchObject({ succeeded, attempted });
-    expect(state?.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-  });
-
-  it('returns undefined for a state file written before attempted was recorded', () => {
-    // The shape the live file had on 2026-09-22: a count alone gives no rate
-    writeFileSync(stateFile(), JSON.stringify({ succeeded: 536, timestamp: '2026-09-23T01:23:37.000Z' }), 'utf-8');
-    expect(readRunState(stateFile())).toBeUndefined();
-  });
-
-  it('returns undefined for a corrupt state file without throwing', () => {
-    writeFileSync(stateFile(), 'not-json', 'utf-8');
-    expect(readRunState(stateFile())).toBeUndefined();
-  });
-});
-
 describe('estimateJudgeRun', () => {
   // SIZED_TURN_CHARS: 1200 chars of text at 4 chars per token.
   const SIZED_TURN_TOKENS = 300;
@@ -838,6 +658,18 @@ describe('estimateJudgeRun', () => {
 
     expect(batchCounts).toEqual(listCounts);
     expect(batchCost).toBe(listCost * BATCH_PRICE_RATIO);
+  });
+
+  it('counts one call per turn for the consolidated method, and prices it below the per-criterion one', () => {
+    /** Large enough that resending the content per criterion outweighs the consolidated reply's extra verdicts. */
+    const LONG_TOOL_RESULT_CHARS = 20_000;
+    const turns = [makeTurn(), makeTurn({ toolResults: ['x'.repeat(LONG_TOOL_RESULT_CHARS)] })];
+
+    const consolidated = estimateJudgeRun(turns, false, true);
+
+    expect(consolidated.evals).toBe(turns.length);
+    expect(consolidated.costUsd).toBeLessThan(estimateJudgeRun(turns, false, false).costUsd);
+    expect(estimateJudgeRun(turns, true, true).costUsd).toBeCloseTo(consolidated.costUsd * BATCH_PRICE_RATIO, COST_CLOSE_TO_DIGITS);
   });
 });
 
@@ -908,131 +740,5 @@ describe('anthropicProviderFor', () => {
 
   it('keeps max_tokens high enough for the reasoning and the score', () => {
     expect(JUDGE_MAX_TOKENS).toBeGreaterThanOrEqual(STRUCTURED_OUTPUT_MAX_TOKENS_FLOOR);
-  });
-});
-
-// evaluateTurn concurrent mode + evaluateTurnsBatched (--batch wiring)
-
-/**
- * A provider that answers nothing until released, so in-flight calls can be
- * counted; once released it answers every waiting and later call.
- */
-function createDeferredLLM() {
-  const waiting: Array<{ prompt: string; resolve: (r: { text: string }) => void }> = [];
-  let released = false;
-  const llm: LLMProvider = {
-    generate(prompt: string) {
-      if (released) return Promise.resolve(mockResponse(prompt));
-      return new Promise(resolve => { waiting.push({ prompt, resolve }); });
-    },
-  };
-  const release = () => {
-    released = true;
-    for (const { prompt, resolve } of waiting.splice(0)) resolve(mockResponse(prompt));
-  };
-  return { llm, waiting, release };
-}
-
-describe('evaluateTurn in concurrent mode', () => {
-  it('issues one criterion at a time by default', async () => {
-    const deferred = createDeferredLLM();
-    const run = evaluateTurn(judgeOver(deferred.llm), makeTurn(), new Set());
-
-    await vi.waitFor(() => expect(deferred.waiting).toHaveLength(1));
-    deferred.release();
-
-    expect((await run).map(e => e.evaluationName)).toEqual(PLAIN_CRITERIA);
-  });
-
-  it('issues every criterion before any result comes back', async () => {
-    const deferred = createDeferredLLM();
-    const run = evaluateTurn(judgeOver(deferred.llm), makeTurn(), new Set(), { concurrent: true });
-
-    await vi.waitFor(() => expect(deferred.waiting).toHaveLength(PLAIN_CRITERIA.length));
-    deferred.release();
-
-    expect((await run).map(e => e.evaluationName).toSorted()).toEqual(PLAIN_CRITERIA.toSorted());
-  });
-});
-
-describe('evaluateTurnsBatched', () => {
-  function batchProvider(overrides: Partial<BatchLLMProvider> = {}): BatchLLMProvider {
-    const mock = createMockLLM();
-    return { generate: (prompt: string) => mock.generate(prompt), flush: vi.fn(() => Promise.resolve({ settled: 0, abandoned: 0 })), failure: undefined, ...overrides };
-  }
-
-  it('flushes the provider exactly once for a small run and scores every turn', async () => {
-    resetFailureTracking();
-    const flush = vi.fn(() => Promise.resolve({ settled: 0, abandoned: 0 }));
-    const provider = batchProvider({ flush });
-    const turns = [makeTurn({ sessionId: 'batch-1' }), makeToolTurn({ sessionId: 'batch-2' })];
-
-    const perTurn = await evaluateTurnsBatched(provider, judgeOver(provider), turns, { existingKeys: new Set() });
-
-    expect(flush).toHaveBeenCalledTimes(1);
-    expect(perTurn.map(evals => evals.map(e => e.evaluationName).toSorted())).toEqual([PLAIN_CRITERIA.toSorted(), PER_CRITERION_TOOL_TURN_RECORDS.toSorted()]);
-    expect(evalFailures).toEqual({});
-  });
-
-  // A run failure, not the wall clock: the wall clock settles what it can and
-  // resolves flush() (see judge-batch-provider.test.ts); only an error that
-  // escapes a batch rejects it and is recorded as the provider's failure.
-  const runFailure = new Error('a batch response the provider could not read');
-  const FAILING_PROVIDERS: Array<[string, Partial<BatchLLMProvider>]> = [
-    ['flush() rejects', { flush: vi.fn(() => Promise.reject(runFailure)) }],
-    ['the provider records a failure', { failure: runFailure }],
-  ];
-
-  it.each(FAILING_PROVIDERS)('throws instead of returning partial records when %s', async (_case, overrides) => {
-    const provider = batchProvider(overrides);
-
-    await expect(evaluateTurnsBatched(provider, judgeOver(provider), [makeTurn()], { existingKeys: new Set() })).rejects.toBe(runFailure);
-  });
-});
-
-describe('acquireLock', () => {
-  const dir = useTempDir('judge-lock-');
-  const LOCK_NAME = '.judge-evaluations.lock';
-  const lockFile = (): string => join(dir(), LOCK_NAME);
-  const owner = (): string => readFileSync(lockFile(), 'utf-8');
-  const exitedPid = (): number => spawnSync(process.execPath, ['-e', '']).pid;
-
-  beforeEach(() => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it('takes a free lock and records this pid', () => {
-    expect(acquireLock(lockFile())).toBe(true);
-    expect(owner()).toBe(String(process.pid));
-  });
-
-  it('refuses a lock held by a live process', () => {
-    writeFileSync(lockFile(), String(process.ppid));
-
-    expect(acquireLock(lockFile())).toBe(false);
-    expect(owner()).toBe(String(process.ppid));
-  });
-
-  it.each([
-    ['an exited process', () => String(exitedPid())],
-    ['a malformed pid', () => 'not-a-pid'],
-    ['pid 0, which would signal this process group', () => '0'],
-    ['an empty file, which no current writer leaves behind', () => ''],
-  ])('reclaims a lock left by %s', (_label, previousOwner) => {
-    writeFileSync(lockFile(), previousOwner());
-
-    expect(acquireLock(lockFile())).toBe(true);
-    expect(owner()).toBe(String(process.pid));
-    expect(readdirSync(dir())).toEqual([LOCK_NAME]);
-  });
-
-  it('refuses a second acquire once this process holds the lock', () => {
-    expect(acquireLock(lockFile())).toBe(true);
-    expect(acquireLock(lockFile())).toBe(false);
-    expect(readdirSync(dir())).toEqual([LOCK_NAME]);
   });
 });

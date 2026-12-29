@@ -142,7 +142,7 @@ export type ComplementCount = {
 export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): ParsedArgs {
   return parseOneShotArgs<{ referencePath: string; judge?: JudgeSpec }>(argv, { values: [REFERENCE_FLAG] }, { referencePath: PRIOR_REFERENCE_PATH }, cli => ({
     referencePath: cli.value(REFERENCE_FLAG) ?? PRIOR_REFERENCE_PATH,
-    judge: resolveJudgeSpec({ cli: {}, env, batch: false }),
+    judge: resolveJudgeSpec({ cli: {}, env }),
   }));
 }
 
@@ -251,7 +251,7 @@ async function main(): Promise<void> {
   const credential = admitOneShot(runGuard, args);
   if (!credential) return;
 
-  const judgeSpec = args.judge ?? resolveJudgeSpec({ cli: {}, batch: false });
+  const judgeSpec = args.judge ?? resolveJudgeSpec({ cli: {} });
   const judgeModelPricing = judgePricing(judgeSpec.model);
   const referencePricing = judgePricing(REFERENCE_MODEL);
 

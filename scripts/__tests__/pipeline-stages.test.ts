@@ -4,12 +4,6 @@ import {
   DERIVE_EXIT_POST_FAILED,
   DERIVE_EXIT_READ_FAILED,
   HOOK_GAP_EXIT_FOUND,
-  JUDGE_EXIT_BATCH_WALL_CLOCK,
-  JUDGE_EXIT_BILLING,
-  JUDGE_EXIT_DISCOVERY_FAILED,
-  JUDGE_EXIT_HIGH_FAILURE_RATE,
-  JUDGE_EXIT_NO_SCORES,
-  JUDGE_EXIT_POST_FAILED,
   NETWORK_RETRY_DELAYS_MS,
   SHIP_TURNS_EXIT_DISCOVERY_FAILED,
   SHIP_TURNS_EXIT_POST_FAILED,
@@ -22,7 +16,6 @@ import {
   runWithRetry,
   stagesToRun,
   wantsDeriveRules,
-  wantsJudge,
   type StageSwitches,
 } from '../pipeline-stages.js';
 import { parseCli } from '../cli-args.js';
@@ -120,7 +113,7 @@ describe('runWithRetry', () => {
 });
 
 describe('pipeline exit-code contract', () => {
-  it('treats a failed derive post as soft, so a network blip no longer stops judge, upload and sync', () => {
+  it('treats a failed derive post as soft, so a network blip no longer stops the stages after it', () => {
     expect(SOFT_FAILURE_EXITS.derive.has(DERIVE_EXIT_POST_FAILED)).toBe(true);
     expect(SOFT_FAILURE_EXITS.derive.has(1)).toBe(false);
   });
@@ -135,12 +128,6 @@ describe('pipeline exit-code contract', () => {
 
   it('gives every soft code its own number, none of them 0 or the generic 1', () => {
     const codes = [
-      JUDGE_EXIT_NO_SCORES,
-      JUDGE_EXIT_BILLING,
-      JUDGE_EXIT_HIGH_FAILURE_RATE,
-      JUDGE_EXIT_POST_FAILED,
-      JUDGE_EXIT_DISCOVERY_FAILED,
-      JUDGE_EXIT_BATCH_WALL_CLOCK,
       DERIVE_EXIT_POST_FAILED,
       DERIVE_EXIT_READ_FAILED,
       DERIVE_EXIT_INPUT_DRIFT,
@@ -149,22 +136,6 @@ describe('pipeline exit-code contract', () => {
     expect(new Set(codes).size).toBe(codes.length);
     expect(codes).not.toContain(0);
     expect(codes).not.toContain(1);
-  });
-
-  it('treats the judge\'s own codes as soft failures and nothing else', () => {
-    expect(SOFT_FAILURE_EXITS.judge.has(JUDGE_EXIT_BILLING)).toBe(true);
-    expect(SOFT_FAILURE_EXITS.judge.has(JUDGE_EXIT_NO_SCORES)).toBe(true);
-    expect(SOFT_FAILURE_EXITS.judge.has(JUDGE_EXIT_POST_FAILED)).toBe(true);
-    expect(SOFT_FAILURE_EXITS.judge.has(JUDGE_EXIT_DISCOVERY_FAILED)).toBe(true);
-    expect(SOFT_FAILURE_EXITS.judge.has(1)).toBe(false);
-    expect(SOFT_FAILURE_EXITS.judge.has(0)).toBe(false);
-  });
-
-  // Regression: the 06:00 runs on 2026-09-29 and 09-30 hit the judge's batch
-  // wall clock, exited 1, and lost their sync
-  // (JUDGE-BATCH-WALLCLOCK-ABORTS-RUN).
-  it('treats the judge\'s batch wall clock as soft, so sync still runs', () => {
-    expect(SOFT_FAILURE_EXITS.judge.has(JUDGE_EXIT_BATCH_WALL_CLOCK)).toBe(true);
   });
 
   it('bounds the network retry window to between fifteen and thirty minutes', () => {
@@ -183,12 +154,6 @@ describe('nextStepAfter', () => {
     ['derive', DERIVE_EXIT_POST_FAILED],
     ['derive', DERIVE_EXIT_READ_FAILED],
     ['derive', DERIVE_EXIT_INPUT_DRIFT],
-    ['judge', JUDGE_EXIT_BILLING],
-    ['judge', JUDGE_EXIT_NO_SCORES],
-    ['judge', JUDGE_EXIT_HIGH_FAILURE_RATE],
-    ['judge', JUDGE_EXIT_POST_FAILED],
-    ['judge', JUDGE_EXIT_DISCOVERY_FAILED],
-    ['judge', JUDGE_EXIT_BATCH_WALL_CLOCK],
   ] as const)('returns true for soft %s exit %i', (stage, code) => {
     expect(nextStepAfter(stage, code)).toBe(true);
   });
@@ -198,31 +163,24 @@ describe('nextStepAfter', () => {
     ['ship-turns', 1],
     ['ship-turns', DERIVE_EXIT_POST_FAILED],
     ['derive', 1],
-    ['derive', JUDGE_EXIT_POST_FAILED],
-    ['judge', 1],
-    ['judge', 0],
   ] as const)('returns false for hard %s exit %i', (stage, code) => {
     expect(nextStepAfter(stage, code)).toBe(false);
   });
 });
 
 describe('stagesToRun', () => {
-  const NONE: StageSwitches = { dryRun: false, skipDerive: false, skipJudge: false, judge: true, skipShipTurns: false, skipHookGapCheck: false };
+  const NONE: StageSwitches = { dryRun: false, skipDerive: false, skipJudge: false, skipShipTurns: false, skipHookGapCheck: false };
 
-  it('runs every stage in order when the judge is asked for and nothing is skipped', () => {
-    expect(stagesToRun(NONE)).toEqual(['hook-gap-check', 'derive', 'ship-turns', 'judge']);
+  it('runs every stage in order when nothing is skipped', () => {
+    expect(stagesToRun(NONE)).toEqual(['hook-gap-check', 'derive', 'ship-turns']);
   });
 
-  it('leaves out only the judge when it is not asked for, so turns are still shipped for the judge Workflow', () => {
-    expect(stagesToRun({ ...NONE, judge: false })).toEqual(['hook-gap-check', 'derive', 'ship-turns']);
-  });
-
-  it('leaves out the judge and the two stages that feed it under skipJudge', () => {
+  it('leaves out the two stages that feed the judge under skipJudge', () => {
     expect(stagesToRun({ ...NONE, skipJudge: true })).toEqual(['derive']);
   });
 
   it('never runs derive on a dry run, which has no dry mode of its own here', () => {
-    expect(stagesToRun({ ...NONE, dryRun: true })).toEqual(['hook-gap-check', 'ship-turns', 'judge']);
+    expect(stagesToRun({ ...NONE, dryRun: true })).toEqual(['hook-gap-check', 'ship-turns']);
   });
 
   it.each([
@@ -234,10 +192,7 @@ describe('stagesToRun', () => {
   });
 });
 
-const parseOptIns = (argv: readonly string[]) => parseCli(argv, {
-  values: ['--limit', '--judge-provider', '--judge-model'],
-  switches: ['--derive-rules', '--skip-derive-rules', '--judge', '--skip-judge', '--skip-judge-scoring', '--batch', '--per-criterion'],
-});
+const parseOptIns = (argv: readonly string[]) => parseCli(argv, { switches: ['--derive-rules', '--skip-derive-rules'] });
 
 describe('wantsDeriveRules', () => {
   it.each([
@@ -253,31 +208,9 @@ describe('wantsDeriveRules', () => {
   });
 });
 
-describe('wantsJudge', () => {
-  it.each([
-    [[], false],
-    [['--skip-judge'], false],
-    [['--skip-judge-scoring'], false],
-    [['--judge'], true],
-    [['--judge', '--batch', '--limit', '5'], true],
-  ])('reads %j as %s', (argv, wanted) => {
-    expect(wantsJudge(parseOptIns(argv))).toBe(wanted);
-  });
-
-  it.each(['--skip-judge', '--skip-judge-scoring'])('refuses --judge with %s', flag => {
-    expect(() => wantsJudge(parseOptIns(['--judge', flag]))).toThrow(/contradict/);
-  });
-
-  it.each([
-    ['--batch'], ['--per-criterion'], ['--limit', '5'], ['--judge-provider', 'openai'], ['--judge-model', 'm'],
-  ])('refuses %s without --judge instead of skipping the judge silently', (...argv) => {
-    expect(() => wantsJudge(parseOptIns(argv))).toThrow(`${argv[0]} needs --judge`);
-  });
-});
-
 describe('judgeScopeArgs', () => {
   it('reads the last seven days when populate is given nothing', () => {
-    expect(judgeScopeArgs(['--limit', '100', '--batch'])).toEqual(['--days=7']);
+    expect(judgeScopeArgs(['--dry-run'])).toEqual(['--days=7']);
   });
 
   it('takes the day count from its override', () => {
@@ -299,7 +232,7 @@ describe('judgeScopeArgs', () => {
 
 describe('deriveScopeArgs', () => {
   it('reads seven days and posts only the last two when populate is given nothing', () => {
-    expect(deriveScopeArgs(['--limit', '100', '--batch'])).toEqual(['--days=7', '--post-days=2']);
+    expect(deriveScopeArgs(['--dry-run'])).toEqual(['--days=7', '--post-days=2']);
   });
 
   it("takes the day count from its own override, not the judge's", () => {
@@ -318,20 +251,26 @@ describe('deriveScopeArgs', () => {
 
 describe('rejectRemovedFlags', () => {
   it.each([
-    ['--backfill', /--backfill was removed: the judge writes no placeholder scores/],
-    ['--seed', /--seed was removed: the judge has no offline mode/],
-    ['--source', /--source was removed: derive and the judge read the cloud only/],
+    ['--judge', /--judge was removed.*wrangler workflows trigger judge/],
+    ['--batch', /--batch was removed/],
+    ['--per-criterion', /--per-criterion was removed/],
+    ['--limit=5', /--limit was removed/],
+    ['--judge-provider=openai', /--judge-provider was removed/],
+    ['--judge-model=m', /--judge-model was removed/],
+    ['--backfill', /--backfill was removed/],
+    ['--seed', /--seed was removed/],
+    ['--source', /--source was removed: derive reads th/],
     ['--source=cloud', /--source was removed/],
     ['--derive-source=local', /--derive-source was removed/],
     ['--judge-source=local', /--judge-source was removed/],
     ['--skip-upload', /--skip-upload was removed: populate has no upload stage/],
-    ['--content=local', /--content was removed: the judge reads turn text from the cloud only/],
+    ['--content=local', /--content was removed/],
     ['--content=cloud', /--content was removed/],
   ])('refuses %s instead of running the stage without it', (flag, message) => {
-    expect(() => rejectRemovedFlags(['--limit', '5', flag])).toThrow(message);
+    expect(() => rejectRemovedFlags(['--dry-run', flag])).toThrow(message);
   });
 
   it('accepts the flags the stages still read', () => {
-    expect(() => rejectRemovedFlags(['--dry-run', '--batch', '--per-criterion', '--limit', '5', '--days=7', '--sources'])).not.toThrow();
+    expect(() => rejectRemovedFlags(['--dry-run', '--skip-judge', '--skip-judge-scoring', '--judge-days=7', '--days=7', '--sources'])).not.toThrow();
   });
 });
