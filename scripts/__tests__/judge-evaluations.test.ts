@@ -1,6 +1,6 @@
 import { JUDGE_METRIC_NAMES, JUDGE_PRODUCERS } from 'observability-toolkit-judge-provider';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { writeFileSync, readFileSync, readdirSync } from 'node:fs';
+import { writeFileSync, readFileSync, readdirSync, utimesSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { type Turn } from '../judge-turns.js';
@@ -152,13 +152,28 @@ describe('extractTurns', () => {
   const user = (content: string | object[]): object =>
     transcriptMessage('user', typeof content === 'string' ? [{ type: 'text', text: content }] : content);
   const assistant = (text: string): object => transcriptMessage('assistant', [{ type: 'text', text }]);
-  const toolResult = (content: string): object => user([{ type: 'tool_result', content }]);
+  const call = (id: string): object => transcriptMessage('assistant', [{ type: 'tool_use', id, name: 'Bash', input: {} }]);
+  const toolResult = (id: string, content: string): object => user([{ type: 'tool_result', tool_use_id: id, content }]);
+  /** Dates the transcript's last write at the session's time, so the session counts as over. */
+  const endSession = (path: string): string => {
+    const lastWrite = new Date(START_MS);
+    utimesSync(path, lastWrite, lastWrite);
+    return path;
+  };
 
-  /** The turns of a transcript holding `entries`, a second apart, in one session. */
+  /** The turns of a finished transcript holding `entries`, a second apart, in one session. */
   async function extract(...entries: object[]): Promise<Turn[]> {
     const stamped = entries.map((entry, i) => ({ sessionId: SESSION, timestamp: new Date(START_MS + i * TIME_MS.SECOND).toISOString(), ...entry }));
-    return extractTurns({ path: writeJsonl(join(dir(), 'session.jsonl'), stamped), sessionId: SESSION });
+    return extractTurns({ path: endSession(writeJsonl(join(dir(), 'session.jsonl'), stamped)), sessionId: SESSION });
   }
+
+  it('leaves out the last turn while its session may still be writing it', async () => {
+    const entries = [user('First'), assistant('One'), user('Second'), assistant('Looking')]
+      .map((entry, i) => ({ timestamp: new Date(START_MS + i * TIME_MS.SECOND).toISOString(), ...entry }));
+    const path = writeJsonl(join(dir(), 'open.jsonl'), entries);
+
+    expect((await extractTurns({ path, sessionId: SESSION })).map((turn) => turn.userText)).toEqual(['First']);
+  });
 
   it('pairs a user prompt with the assistant reply', async () => {
     expect(await extract(user('Fix the bug'), assistant('I fixed it in auth.ts'))).toEqual([expect.objectContaining({
@@ -171,7 +186,7 @@ describe('extractTurns', () => {
     })]);
   });
 
-  it('carries the working directory of the entry that closes the turn, for the path denylist', async () => {
+  it('carries the working directory of the turn\'s last reply, for the path denylist', async () => {
     const [turn] = await extract(user('Fix the bug'), { ...assistant('Fixed'), cwd: '/repo/secrets' });
     expect(turn?.cwd).toBe('/repo/secrets');
     expect((await extract(user('Fix the bug'), assistant('Fixed')))[0]).not.toHaveProperty('cwd');
@@ -181,27 +196,28 @@ describe('extractTurns', () => {
     const turns = await extract(
       user('Fix the bug'),
       assistant('Looking'),
-      toolResult('auth.ts'),
+      call('toolu_1'),
+      toolResult('toolu_1', 'auth.ts'),
       assistant('Fixed'),
       user('<command-name>/login</command-name>'),
       user('Thanks'),
       assistant('Welcome'),
     );
-    const lastActivityLines = [3, 6];
+    const lastActivityLines = [4, 7];
     expect(turns.map((turn) => turn.accountWindowEnd)).toEqual(
       lastActivityLines.map((line) => new Date(START_MS + line * TIME_MS.SECOND + ACCOUNT_WINDOW_GRACE_MS).toISOString()),
     );
   });
 
   it('keeps each tool call with its result, in order, as tool_call and tool_call_response parts', async () => {
-    const call = (id: string, name: string, input: object): object => transcriptMessage('assistant', [{ type: 'tool_use', id, name, input }]);
+    const callOf = (id: string, name: string, input: object): object => transcriptMessage('assistant', [{ type: 'tool_use', id, name, input }]);
     const result = (id: string, content: string, isError = false): object => user([{ type: 'tool_result', tool_use_id: id, content, ...(isError && { is_error: true }) }]);
 
     const [only] = await extract(
       user('Read the config'),
-      call('toolu_1', 'Read', { file_path: 'config.ts' }),
+      callOf('toolu_1', 'Read', { file_path: 'config.ts' }),
       result('toolu_1', 'export const PORT = 3001'),
-      call('toolu_2', 'Bash', { command: 'npm test' }),
+      callOf('toolu_2', 'Bash', { command: 'npm test' }),
       result('toolu_2', '1 failed', true),
       assistant('The port is 3001; one test fails.'),
     );
@@ -215,44 +231,33 @@ describe('extractTurns', () => {
     ]);
   });
 
-  it('gives a call made in the message that closes a turn to the next turn, with its result', async () => {
-    const closing = transcriptMessage('assistant', [{ type: 'text', text: 'Reading it now.' }, { type: 'tool_use', id: 'toolu_9', name: 'Read', input: {} }]);
+  it('holds every reply text up to the next prompt, with the calls made between them', async () => {
+    const opening = transcriptMessage('assistant', [{ type: 'text', text: 'Reading it now.' }, { type: 'tool_use', id: 'toolu_9', name: 'Read', input: {} }]);
 
-    const [first, second] = await extract(
-      user('First'),
-      closing,
-      user([{ type: 'tool_result', tool_use_id: 'toolu_9', content: 'file body' }]),
-      user('Second'),
-      assistant('Done.'),
-    );
+    const [first, second] = await extract(user('First'), opening, toolResult('toolu_9', 'file body'), assistant('It exports main.'), user('Second'), assistant('Done.'));
 
-    expect(first?.toolParts).toBeUndefined();
-    expect(second?.toolParts).toEqual([
+    expect(first?.assistantText).toBe('Reading it now.\nIt exports main.');
+    expect(first?.toolParts).toEqual([
       { type: 'tool_call', id: 'toolu_9', name: 'Read', arguments: '{}' },
       { type: 'tool_call_response', id: 'toolu_9', response: 'file body' },
     ]);
+    expect(second?.toolParts).toBeUndefined();
   });
 
   it('records each tool call\'s own working directory, which the turn\'s may not be', async () => {
-    const call = (id: string, cwd: string): object => ({ ...transcriptMessage('assistant', [{ type: 'tool_use', id, name: 'Grep', input: { pattern: 'pw' } }]), cwd });
-    const closing = { ...transcriptMessage('assistant', [{ type: 'text', text: 'Done.' }, { type: 'tool_use', id: 'toolu_3', name: 'Read', input: {} }]), cwd: '/repo' };
+    const callIn = (id: string, cwd: string): object => ({ ...transcriptMessage('assistant', [{ type: 'tool_use', id, name: 'Grep', input: { pattern: 'pw' } }]), cwd });
 
-    const [first, second] = await extract(
+    const [turn] = await extract(
       user('Look for it'),
-      call('toolu_1', '/repo/secrets'),
+      callIn('toolu_1', '/repo/secrets'),
       user([{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'db.yaml:1:pw' }]),
-      call('toolu_2', '/repo'),
+      callIn('toolu_2', '/repo'),
       user([{ type: 'tool_result', tool_use_id: 'toolu_2', content: 'none' }]),
-      closing,
-      user([{ type: 'tool_result', tool_use_id: 'toolu_3', content: 'body' }]),
-      user('Next'),
-      { ...assistant('Ok'), cwd: '/elsewhere' },
+      { ...assistant('Done.'), cwd: '/elsewhere' },
     );
 
-    expect(first?.cwd).toBe('/repo');
-    expect(first?.toolCallCwds).toEqual({ toolu_1: '/repo/secrets', toolu_2: '/repo' });
-    // A call in the closing message goes to the next turn, with the directory it ran in.
-    expect(second?.toolCallCwds).toEqual({ toolu_3: '/repo' });
+    expect(turn?.cwd).toBe('/elsewhere');
+    expect(turn?.toolCallCwds).toEqual({ toolu_1: '/repo/secrets', toolu_2: '/repo' });
     expect((await extract(user('Hi'), assistant('Hello')))[0]).not.toHaveProperty('toolCallCwds');
   });
 
@@ -261,25 +266,19 @@ describe('extractTurns', () => {
   });
 
   it('skips a user message holding only tool results', async () => {
-    expect(await extract(toolResult('result data'), assistant('Response'))).toEqual([]);
+    expect(await extract(toolResult('toolu_1', 'result data'), assistant('Response'))).toEqual([]);
   });
 
-  it('gives a turn the tool results that preceded it, and none to the next turn', async () => {
-    const turns = await extract(
-      toolResult('tool output from turn 1'),
-      user('First question'),
-      assistant('First answer'),
-      user('Second question'),
-      assistant('Second answer'),
-    );
+  it('leaves out the result of a call an earlier turn made, which may have run under another account', async () => {
+    const turns = await extract(user('First'), assistant('Looking'), call('toolu_1'), user('Second'), toolResult('toolu_1', 'late output'), assistant('Done'));
 
-    expect(turns.map(t => t.toolResults)).toEqual([['tool output from turn 1'], []]);
+    expect(turns.map(t => t.toolResults)).toEqual([[], []]);
   });
 
   it('keeps only the latest MAX_TOOL_RESULTS_PER_TURN tool results, dropping the oldest', async () => {
     const outputs = Array.from({ length: MAX_TOOL_RESULTS_PER_TURN + 1 }, (_, i) => `tool output ${i}`);
 
-    const [turn] = await extract(...outputs.map(output => toolResult(output)), user('Question'), assistant('Answer'));
+    const [turn] = await extract(user('Question'), ...outputs.flatMap((output, i) => [call(`toolu_${i}`), toolResult(`toolu_${i}`, output)]), assistant('Answer'));
 
     expect(defined(turn).toolResults).toEqual(outputs.slice(1));
   });
@@ -289,7 +288,7 @@ describe('extractTurns', () => {
 
     const turns = await extract(
       user('Copied question'), assistant('Copied answer'),
-      toolResult('copied tool output'),
+      toolResult('toolu_1', 'copied tool output'),
       forkStart,
       user('Fork question'), assistant('Fork answer'),
     );
@@ -325,7 +324,7 @@ describe('extractTurns', () => {
     const lines = [user('Hello'), assistant('Hi')].map(entry => JSON.stringify({ sessionId: SESSION, timestamp: new Date(START_MS).toISOString(), ...entry }));
     writeFileSync(path, ['not json', ...lines].join('\n'));
 
-    expect((await extractTurns({ path, sessionId: SESSION })).map(t => t.userText)).toEqual(['Hello']);
+    expect((await extractTurns({ path: endSession(path), sessionId: SESSION })).map(t => t.userText)).toEqual(['Hello']);
   });
 });
 

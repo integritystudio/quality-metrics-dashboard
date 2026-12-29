@@ -141,58 +141,11 @@ describe('TKR8 Phase 1 — account stamps on evaluations', () => {
       expect(turns[0]?.accountStamps).toEqual([HOME_REF, GMAIL_REF]);
     });
 
-    it("ends a turn at the next one's start when its own end is later", () => {
-      const turns = [
-        turn('2026-09-23T09:59:59.000Z', { accountWindowEnd: '2026-09-23T12:00:00.000Z' }),
-        turn('2026-09-23T10:59:59.000Z'),
-      ];
-      anchorTurns(turns, switchedSession());
-      expect(turns.map((t) => t.accountStamps)).toEqual([[HOME_REF], [GMAIL_REF]]);
-    });
-
     it('sees an account signed in before the reply, though a queued prompt is dated before it', () => {
       const queued = turn('2026-09-23T10:30:00.000Z');
-      const running = turn('2026-09-23T09:59:59.000Z', { accountWindowEnd: '2026-09-23T11:05:00.000Z', accountWindowFloor: '2026-09-23T11:05:00.000Z' });
+      const running = turn('2026-09-23T09:59:59.000Z', { accountWindowEnd: '2026-09-23T11:05:00.000Z' });
       anchorTurns([running, queued], switchedSession());
       expect(running.accountStamps).toEqual([HOME_REF, GMAIL_REF]);
-    });
-
-    describe('tool results carried from before the prompt', () => {
-      const CARRIED = 'from the previous turn';
-      const OWN = 'its own';
-      const PROMPT_AFTER_LOGIN = '2026-09-23T10:59:59.000Z';
-      const anchored = (timestamp: string, window?: { from: string; until: string }): Turn => {
-        const t = turn(timestamp, { toolResults: [CARRIED, OWN], carriedTools: { ...(window && { window }), own: { toolResults: [OWN], toolParts: [] } } });
-        anchorTurns([t], switchedSession());
-        return t;
-      };
-      const underHome = { from: '2026-09-23T10:00:00.000Z', until: '2026-09-23T10:02:00.000Z' };
-
-      it('are dropped when they ran under another account than the turn', () => {
-        expect(anchored(PROMPT_AFTER_LOGIN, underHome)).toMatchObject({ identityKeyRef: GMAIL_REF, toolResults: [OWN], toolParts: [] });
-      });
-
-      it('are kept when they ran under the turn\'s account', () => {
-        expect(anchored(PROMPT_AFTER_LOGIN, { from: '2026-09-23T11:00:00.000Z', until: '2026-09-23T11:01:00.000Z' }).toolResults).toEqual([CARRIED, OWN]);
-      });
-
-      it('are dropped when they began before the first span the index covers', () => {
-        const t = turn(PROMPT_AFTER_LOGIN, {
-          toolResults: [CARRIED, OWN],
-          carriedTools: { window: { from: '2026-09-22T23:58:00.000Z', until: '2026-09-23T11:01:00.000Z' }, own: { toolResults: [OWN], toolParts: [] } },
-        });
-        const onlyLater = index([{ spanId: 'b1', traceId: 't1', atMs: at('11:00'), ref: GMAIL_REF }]);
-        anchorTurns([t], { ...onlyLater, coversFromMs: at('00:00') });
-        expect(t.toolResults).toEqual([OWN]);
-      });
-
-      it.each([
-        ['the account changed while they ran', { from: underHome.from, until: '2026-09-23T11:01:00.000Z' }],
-        ['no stamped span covers them', { from: '2026-09-23T08:00:00.000Z', until: '2026-09-23T08:01:00.000Z' }],
-        ['it is not known when they ran', undefined],
-      ])('are dropped when %s', (_kind, window) => {
-        expect(anchored(PROMPT_AFTER_LOGIN, window).toolResults).toEqual([OWN]);
-      });
     });
 
     it('counts an unmapped stamp as an account of its own, and ignores unstamped spans', () => {
