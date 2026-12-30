@@ -7,13 +7,14 @@ import { MODEL_PRICING, MODEL_PRICING_METADATA, batchMultiplierFor, requestCostU
 import { turnCriteria } from 'observability-toolkit-judge-provider';
 import {
   JUDGE_ESTIMATE_CRITERIA,
-  JUDGE_ESTIMATE_REQUEST,
+  JUDGE_ESTIMATE_INPUT_TOKENS,
   batchesOnStoredKey,
   describeJudgeEstimateRequest,
   formatEstimateUsd,
   formatJudgeBatchPrice,
   formatJudgePriceDate,
   formatJudgeRequestEstimate,
+  judgeEstimateRequest,
   listJudgeModelGroups,
   type JudgeModelOption,
 } from '../lib/judge-model-options.js';
@@ -104,7 +105,7 @@ describe('listJudgeModelGroups: batch discount', () => {
 
   it('prices the batched estimate at the catalog batch rate', () => {
     for (const candidate of options()) {
-      expect(candidate.estimatedBatchRequestUsd).toBe(requestCostUsd(candidate.id, JUDGE_ESTIMATE_REQUEST, NOW, 'batch'));
+      expect(candidate.estimatedBatchRequestUsd).toBe(requestCostUsd(candidate.id, judgeEstimateRequest(candidate.provider), NOW, 'batch'));
     }
     const haiku = option('claude-haiku-5-5');
     expect(haiku.estimatedBatchRequestUsd).toBeLessThan(haiku.estimatedRequestUsd);
@@ -125,22 +126,25 @@ describe('listJudgeModelGroups: batch discount', () => {
 describe('listJudgeModelGroups: per-request estimate', () => {
   it('pins the representative request to the pipeline sources it mirrors', () => {
     expect(JUDGE_ESTIMATE_CRITERIA).toBe(turnCriteria(true).length);
-    expect(JUDGE_ESTIMATE_REQUEST).toEqual({ input: 9_500, output: JUDGE_ESTIMATE_CRITERIA * EST_OUTPUT_TOKENS_PER_EVAL });
-    expect(describeJudgeEstimateRequest()).toBe('about 9,500 input and 1,920 output tokens');
+    expect(JUDGE_ESTIMATE_INPUT_TOKENS).toEqual({ anthropic: 9_500, openai: 6_000, grok: 9_500 });
+    expect(judgeEstimateRequest('openai')).toEqual({ input: 6_000, output: JUDGE_ESTIMATE_CRITERIA * EST_OUTPUT_TOKENS_PER_EVAL });
+    expect(describeJudgeEstimateRequest('anthropic')).toBe('about 9,500 input and 1,920 output tokens');
+    expect(describeJudgeEstimateRequest('openai')).toBe('about 6,000 input and 1,920 output tokens');
   });
 
   it('is the catalog list price of the representative request, with no batch discount', () => {
     const haiku = option('claude-haiku-5-5');
-    expect(haiku.estimatedRequestUsd).toBe(requestCostUsd('claude-haiku-5-5', JUDGE_ESTIMATE_REQUEST, NOW));
+    const request = judgeEstimateRequest('anthropic');
+    expect(haiku.estimatedRequestUsd).toBe(requestCostUsd('claude-haiku-5-5', request, NOW));
     const rates = resolveModelPricing('claude-haiku-5-5', NOW);
     expect(rates).toBeDefined();
     if (rates === undefined) return;
-    expect(haiku.estimatedRequestUsd).toBeCloseTo((JUDGE_ESTIMATE_REQUEST.input * rates.input + JUDGE_ESTIMATE_REQUEST.output * rates.output) / TOKENS_PER_MILLION, ESTIMATE_PRECISION_DIGITS);
-    expect(haiku.estimatedRequestUsd).toBeGreaterThan(requestCostUsd('claude-haiku-5-5', JUDGE_ESTIMATE_REQUEST, NOW, 'batch') ?? Infinity);
+    expect(haiku.estimatedRequestUsd).toBeCloseTo((request.input * rates.input + request.output * rates.output) / TOKENS_PER_MILLION, ESTIMATE_PRECISION_DIGITS);
+    expect(haiku.estimatedRequestUsd).toBeGreaterThan(requestCostUsd('claude-haiku-5-5', request, NOW, 'batch') ?? Infinity);
   });
 
-  it('prices every offered model the same way', () => {
-    for (const candidate of options()) expect(candidate.estimatedRequestUsd).toBe(requestCostUsd(candidate.id, JUDGE_ESTIMATE_REQUEST, NOW));
+  it('prices every offered model on its own provider\'s request', () => {
+    for (const candidate of options()) expect(candidate.estimatedRequestUsd).toBe(requestCostUsd(candidate.id, judgeEstimateRequest(candidate.provider), NOW));
   });
 
   it('formats fractions of a cent to two significant digits and dollars to the cent', () => {

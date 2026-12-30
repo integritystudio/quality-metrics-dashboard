@@ -65,7 +65,6 @@ const ERR_KEY_REQUIRED = 'Paste the provider\'s API key.';
 const OTHER_MODEL = '__other__';
 const NO_MODEL = '';
 const OTHER_MODEL_LABEL = 'Other model id';
-const MODEL_PRICE_NOTICE = `Prices are list prices in USD per 1M tokens from the model catalog. A request estimate assumes ${describeJudgeEstimateRequest()}: one turn with tool results, scored on every criterion. The scheduled pipeline always batches, so it pays the batch price: the catalog's batch discount off the list price.`;
 const BATCH_MARK_SKIPPED = 'Saved, but not run on schedule';
 const UNSCHEDULED_TITLE = 'Not run on schedule';
 
@@ -75,6 +74,11 @@ const UNSCHEDULED_TITLE = 'Not run on schedule';
  */
 function unscheduledNotice(provider: JudgeProvider): string {
   return `A judge on a ${providerLabel(provider)} model is saved but does not run in the scheduled pipeline, which always sends its requests in batches, until batches on a stored key are supported for ${providerLabel(provider)}.`;
+}
+
+/** What the model list's prices and request estimates assume, for the chosen provider. */
+function modelPriceNotice(provider: JudgeProvider): string {
+  return `Prices are list prices in USD per 1M tokens from the model catalog. A request estimate assumes ${describeJudgeEstimateRequest(provider)} for ${providerLabel(provider)}: one turn with tool results, scored on every criterion. The scheduled pipeline always batches, so it pays the batch price: the catalog's batch discount off the list price.`;
 }
 
 /** The model list's explanation of the "not run on schedule" mark, when any listed model carries it. */
@@ -513,7 +517,7 @@ function JudgeKeyForm({ storedVendors, activeVendor, activating, saved, onStart,
               <span>{OTHER_MODEL_LABEL}</span>
             </label>
           </div>
-          <span id={ids.priceNotice} className="text-muted">{MODEL_PRICE_NOTICE}</span>
+          <span id={ids.priceNotice} className="text-muted">{modelPriceNotice(provider)}</span>
           <UnscheduledListNotice id={ids.batchNotice} provider={provider} shown={hasUnscheduledModel} />
         </fieldset>
         {isOther && <CustomModelField id={ids.model} provider={provider} value={customModel} onChange={setCustomModel} disabled={save.isPending} />}

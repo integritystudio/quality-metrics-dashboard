@@ -35,30 +35,34 @@ export { batchesOnStoredKey };
  */
 export const JUDGE_ESTIMATE_CRITERIA = 8;
 /**
- * Input tokens of the estimated request, measured: the Anthropic API billed 9,083 to 9,184 input tokens per
- * consolidated verdict call on Haiku 5.5 with all 8 criteria (dashboard/docs/archive/judge-hallucination-2026-11-22.json,
- * `usage.consolidatedDirect`, 30 turns), plus at most about 305 for the prompt's part fencing, rounded up.
- * Method and limits: observability-toolkit docs/performance/judge-request-tokens.md. Other vendors tokenize
- * differently, so their estimate is approximate. The page states the figure beside the estimate.
+ * Input tokens of the estimated request, by provider, since each vendor tokenizes differently. Method and
+ * limits: observability-toolkit docs/performance/judge-request-tokens.md. The page states the figure beside
+ * the estimate.
  */
-export const JUDGE_ESTIMATE_INPUT_TOKENS = 9_500;
+export const JUDGE_ESTIMATE_INPUT_TOKENS = {
+  /** Haiku 5.5: at most 9,184 billed per verdict call plus about 305 for the prompt's part fencing; the production mean is 9,368. */
+  anthropic: 9_500,
+  /** `gpt-5.4-nano`: the production mean is 5,915 over 1,868 verdict calls, rounded up. */
+  openai: 6_000,
+  /** Not measured on an xAI model: the Anthropic figure, the higher of the two measured. */
+  grok: 9_500,
+} as const satisfies Record<JudgeProvider, number>;
 
-/** One representative judge request: a consolidated call on a turn with tool results. */
-export const JUDGE_ESTIMATE_REQUEST = {
-  input: JUDGE_ESTIMATE_INPUT_TOKENS,
-  output: JUDGE_ESTIMATE_CRITERIA * EST_OUTPUT_TOKENS_PER_EVAL,
-} as const satisfies RequestTokenCounts;
+/** One representative judge request to `provider`: a consolidated call on a turn with tool results. */
+export function judgeEstimateRequest(provider: JudgeProvider): RequestTokenCounts {
+  return { input: JUDGE_ESTIMATE_INPUT_TOKENS[provider], output: JUDGE_ESTIMATE_CRITERIA * EST_OUTPUT_TOKENS_PER_EVAL };
+}
 
 export type JudgeModelOption = {
   id: string;
   provider: JudgeProvider;
   inputUsdPerMillion: number;
   outputUsdPerMillion: number;
-  /** The catalog's list price of one `JUDGE_ESTIMATE_REQUEST` on this model, with no batch discount. */
+  /** The catalog's list price of one {@link judgeEstimateRequest} on this model, with no batch discount. */
   estimatedRequestUsd: number;
   /** The share of the list price a batch saves on this model, `1 - batchMultiplierFor(row)`; 0 when its vendor gives none. */
   batchDiscount: number;
-  /** The catalog's batch price of one `JUDGE_ESTIMATE_REQUEST` on this model. */
+  /** The catalog's batch price of one {@link judgeEstimateRequest} on this model. */
   estimatedBatchRequestUsd: number;
   /** {@link batchesOnStoredKey} for this model; false means a judge on it never runs in the scheduled pipeline. */
   batchesOnStoredKey: boolean;
@@ -84,8 +88,9 @@ export function listJudgeModelGroups(now: Date = new Date()): JudgeModelGroup[] 
     const provider = providerOfCatalogProvider(entry.provider);
     if (provider === undefined || !JUDGE_MODEL_ID_PATTERN.test(id) || !isServed(entry.retiredAt, now)) continue;
     const price = resolveModelPricing(id, now);
-    const estimatedRequestUsd = requestCostUsd(id, JUDGE_ESTIMATE_REQUEST, now);
-    const estimatedBatchRequestUsd = requestCostUsd(id, JUDGE_ESTIMATE_REQUEST, now, 'batch');
+    const estimateRequest = judgeEstimateRequest(provider);
+    const estimatedRequestUsd = requestCostUsd(id, estimateRequest, now);
+    const estimatedBatchRequestUsd = requestCostUsd(id, estimateRequest, now, 'batch');
     if (price === undefined || estimatedRequestUsd === undefined || estimatedBatchRequestUsd === undefined) continue;
     // Scoped to this one model, the catalog's check dates the row from its own `verifiedAt`.
     const staleness = checkPricingStaleness(now, [id]);
@@ -150,9 +155,10 @@ export function formatJudgeBatchPrice({ batchDiscount, estimatedBatchRequestUsd 
 
 const tokenCountFormat = new Intl.NumberFormat(USD_LOCALE);
 
-/** The estimated request's size in words, for the page: the estimate never appears without its assumption. */
-export function describeJudgeEstimateRequest(): string {
-  return `about ${tokenCountFormat.format(JUDGE_ESTIMATE_REQUEST.input)} input and ${tokenCountFormat.format(JUDGE_ESTIMATE_REQUEST.output)} output tokens`;
+/** The size of `provider`'s estimated request in words, for the page: the estimate never appears without its assumption. */
+export function describeJudgeEstimateRequest(provider: JudgeProvider): string {
+  const { input, output } = judgeEstimateRequest(provider);
+  return `about ${tokenCountFormat.format(input)} input and ${tokenCountFormat.format(output)} output tokens`;
 }
 
 /** A catalog date (`2026-08-13`) as `Aug 13, 2026`, the same calendar day in every time zone. */
